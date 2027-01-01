@@ -143,12 +143,34 @@ fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Resu
     })
 }
 
+pub(super) fn can_be_unresolved(name: &str) -> bool {
+    !name
+        .get(..6)
+        .is_some_and(|p| p.eq_ignore_ascii_case("_xlfn."))
+        && name_bytes(name).is_ok()
+}
+
 impl crate::DefinedName {
     /// Whether the name and its formula can be added to a workbook with these sheets.
     #[must_use]
     pub fn can_recreate(&self, tabs: &[crate::SheetMetadata]) -> bool {
         let Some(text) = self.formula.as_deref() else {
-            return false;
+            return self.scope == NameScope::Workbook
+                && !self.is_macro()
+                && matches!(self.kind, crate::DefinedNameKind::User)
+                && self.formula_tokens.is_empty()
+                && self.formula_extra.is_empty()
+                && self.continuation_chunks.is_empty()
+                && self.comment.is_none()
+                && self.future_records == Default::default()
+                && self.custom_menu.is_empty()
+                && self.description.is_empty()
+                && self.help_topic.is_empty()
+                && self.status_bar.is_empty()
+                && !self.calculated_expression
+                && !self.published
+                && !self.workbook_parameter
+                && can_be_unresolved(&self.name);
         };
         let local = match self.scope {
             NameScope::Workbook => None,

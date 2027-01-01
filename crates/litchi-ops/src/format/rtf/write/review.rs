@@ -5,7 +5,10 @@ use super::{
     appearance::unsupported, bound, native_edit, publish_format,
 };
 use crate::value::{Scalar, Test, ValueType};
-use litchi_rtf::{edit::ReviewAction, review::RevisionKind};
+use litchi_rtf::{
+    edit::{Error as EditError, ReviewAction},
+    review::RevisionKind,
+};
 
 pub(super) fn set(
     file: &Rtf,
@@ -71,6 +74,13 @@ pub(super) fn set(
                 .filter(|(_, change)| chosen(change.kind, change.author))
                 .map(|(i, _)| i),
         );
+        // Review what is possible and warn about the rest. If nothing is,
+        // the refusal names the first obstacle.
+        let changes = package.tracked_changes()?;
+        let stays = |i: &usize| changes.get(*i).is_some_and(|c| c.needs_word(action));
+        if !selected.iter().all(stays) {
+            selected.retain(|i| !stays(i));
+        }
     } else if let Item::Revision(i, _) = super::resolve_exact(file, path)?.item {
         selected.push(i);
     }
@@ -95,7 +105,32 @@ pub(super) fn set(
     let native = native_edit(file, limits)?
         .review_changes(&selected, action)
         .map_err(|e| match e {
-            litchi_rtf::edit::Error::Refused(r) => unsupported(name, r.reason()),
+            EditError::Update { index, source } => match *source {
+                EditError::Refused(r) => {
+                    let Some(change) = package
+                        .tracked_changes()
+                        .ok()
+                        .and_then(|changes| changes.get(index))
+                    else {
+                        return unsupported(name, r.reason());
+                    };
+                    let kind = revision::kind(change.kind);
+                    let author =
+                        revision::author(package, change.author).unwrap_or("unknown author");
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!(
+                            "/revision[{}] ({kind}, {author}) — {}",
+                            index + 1,
+                            r.reason()
+                        ),
+                    )
+                    .with_property_wire(name)
+                    .with_format(litchi_core::FileFormat::Rtf)
+                },
+                other => Error::from(other).with_property_wire(name),
+            },
+            EditError::Refused(r) => unsupported(name, r.reason()),
             other => Error::from(other).with_property_wire(name),
         })?;
     let mut commit = publish_format(file, native, limits)?;

@@ -189,7 +189,6 @@ fn xls_capabilities_expose_write_surface() {
     );
 
     for (verb, element, context) in [
-        ("set", "cell", "non-scalar-properties"),
         ("set", "cell", "existing-formula-cells"),
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),

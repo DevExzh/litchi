@@ -193,6 +193,7 @@ impl Diagnostics {
 /// The exact package images before and after an edit.
 #[derive(Clone)]
 pub struct Patch {
+    substitutions: Vec<(crate::Color, crate::Color)>,
     before: Arc<[u8]>,
     after: Arc<[u8]>,
 }
@@ -208,6 +209,12 @@ impl fmt::Debug for Patch {
 }
 
 impl Patch {
+    /// Requested and actual cell colors for which no free palette entry remained.
+    #[must_use]
+    pub fn color_substitutions(&self) -> &[(crate::Color, crate::Color)] {
+        &self.substitutions
+    }
+
     /// The source package image.
     #[must_use]
     pub fn before(&self) -> &[u8] {
@@ -230,6 +237,7 @@ impl Patch {
     #[must_use]
     pub fn inverse(&self) -> Self {
         Self {
+            substitutions: Vec::new(),
             before: Arc::clone(&self.after),
             after: Arc::clone(&self.before),
         }
@@ -298,6 +306,7 @@ pub struct Edit {
     /// storage name.
     storages: Vec<(String, StagedStorage)>,
     removed_cache: Option<u16>,
+    substitutions: Vec<(crate::Color, crate::Color)>,
 }
 
 impl fmt::Debug for Edit {
@@ -328,6 +337,7 @@ impl Edit {
             operations: 0,
             storages: Vec::new(),
             removed_cache: None,
+            substitutions: Vec::new(),
         })
     }
 
@@ -1284,6 +1294,7 @@ impl Edit {
             return Ok(Commit {
                 package: this.base,
                 patch: Patch {
+                    substitutions: this.substitutions,
                     before: Arc::clone(&bytes),
                     after: bytes,
                 },
@@ -1381,7 +1392,11 @@ impl Edit {
         let package = crate::package::republish(&this.base, rendered)?;
         Ok(Commit {
             package,
-            patch: Patch { before, after },
+            patch: Patch {
+                before,
+                after,
+                substitutions: this.substitutions,
+            },
             diagnostics: Diagnostics {
                 changed: true,
                 operations,

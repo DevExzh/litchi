@@ -306,10 +306,10 @@ impl Pptx {
         use crate::markdown::workbook::Parts;
         use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
 
-        let Some((parts, rels)) = (|| match &self.0.owner {
+        let Some((parts, rels, source)) = (|| match &self.0.owner {
             PptxOwner::Eager(package) => {
                 let slide = super::eager_slide_part(self, package, position).ok()??;
-                Some((Parts::Eager(slide.opc), slide.part.rels()))
+                Some((Parts::Eager(slide.opc), slide.part.rels(), None))
             },
             PptxOwner::Source(presentation) => {
                 let index = match &self.0.revision {
@@ -322,7 +322,7 @@ impl Pptx {
                 let slide = presentation.slide(index)?;
                 let package = presentation.source_backed_package();
                 let part = package.part(related::raw::slide_part_uri(&slide)).ok()?;
-                Some((Parts::Source(package), part.rels()))
+                Some((Parts::Source(package), part.rels(), Some(part)))
             },
         })() else {
             return Ok(());
@@ -337,12 +337,38 @@ impl Pptx {
             return Ok(());
         };
         for shape in scene.views() {
-            if !matches!(shape, litchi_pptx::shape::Shape::Picture(_)) {
+            let chart = matches!(shape, litchi_pptx::shape::Shape::Chart(_));
+            if !chart && !matches!(shape, litchi_pptx::shape::Shape::Picture(_)) {
+                continue;
+            }
+            let id = (|| {
+                let payload = litchi_pptx::shape::raw::payload(shape).ok()??;
+                let id = payload.relationship_id().ok()?;
+                if !chart {
+                    return Some(id.into_owned());
+                }
+                // Office stores a picture beside a waterfall, treemap or
+                // similar chart.
+                let find = |xml: &[u8]| {
+                    litchi_drawingml::chart::chartex::frame::preview(xml, &id)
+                        .map(|p| p.relationship)
+                };
+                match &source {
+                    Some(part) => find(part.data().ok()?.as_bytes()),
+                    None => {
+                        let PptxOwner::Eager(package) = &self.0.owner else {
+                            return None;
+                        };
+                        let slide = super::eager_slide_part(self, package, position).ok()??;
+                        find(slide.part.blob())
+                    },
+                }
+            })();
+            if chart && id.is_none() {
                 continue;
             }
             let part = (|| {
-                let payload = litchi_pptx::shape::raw::payload(shape).ok()??;
-                let id = payload.relationship_id().ok()?;
+                let id = id?;
                 let rel = rels.get(&id)?;
                 if rel.is_external() || !matches!(rel.reltype(), IMAGE | STRICT_IMAGE) {
                     return None;

@@ -533,6 +533,9 @@ impl<'a> Tree<'a> {
             visitor,
             base,
         )?;
+        if is_compressed || !ascii {
+            document.object_transport(&input_str, &input_bytes, is_compressed);
+        }
         if matches!(input_str, Cow::Owned(_)) {
             // The lexer saw the one-scalar-per-byte view; report offsets into
             // the transport bytes the caller supplied.

@@ -315,7 +315,7 @@ impl<'a> Parser<'a> {
             body_flow: bool,
             visible_field_result: bool,
             visible_section_format: bool,
-            direct_header_footer: bool,
+            direct_story: bool,
             direct_field_instruction: bool,
             inert_section_format: bool,
         }
@@ -375,7 +375,7 @@ impl<'a> Parser<'a> {
                         body_flow: true,
                         visible_field_result: false,
                         visible_section_format: false,
-                        direct_header_footer: false,
+                        direct_story: false,
                         direct_field_instruction: false,
                         inert_section_format: false,
                     });
@@ -396,7 +396,7 @@ impl<'a> Parser<'a> {
                             body_flow: true,
                             visible_field_result: true,
                             visible_section_format: false,
-                            direct_header_footer: false,
+                            direct_story: false,
                             direct_field_instruction: false,
                             inert_section_format: false,
                         },
@@ -404,7 +404,7 @@ impl<'a> Parser<'a> {
                             body_flow: parent.body_flow,
                             visible_field_result: false,
                             visible_section_format: false,
-                            direct_header_footer: false,
+                            direct_story: false,
                             direct_field_instruction: false,
                             inert_section_format: false,
                         },
@@ -413,7 +413,7 @@ impl<'a> Parser<'a> {
                                 body_flow: true,
                                 visible_field_result: parent.visible_field_result,
                                 visible_section_format: true,
-                                direct_header_footer: false,
+                                direct_story: false,
                                 direct_field_instruction: false,
                                 inert_section_format: false,
                             }
@@ -426,12 +426,16 @@ impl<'a> Parser<'a> {
                             | ControlWord::Footer
                             | ControlWord::FooterFirst
                             | ControlWord::FooterLeft
-                            | ControlWord::FooterRight,
+                            | ControlWord::FooterRight
+                            | ControlWord::Footnote
+                            | ControlWord::Endnote
+                            | ControlWord::ShapeText(_)
+                            | ControlWord::LegacyTextBoxText,
                         ) => NoteGuardContext {
                             body_flow: false,
                             visible_field_result: false,
                             visible_section_format: false,
-                            direct_header_footer: true,
+                            direct_story: true,
                             direct_field_instruction: false,
                             inert_section_format: false,
                         },
@@ -439,14 +443,12 @@ impl<'a> Parser<'a> {
                             body_flow: false,
                             visible_field_result: false,
                             visible_section_format: false,
-                            direct_header_footer: false,
+                            direct_story: false,
                             direct_field_instruction: true,
                             inert_section_format: false,
                         },
                         Some(
                             ControlWord::Annotation
-                            | ControlWord::Footnote
-                            | ControlWord::Endnote
                             | ControlWord::Object
                             | ControlWord::Result
                             | ControlWord::Picture
@@ -456,7 +458,7 @@ impl<'a> Parser<'a> {
                             body_flow: false,
                             visible_field_result: false,
                             visible_section_format: false,
-                            direct_header_footer: false,
+                            direct_story: false,
                             direct_field_instruction: false,
                             inert_section_format: false,
                         },
@@ -464,7 +466,7 @@ impl<'a> Parser<'a> {
                             body_flow: false,
                             visible_field_result: false,
                             visible_section_format: false,
-                            direct_header_footer: false,
+                            direct_story: false,
                             direct_field_instruction: false,
                             inert_section_format: false,
                         },
@@ -472,7 +474,7 @@ impl<'a> Parser<'a> {
                             body_flow: parent.body_flow,
                             visible_field_result: parent.visible_field_result,
                             visible_section_format: parent.visible_section_format,
-                            direct_header_footer: false,
+                            direct_story: false,
                             direct_field_instruction: false,
                             inert_section_format: false,
                         },
@@ -493,7 +495,7 @@ impl<'a> Parser<'a> {
                 },
                 Token::Control(ControlWord::SectionDefault) => {
                     if let Some(context) = contexts.last_mut()
-                        && (context.direct_header_footer || context.direct_field_instruction)
+                        && (context.direct_story || context.direct_field_instruction)
                     {
                         context.inert_section_format = true;
                     }
@@ -573,6 +575,17 @@ impl<'a> Parser<'a> {
                         && disables_body_block_reservation(control) =>
                 {
                     body_block_reservation_eligible = false;
+                },
+                // The specialized readers need revision scopes only in
+                // documents whose token stream contains revision marks.
+                Token::Control(
+                    ControlWord::Revised(true)
+                    | ControlWord::Deleted(true)
+                    | ControlWord::Unknown("crauth" | "oldpprops", _),
+                ) => {
+                    self.text_provenance
+                        .tracking
+                        .get_or_insert_with(Default::default);
                 },
                 Token::Binary(_) if contexts.len() == 1 => ordinary_body_cacheable = false,
                 Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},

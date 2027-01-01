@@ -166,10 +166,28 @@ impl Xls {
             .ok_or_else(|| error(Code::MissingArgument, "a defined name needs a ref"))?;
         let scope = self.name_scope(node.props(), assignments.scope.as_deref())?;
         self.check_table_name(node.props(), &name)?;
-        let index = super::super::node::defined_names(self)?.len();
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .add_commented_name(&name, &formula, scope, assignments.comment.as_deref())
-            .map_err(|e| name_error(e, node.props(), "name", None))?);
+        let names = super::super::node::defined_names(self)?;
+        // A formula can use a name before it is defined. Give the empty label
+        // it created this definition, so that the formula finds it.
+        let label = names.iter().position(|n| {
+            scope.is_none()
+                && n.formula.is_none()
+                && n.can_recreate(&[])
+                && litchi_xls::sheet_name::equivalent(&n.name, &name)
+        });
+        let index = label.unwrap_or(names.len());
+        let comment = assignments.comment.as_deref();
+        let (commit, ()) = publish!(self, limits, |edit| match label {
+            Some(i) => edit.update_defined_name(
+                names[i].record_index,
+                Some(&name),
+                Some(&formula),
+                None,
+                comment,
+            ),
+            None => edit.add_commented_name(&name, &formula, scope, comment),
+        }
+        .map_err(|e| name_error(e, node.props(), "name", None))?);
         Ok((
             commit,
             Path::from_steps(
