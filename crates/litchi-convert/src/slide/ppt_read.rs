@@ -2591,7 +2591,7 @@ impl Reader<'_, '_, '_> {
         };
         if info.transition_type == TransitionType::None && info.advance_mode == AdvanceMode::OnClick
         {
-            // PowerPoint stores such a record for a hidden slide; it says nothing.
+            // Such a record changes nothing in a slide show.
             return Ok(None);
         }
         let mut exact = true;
