@@ -3998,20 +3998,11 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "run",
-      "context": "field-run",
-      "code": "unsupported_property",
-      "followUp": "ODP field editing",
-      "reason": "Page numbers, dates and other fields are computed. Edit the surrounding text or update the field in the presentation program."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "shape",
       "context": "non-paragraph-story",
       "code": "unsupported_property",
       "followUp": "ODP rich text boxes",
-      "reason": "Replacing all the text would remove a field, link or embedded object. Edit the surrounding runs instead."
+      "reason": "The text box contains an embedded object or unrecognized element. Edit the individual paragraphs or surrounding runs."
     },
     {
       "subject": "operation",

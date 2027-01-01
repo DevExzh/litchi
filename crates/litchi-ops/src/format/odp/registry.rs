@@ -814,22 +814,14 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
-    operation_gap(
-        Code::UnsupportedProperty,
-        "set",
-        "run",
-        "field-run",
-        "ODP field editing",
-        "Page numbers, dates and other fields are computed. Edit the surrounding text or update the field in the presentation program.",
-    ),
+pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
     operation_gap(
         Code::UnsupportedProperty,
         "set",
         "shape",
         "non-paragraph-story",
         "ODP rich text boxes",
-        "Replacing all the text would remove a field, link or embedded object. Edit the surrounding runs instead.",
+        "The text box contains an embedded object or unrecognized element. Edit the individual paragraphs or surrounding runs.",
     ),
     operation_gap(
         Code::UnsupportedCapability,
