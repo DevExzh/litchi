@@ -483,6 +483,7 @@ impl<'a> Parser<'a> {
         let mut prefix_end = None;
         while let Some(token) = self.tokens.get(self.pos) {
             self.text_origin = self.pos;
+            let origin = self.pos;
             if prefix_end.is_some_and(|end| self.pos >= end) {
                 self.current_state_mut()?.in_table = false;
                 self.current_cell_text_tokens = None;
@@ -591,6 +592,9 @@ impl<'a> Parser<'a> {
                     }
                     self.pos += 1;
                 },
+            }
+            if self.text_provenance.tracking.is_some() {
+                self.body_change(origin);
             }
         }
 
@@ -862,6 +866,9 @@ impl<'a> Parser<'a> {
         if !self.flushed_body_text && !block.text.trim().is_empty() {
             self.flushed_body_text = true;
         }
+        if self.text_provenance.tracking.is_some() {
+            self.change_text(&block.text);
+        }
         self.blocks.push(block);
         Ok(())
     }
@@ -975,6 +982,12 @@ impl<'a> Parser<'a> {
         start: usize,
         end: usize,
     ) -> crate::Result<()> {
+        if state.revision_type == Some(crate::RevisionType::Deletion)
+            || state.in_table
+            || state.table_nesting_level >= 2
+        {
+            self.change_text(text);
+        }
         if state.revision_overlap {
             return Ok(());
         }

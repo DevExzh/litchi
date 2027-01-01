@@ -131,9 +131,43 @@ impl CellLinks {
         }
     }
 
+    pub(crate) fn array(
+        current: Option<&Self>,
+        bytes: &[u8],
+        sheet: usize,
+        range: crate::formula_metadata::Range,
+        expression: &str,
+    ) -> Result<(crate::formula_metadata::array::Owner, Box<Self>)> {
+        let mut links = match current {
+            Some(links) => links.clone(),
+            None => Self::new(Catalog::read(bytes)?),
+        };
+        let owner = links.encode_array(sheet, range, expression)?;
+        Ok((owner, Box::new(links)))
+    }
+
+    fn encode_array(
+        &mut self,
+        sheet: usize,
+        range: crate::formula_metadata::Range,
+        expression: &str,
+    ) -> Result<crate::formula_metadata::array::Owner> {
+        use crate::formula_expr::{self, Root};
+        let mut expr = crate::writer::FormulaTokenizer::compile_edit(expression)?;
+        formula_expr::extension::validate(&mut expr)?;
+        self.sheet = sheet;
+        let result = formula_expr::encode(&expr, Root::Array, self)
+            .map_err(|e| Error::InvalidFormula(e.to_string()));
+        crate::formula_metadata::array::bound(range, self.checked(result)?)
+    }
+
     fn encode(&mut self, sheet: usize, formula: Expr) -> Result<Vec<u8>> {
         self.sheet = sheet;
         let result = same_sheet::compile_linked(formula, self);
+        self.checked(result)
+    }
+
+    fn checked<T>(&mut self, result: Result<T>) -> Result<T> {
         if let Some(tab) = self.missing_sheet.take() {
             return Err(Error::InvalidFormula(format!(
                 "unknown XLS worksheet '{tab}'"
@@ -549,6 +583,12 @@ impl FormulaReplay {
         self.declared.get(ordinal) == Some(&Some(true))
     }
 
+    /// Whether an expression can be replayed without any workbook operands.
+    #[must_use]
+    pub fn standalone(formula: &str) -> bool {
+        matches!(parse_cell(formula), Ok(CellFormula::Standalone(_)))
+    }
+
     /// Check whether a formula can be set independently at the given tab.
     /// The callback reserves each declaration at most once for this replay.
     /// On failure, the caller can retain the cached result instead.
@@ -574,11 +614,6 @@ impl FormulaReplay {
                 return false;
             }
         }
-        let expr = match parse_cell(formula) {
-            Ok(CellFormula::Standalone(_)) => return true,
-            Ok(CellFormula::Linked(expr)) if !cell.is_array_formula() => expr,
-            _ => return false,
-        };
         let links = &mut self.links;
         let lengths = (
             links.future.len(),
@@ -589,7 +624,16 @@ impl FormulaReplay {
         if let Some(required) = &mut links.required {
             required.clear();
         }
-        if links.encode(sheet, expr).is_ok()
+        let accepted = if let Some(owner) = cell.array_formula() {
+            links.encode_array(sheet, owner.range(), formula).is_ok()
+        } else {
+            match parse_cell(formula) {
+                Ok(CellFormula::Standalone(_)) => return true,
+                Ok(CellFormula::Linked(expr)) => links.encode(sheet, expr).is_ok(),
+                Err(_) => return false,
+            }
+        };
+        if accepted
             && original_names_match(links, cell)
             && links
                 .required
@@ -625,7 +669,11 @@ fn original_names_match(links: &CellLinks, cell: &crate::Cell) -> bool {
     {
         return true;
     }
-    let Some(tokens) = cell.expression_tokens() else {
+    let Some(tokens) = cell
+        .array_formula()
+        .map(|a| a.tokens())
+        .or_else(|| cell.expression_tokens())
+    else {
         return false;
     };
     let mut matches = true;

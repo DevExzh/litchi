@@ -377,10 +377,17 @@ impl<'a> Parser<'a> {
             crate::Error::ParserError("RTF destination has no opening group".to_string())
         })?;
         self.skip_until_close_brace()?;
+        self.tracked_destination(start);
         self.preserve_opaque_tokens(start, self.pos, crate::opaque::Kind::Destination, None)
     }
 
     pub(super) fn preserve_unknown_control(&mut self, token: usize) -> crate::Result<()> {
+        if let Some(Token::Control(
+            c @ ControlWord::Unknown("crauth" | "crdate" | "mvt" | "mvdate" | "mvauth", _),
+        )) = self.tokens.get(token)
+        {
+            self.change_control(c);
+        }
         self.preserve_opaque_tokens(
             token,
             token.saturating_add(1),

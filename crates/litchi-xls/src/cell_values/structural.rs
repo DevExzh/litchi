@@ -267,6 +267,7 @@ pub(crate) use band::{Band, shift_cells};
 mod edge_history;
 #[cfg(test)]
 mod edge_tests;
+mod entry_cache;
 use edge_history::Cursor as EdgeCursor;
 pub(super) use edge_history::History;
 mod pivots;
@@ -2066,7 +2067,7 @@ fn rewrite_worksheet(
     let worksheet = workbook
         .get(start..end)
         .ok_or_else(|| Error::InvalidData("worksheet range is outside Workbook".into()))?;
-    let mut replacement = rebuild_sheet(
+    let replacement = rebuild_sheet(
         worksheet,
         start,
         sheet,
@@ -2075,7 +2076,6 @@ fn rewrite_worksheet(
         layout,
         shared_strings,
     )?;
-    anchors::retarget(&mut replacement, source, operations)?;
     replace_range_and_adjust_bounds(workbook, start, end, &replacement)
 }
 
@@ -2475,12 +2475,7 @@ fn patch_dependencies(
             },
             HLINK => {
                 let payload = record_payload(workbook, record, "HLINK")?;
-                certify_hyperlink_target(
-                    payload,
-                    limits,
-                    target.contains(&record.start),
-                    &target_name,
-                )?;
+                check_hyperlink(payload, limits)?;
             },
             DCON_REF if position >= globals => {},
             pivots::TABLE_11 | pivots::TABLE_12 => {
@@ -2819,6 +2814,11 @@ fn rebuild_sheet(
     }
     apply_row_layout(&mut rows, layout)?;
     patch_row_extents(&mut rows)?;
+    if let RowEdit::Changes(source, changes, _) = edit {
+        // The array layout check must see shared peers pointing at their
+        // new owner before another array can claim their original anchor.
+        anchors::retarget(anchors::Cells::Rows(&mut rows), source, changes)?;
+    }
 
     // Without INDEX, the records from DEFCOLWIDTH on stand where the
     // records after INDEX stand.
@@ -2922,6 +2922,26 @@ fn rebuild_sheet(
     let source_dimensions = worksheet
         .get(records[dimensions].start + 4..records[dimensions].end)
         .unwrap_or_default();
+    // Excel rejects new formula groups in the older indexed export
+    // layout with extended Dimensions and no DefColWidth.
+    if !unindexed
+        && !has_default_width
+        && source_dimensions.len() > 14
+        && operations.iter().any(|op| match op {
+            StructuralChange::Cell {
+                records: Some(bytes),
+                ..
+            } => {
+                matches!(super::groups::pointer(bytes), Some((ARRAY | TABLE, _)))
+            },
+            _ => false,
+        })
+    {
+        return Err(Error::UnsupportedFeature(
+            "resave this older worksheet export in Excel before adding an array or data table"
+                .into(),
+        ));
+    }
     // The source's exactness matters only when the shifted extents differ
     // from the regenerated ones, so the source row table is read only then.
     let stored = match stored_dimensions(source_dimensions, operations) {
@@ -2954,7 +2974,9 @@ fn rebuild_sheet(
         },
         Some(stored)
             if inclusive(computed)
-                && stored == (computed.0, computed.1 - 1, computed.2, computed.3 - 1) =>
+                && stored == (computed.0, computed.1 - 1, computed.2, computed.3 - 1)
+                // Array participants must lie inside the exclusive bounds.
+                && !raw_records(&new_rows)?.iter().any(|r| r.kind == ARRAY) =>
         {
             stored
         },
@@ -3108,6 +3130,11 @@ fn replace_rowless_cells(
         });
     }
     output.extend_from_slice(&worksheet[copied..]);
+    anchors::retarget(anchors::Cells::Rowless(&mut output), source, operations)?;
+    if top.iter().any(|(_, r)| r.kind == entry_cache::ENT_EX_U2) {
+        let records = raw_records(&output)?;
+        entry_cache::discard(&mut output, &records);
+    }
     Ok(output)
 }
 
@@ -3263,7 +3290,7 @@ fn axis_shift(operation: &StructuralChange) -> Option<AxisShift> {
 }
 
 fn patch_coordinate_dependencies(
-    worksheet: &mut [u8],
+    worksheet: &mut Vec<u8>,
     operations: &[&StructuralChange],
     source: Option<(&[u8], &[RawRecord])>,
 ) -> Result<()> {
@@ -3316,6 +3343,7 @@ fn patch_coordinate_dependencies(
         };
         patch_drawing_stream(worksheet, &records, shift, sizes.as_ref())?;
     }
+    entry_cache::discard(worksheet, &records);
     Ok(())
 }
 
@@ -4054,8 +4082,16 @@ fn apply_cell_change(
                 return insert_packed_rk(rows, reference, after);
             }
             if let Some(bytes) = records {
-                let end = cell_group_end(&row.cell_records, index)?;
-                row.cell_records.splice(index..end, split_group(bytes)?);
+                // A packed member shares its record with its neighbours.
+                let span = if matches!(record_kind(&row.cell_records[index])?, MUL_BLANK | MUL_RK) {
+                    let left = cell_column(&row.cell_records[index])? < reference.column();
+                    remove_cell_record(&mut row.cell_records, index, reference)?;
+                    let start = index + usize::from(left);
+                    start..start
+                } else {
+                    index..cell_group_end(&row.cell_records, index)?
+                };
+                row.cell_records.splice(span, split_group(bytes)?);
             } else if expected.0 == Storage::Formula
                 && after.0 == Storage::Formula
                 && !super::values_equal(&expected.1, &after.1)
@@ -5456,86 +5492,13 @@ fn certify_coordinate_shift(
     Ok(())
 }
 
-/// Refuses a hyperlink whose location can name a cell of the shifted
-/// worksheet: a location on another sheet of this workbook, a defined
-/// name (which moves with its own record) and a location inside another
-/// document do not.
-fn certify_hyperlink_target(
-    payload: &[u8],
-    limits: &SourceLimits,
-    in_target: bool,
-    target_name: &str,
-) -> Result<()> {
-    // A hyperlink without a target is left out on read and names no cell.
-    if crate::hyperlinks::target_less_flags(payload).is_some() {
-        return Ok(());
+/// Excel moves the HLink and HLinkTooltip ranges with their cells. The
+/// destination is literal text, even for a location in this workbook.
+fn check_hyperlink(payload: &[u8], limits: &SourceLimits) -> Result<()> {
+    if crate::hyperlinks::target_less_flags(payload).is_none() {
+        crate::hyperlinks::parse_hlink_record(payload, limits)?;
     }
-    let hyperlink = crate::hyperlinks::parse_hlink_record(payload, limits)?;
-    let Some(location) = hyperlink.location() else {
-        return Ok(());
-    };
-    if hyperlink.moniker().is_some() || !location_reaches(location, in_target, target_name) {
-        return Ok(());
-    }
-    Err(Error::refused(
-        RefusalKind::UnsupportedOperation,
-        "edit cells",
-        "row/column movement refuses a hyperlink with an internal location dependency",
-    ))
-}
-
-/// Whether a hyperlink location of this workbook can name a cell of the
-/// worksheet `target_name` (`in_target`: the hyperlink is on that sheet).
-fn location_reaches(location: &str, in_target: bool, target_name: &str) -> bool {
-    let location = location.trim().trim_start_matches('#');
-    let Some((sheet, _cell)) = location.rsplit_once('!') else {
-        return in_target && looks_like_reference(location);
-    };
-    let sheet = sheet.trim();
-    let sheet = match sheet
-        .strip_prefix('\'')
-        .and_then(|inner| inner.strip_suffix('\''))
-    {
-        Some(inner) => inner.replace("''", "'"),
-        None => sheet.to_owned(),
-    };
-    if sheet.contains(':') || sheet.contains('[') {
-        return true;
-    }
-    sheet.eq_ignore_ascii_case(target_name)
-}
-
-/// Whether `text` reads as an A1 cell, range, row or column reference
-/// rather than a defined name.
-fn looks_like_reference(text: &str) -> bool {
-    // `(letters, digits)` of one `$`-optional part such as `$B$12`.
-    let split = |part: &str| {
-        let part = part.trim_start_matches('$');
-        let letters = part.bytes().take_while(u8::is_ascii_alphabetic).count();
-        let rest = part
-            .get(letters..)
-            .unwrap_or_default()
-            .trim_start_matches('$');
-        let digits = rest.bytes().all(|byte| byte.is_ascii_digit());
-        (letters, rest.len(), digits)
-    };
-    let cell = |part: &str| {
-        let (letters, rest, digits) = split(part);
-        (1..=3).contains(&letters) && rest > 0 && digits
-    };
-    let line = |part: &str| {
-        let (letters, rest, digits) = split(part);
-        ((1..=3).contains(&letters) && rest == 0) || (letters == 0 && rest > 0 && digits)
-    };
-    let reference = match text.split_once(':') {
-        None => cell(text),
-        Some((first, last)) => (cell(first) && cell(last)) || (line(first) && line(last)),
-    };
-    // R1C1-style and anything unusual are treated as references.
-    reference
-        || text
-            .bytes()
-            .any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.'))
+    Ok(())
 }
 
 fn certify_mutation(
@@ -6982,25 +6945,13 @@ mod tests {
     }
 
     #[test]
-    fn hyperlink_locations_reach_only_the_shifted_sheet() {
-        assert!(location_reaches("Data!B3", false, "data"));
-        assert!(location_reaches("'Q1 ''24'!A1:B2", false, "Q1 '24"));
-        assert!(!location_reaches("Other!B3", true, "Data"));
-        assert!(location_reaches("B3", true, "Data"));
-        assert!(!location_reaches("B3", false, "Data"));
-        assert!(!location_reaches("SalesTotal", true, "Data"));
-        assert!(location_reaches("A:A", true, "Data"));
-        assert!(location_reaches("Sheet1:Sheet3!A1", false, "Data"));
-    }
-
-    #[test]
     fn a_hyperlink_without_a_target_does_not_hold_a_shift_back() {
         let mut payload = vec![0; 8];
         payload.extend_from_slice(&[0; 16]);
         payload.extend_from_slice(&2u32.to_le_bytes());
         payload.extend_from_slice(&0x14u32.to_le_bytes());
         let limits = SourceLimits::default();
-        assert!(certify_hyperlink_target(&payload, &limits, true, "Data").is_ok());
+        assert!(check_hyperlink(&payload, &limits).is_ok());
         assert!(crate::hyperlinks::parse_hlink_record(&payload, &limits).is_err());
     }
 }

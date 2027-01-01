@@ -3,7 +3,7 @@ use std::mem::size_of;
 
 mod drawing;
 mod metafile;
-pub(crate) use drawing::DrawingSource;
+pub(crate) use drawing::{DrawingSource, shape_identity};
 pub use metafile::placeable_wmf;
 
 const BLOCK_TYPE_OFFSET: usize = 0xE;
