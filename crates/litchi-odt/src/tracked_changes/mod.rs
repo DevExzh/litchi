@@ -27,6 +27,15 @@ pub(super) fn make_error(message: impl Into<String>) -> Error {
 
 pub use model::{Position, Story};
 
+/// What to do with the selected changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Review {
+    /// Keep the current content and formatting.
+    Accept,
+    /// Restore the original content and formatting.
+    Reject,
+}
+
 pub use package::{
     mark_tracked_change_range_xml, mark_tracked_deletion_xml, set_tracked_changes_xml,
     unmark_tracked_change_xml,
