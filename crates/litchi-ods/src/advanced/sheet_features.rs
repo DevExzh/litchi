@@ -1061,7 +1061,10 @@ fn splice_part(
     rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
 }
 
-fn publication(part: &XmlSourcePart, edits: Vec<Splice>) -> Result<XmlSplicePublication> {
+pub(super) fn publication(
+    part: &XmlSourcePart,
+    edits: Vec<Splice>,
+) -> Result<XmlSplicePublication> {
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, replacement) in edits {
         let expected = part

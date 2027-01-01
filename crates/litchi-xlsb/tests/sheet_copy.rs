@@ -142,3 +142,50 @@ fn copied_excel_objects_have_their_own_parts_and_tables() {
     links.sort_unstable();
     assert_eq!(links, ["Budget", "Line_013"]);
 }
+
+#[test]
+fn workbook_names_of_the_source_alone_become_local_on_the_copy() {
+    let mut b = Builder::new();
+    for name in ["Data", "Other"] {
+        let mut sheet = Worksheet::new(name);
+        sheet.set_cell(0, 0, 7.);
+        if name == "Data" {
+            sheet.set_cell(
+                0,
+                1,
+                CellValue::Formula {
+                    formula: "Rate+Base".into(),
+                    cached_value: Some(Box::new(CellValue::Float(14.))),
+                    is_array: false,
+                    array_range: None,
+                },
+            );
+        }
+        b.add_worksheet(sheet);
+    }
+    for (name, sheet) in [("Rate", 0), ("Base", 1)] {
+        b.add_named_range(
+            Definition::new(name.into(), None)
+                .with_formula(area3d_formula(sheet, 0, 0, 0, 0).unwrap()),
+        );
+    }
+    let mut edit = b.build().unwrap().edit().unwrap();
+    edit.copy_sheet(
+        Position::new(0),
+        Position::new(2),
+        "Budget".into(),
+        State::Visible,
+    )
+    .unwrap();
+    let after = edit.commit().unwrap().into_package();
+    let names = after.workbook().unwrap().defined_name_entries().unwrap();
+    let found: Vec<_> = names
+        .iter()
+        .map(|n| (n.name.as_str(), n.scope, n.formula.as_deref().unwrap()))
+        .collect();
+    assert_eq!(found.len(), 3);
+    assert!(found[0].2.starts_with("Data!") && found[0].1.is_none());
+    assert!(found[1].2.starts_with("Other!") && found[1].1.is_none());
+    assert_eq!((found[2].0, found[2].1), ("Rate", Some(2)));
+    assert!(found[2].2.starts_with("Budget!"));
+}

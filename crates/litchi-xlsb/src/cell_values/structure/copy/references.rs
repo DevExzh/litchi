@@ -21,15 +21,26 @@ impl<'a> References<'a> {
         sheet: usize,
     ) -> Result<Self> {
         let entries = book.formula_context.name_bindings.entries();
+        let only_here = names_of_sheet(book, source, sheet)?;
         let mut next = entries.len();
         let mut names = Vec::with_capacity(next);
-        for entry in entries {
-            names.push(if entry.scope == NameScope::Sheet(source) {
-                next += 1;
-                Some(u32::try_from(next).map_err(|_error| refused("too many defined names"))?)
-            } else {
-                None
-            });
+        for (entry, here) in entries.iter().zip(only_here) {
+            let becomes_local = here
+                && entry.scope == NameScope::Workbook
+                && entry.builtin.is_none()
+                && !entry.kind.is_procedure()
+                && !entries.iter().any(|local| {
+                    local.scope == NameScope::Sheet(source)
+                        && super::excel_name_eq(&local.spelling, &entry.spelling)
+                });
+            names.push(
+                if becomes_local || entry.scope == NameScope::Sheet(source) {
+                    next += 1;
+                    Some(u32::try_from(next).map_err(|_error| refused("too many defined names"))?)
+                } else {
+                    None
+                },
+            );
         }
         let mut tables = Vec::new();
         let mut id = book
@@ -220,4 +231,86 @@ impl<'a> References<'a> {
         }
         Ok(out)
     }
+}
+
+/// Which names lead to the copied sheet and to no other one, directly or
+/// through further names. Excel gives the copy its own local version of them.
+fn names_of_sheet(book: &Workbook, source: usize, sheet: usize) -> Result<Vec<bool>> {
+    const HERE: u8 = 1;
+    const ELSEWHERE: u8 = 2;
+    let limits = book.raw_limits_value();
+    let context = &book.formula_context;
+    let count = context.name_bindings.entries().len();
+    let mut targets = vec![0; count];
+    let mut readers = vec![Vec::new(); count];
+    let mut name = 0;
+    for record in Records::new(book.package.main_document_part()?.blob(), limits) {
+        let record = record?;
+        if record.kind() != kind::NAME {
+            continue;
+        }
+        let Some(target) = targets.get_mut(name) else {
+            break;
+        };
+        let data = record.payload();
+        for [body, extra] in crate::sheet::settings::formulas(kind::NAME, data, limits)? {
+            let Ok(tokens) =
+                Parser::with_base_cell_and_extra(&data[body], &data[extra], 0, 0, limits).parse()
+            else {
+                *target |= ELSEWHERE;
+                continue;
+            };
+            for token in tokens {
+                let here = match token {
+                    Token::CellRef3d { sheet_index, .. } | Token::AreaRef3d { sheet_index, .. } => {
+                        context.is_internal_single_sheet_xti(sheet_index)
+                            && usize::try_from(
+                                context.external_sheets[usize::from(sheet_index)].first_sheet,
+                            ) == Ok(source)
+                    },
+                    Token::TableReference(t) if !t.invalid => {
+                        t.external.is_none()
+                            && book
+                                .tables_on_sheet(sheet)
+                                .iter()
+                                .any(|table| Some(table.id) == t.list_index)
+                    },
+                    Token::ExternalName {
+                        sheet_index,
+                        name_index,
+                    } if context.workbook_name_xti(sheet_index) => {
+                        if let Some(uses) = Token::Name(name_index)
+                            .name_ordinal()
+                            .and_then(|n| readers.get_mut(n))
+                        {
+                            uses.push(name);
+                        }
+                        continue;
+                    },
+                    Token::Name(_) => {
+                        if let Some(uses) = token.name_ordinal().and_then(|n| readers.get_mut(n)) {
+                            uses.push(name);
+                        }
+                        continue;
+                    },
+                    Token::ExternalName { .. } | Token::Unknown(_) | Token::PivotName(_) => false,
+                    _ => continue,
+                };
+                *target |= if here { HERE } else { ELSEWHERE };
+            }
+        }
+        name += 1;
+    }
+    // Each of the two bits passes an edge at most once, also in a cycle.
+    let mut pending: Vec<_> = (0..count).filter(|&n| targets[n] != 0).collect();
+    while let Some(n) = pending.pop() {
+        for &reader in &readers[n] {
+            let joined = targets[reader] | targets[n];
+            if joined != targets[reader] {
+                targets[reader] = joined;
+                pending.push(reader);
+            }
+        }
+    }
+    Ok(targets.into_iter().map(|t| t == HERE).collect())
 }
