@@ -140,13 +140,10 @@ impl Shift<'_> {
         graph.spread(effects);
         let mut pending = Effects::default();
         for node in &graph.nodes {
-            if node.dirty {
-                match node.target {
-                    Target::Block((s, r, c)) => {
-                        pending.cells.insert(pack(s, r, c));
-                    },
-                    _ => {},
-                }
+            if node.dirty
+                && let Target::Block((s, r, c)) = node.target
+            {
+                pending.cells.insert(pack(s, r, c));
             }
         }
         if !pending.cells.is_empty() {

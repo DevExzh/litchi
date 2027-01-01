@@ -291,7 +291,7 @@ impl Shift<'_> {
                     let count = get(row_header, 13)? as usize;
                     let first = match self.action {
                         Action::Move(to) => self.at.min(to),
-                        _ => self.at,
+                        Action::Insert | Action::Delete => self.at,
                     };
                     // Only the row header identifies the possible columns of
                     // an opaque cell. Never infer a column from its payload.
