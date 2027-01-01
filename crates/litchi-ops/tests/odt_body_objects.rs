@@ -384,3 +384,52 @@ fn object_directory_preserves_nested_members_and_their_declarations() {
             .unwrap()
     );
 }
+
+#[test]
+fn reviewing_changes_and_editing_objects_preserves_both_publications() {
+    use litchi_ops::Props;
+    let doc = charts(|name, bytes| {
+        if name != "content.xml" {
+            return bytes;
+        }
+        let mut xml = String::from_utf8(bytes).unwrap();
+        let start = xml.find("<office:text ").unwrap();
+        let at = start + xml[start..].find('>').unwrap() + 1;
+        xml.insert_str(at,r#"<text:tracked-changes><text:changed-region text:id="edit"><text:insertion><office:change-info/></text:insertion></text:changed-region></text:tracked-changes><text:p><text:change-start text:change-id="edit"/>new<text:change-end text:change-id="edit"/></text:p>"#);
+        xml.into_bytes()
+    });
+    assert_eq!(property(&doc, "/body/chart[1]", "name"), "Object1");
+    assert_eq!(property(&doc, "/revision[1]", "id"), "edit");
+    let mut review = BatchItem::new("set");
+    review.path = Some("/revision".into());
+    review.props = Some(Props::from_wire([("action", "accept")]));
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/chart[1]".into());
+    let mut picture = BatchItem::new("add");
+    picture.kind = Some("picture".into());
+    picture.parent = Some("/body/p[1]".into());
+    picture.props = Some(Props::from_wire([(
+        "src",
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC",
+    )]));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for items in [[&review, &remove, &picture], [&picture, &remove, &review]] {
+            let batch = doc.batch(items, mode).unwrap();
+            let result = open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+            assert_eq!(result.query("revision").unwrap().count(), 0);
+            assert_eq!(result.query("chart").unwrap().count(), 1);
+            assert_eq!(property(&result, "/body/chart[1]", "name"), "Object2");
+            assert!(result.get("/body/p[1]/frame[1]/picture[1]").is_ok());
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                doc.to_bytes().unwrap()
+            );
+        }
+    }
+}

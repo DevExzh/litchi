@@ -131,3 +131,47 @@ fn warning_names_the_unsupported_visual_and_keeps_the_other_edit() {
         assert_eq!(data[8..13], [42, 0, 5, 4, 0]);
     }
 }
+
+#[test]
+fn cut_is_plain_on_add_and_set_including_over_cut_through_black() {
+    let file = create(FileFormat::Ppt)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("transition"), "cut"),
+        )
+        .unwrap()
+        .file;
+    let plain = atom(&file, 0);
+    assert_eq!(&plain[8..10], &[0, 0]);
+    let mut through_black = file.to_bytes().unwrap();
+    let start = through_black
+        .windows(24)
+        .position(|w| w[..8] == [0, 0, 249, 3, 16, 0, 0, 0] && w[8..] == plain)
+        .unwrap();
+    through_black[start + 16] = 1;
+    for source in [
+        open_bytes(OFFICE).unwrap(),
+        open_bytes(through_black).unwrap(),
+    ] {
+        let before = source.to_bytes().unwrap();
+        let edited = change(&source, &["transition=cut"]);
+        assert_eq!(&atom(&edited, 0)[8..10], &[0, 0]);
+        let mut cut = set(Props::from_wire([("transition", "cut")]));
+        cut.path = Some(SLIDE.into());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch([&cut, &cut], mode).unwrap();
+            assert_eq!(atom(commit.file(), 0), atom(&edited, 0));
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+        }
+    }
+}

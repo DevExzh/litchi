@@ -52,6 +52,7 @@ pub(super) mod defaults;
 pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
+mod controls;
 mod definitions;
 pub(crate) mod find;
 mod formatting;
@@ -64,6 +65,7 @@ mod page;
 mod paragraph;
 pub(crate) mod refresh;
 pub(crate) mod regions;
+mod review;
 pub(crate) mod story;
 mod styles;
 mod table;
@@ -718,12 +720,18 @@ pub(crate) fn set_with_limits<'p, 'v>(
 ) -> Result<Commit> {
     file.check_source()?;
     let props = Props::from_props(props)?;
+    if review::all(&target) {
+        return review::set(file, &target, &[], &props, limits);
+    }
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
     if nodes
         .iter()
         .all(|n| matches!(n.kind, Kind::Picture | Kind::TextBox))
     {
         return drawing::set(file, &nodes, &props, limits);
+    }
+    if nodes.iter().any(|node| node.kind == Kind::Revision) {
+        return review::set(file, &target, &nodes, &props, limits);
     }
     if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
         return styles::modify(file, &nodes, Some(&props), limits);
@@ -743,6 +751,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         if nodes.iter().all(|node| node.kind == Kind::Toc) {
             return toc::modify(file, &nodes, Some(&props), limits);
+        }
+        if nodes.iter().all(controls::is_control) {
+            return controls::modify(file, &nodes, Some(&props), limits);
         }
         return set_parts(file, &nodes, &props, limits);
     }
@@ -1709,6 +1720,9 @@ pub(crate) fn remove_with_limits<'p>(
                 .collect::<Result<Vec<_>>>()?;
             edit.remove_object_frames(&frames).map_err(odf_error)?;
             return finish(file, edit, nodes.len(), limits);
+        }
+        if nodes.iter().all(controls::is_control) {
+            return controls::modify(file, &nodes, None, limits);
         }
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);
