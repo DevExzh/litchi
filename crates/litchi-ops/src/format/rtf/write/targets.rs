@@ -33,9 +33,13 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
         Kind::Paragraph if node.body_paragraph().is_some() => Some(MutationKind::Paragraph),
         Kind::Run if node.paragraph_position().is_some() => Some(MutationKind::Run),
         Kind::Picture if node.paragraph_position().is_some() => Some(MutationKind::Picture),
-        Kind::Section | Kind::Bookmark | Kind::Hyperlink | Kind::Field | Kind::Toc | Kind::Tab => {
-            marks::Target::of(node).map(|_| MutationKind::Mark)
-        },
+        Kind::Ole
+        | Kind::Section
+        | Kind::Bookmark
+        | Kind::Hyperlink
+        | Kind::Field
+        | Kind::Toc
+        | Kind::Tab => marks::Target::of(node).map(|_| MutationKind::Mark),
         _ => destination::Target::of(node).map(|_| MutationKind::Destination),
     }
 }

@@ -1,3 +1,5 @@
+mod index;
+
 use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, MAX_OBJECT_DATA_BYTES, Parser, Token, control_symbol_text,
@@ -14,11 +16,12 @@ impl<'a> Parser<'a> {
     /// Parse an `object` destination without activating or updating its content.
     pub(super) fn parse_object_destination(
         &mut self,
-    ) -> crate::Result<super::super::super::object::EmbeddedObject<'a>> {
+        read_result: bool,
+    ) -> crate::Result<super::super::super::object::EmbeddedObject<'static>> {
         use super::super::super::object::{ObjectKind, ObjectResultKind};
 
         let state = self.current_state()?;
-        if state.destination != Destination::DocumentBody || state.in_table {
+        if read_result && (state.destination != Destination::DocumentBody || state.in_table) {
             return Err(crate::Error::MalformedDocument(
                 "RTF object destination may occur only in the non-table document body".to_string(),
             ));
@@ -178,6 +181,11 @@ impl<'a> Parser<'a> {
                         return Err(crate::Error::MalformedDocument(
                             "invalid RTF object result destination placement".to_string(),
                         ));
+                    }
+                    if !read_result {
+                        self.skip_group()?;
+                        saw_result = true;
+                        continue;
                     }
                     let result = self.parse_object_result_destination()?;
                     object.result_text = Cow::Owned(result.text);
