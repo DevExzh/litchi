@@ -951,14 +951,10 @@ impl Out {
                 && let Value::Color(color) = prop.value()
                 && !crate::format::xls::default_palette_color(*color)
             {
-                self.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("dump skipped {key} at {} because the color is absent from the default XLS palette", node.positional_path()),
-                    )
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Xls),
-                );
+                self.xls_runs
+                    .colors
+                    .pending
+                    .push(crate::Key::wire(key), prop.to_string());
                 continue;
             }
             #[cfg(feature = "odt")]
@@ -2628,6 +2624,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         xls::names::emit(out, book, source);
         xls::tables::emit(out, book, source, &filters);
         xls::widths::emit(out, book, source)?;
+        std::mem::take(&mut out.xls_runs.colors).emit(out, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -2963,6 +2960,7 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
                 props.push(crate::Key::wire("numberformat"), code);
             }
             source.dump_font(&mut props, &mut out.warnings, _path);
+            out.xls_runs.colors.collect(_path, &mut props, xf.is_some());
             if xf.is_some() {
                 out.xls_runs.fonts.properties.clear();
                 out.xls_runs.xf = xf.filter(|_| warnings == out.warnings.len());

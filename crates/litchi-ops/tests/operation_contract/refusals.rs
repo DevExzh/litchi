@@ -318,9 +318,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove("/sheet[1]/J5")
                 .map(drop)
         },
-        ("set", "cell", "non-scalar-properties") => {
-            change(&set(f, a, &["value=Hi"]), a, &["font.color=123456"])
-        },
         ("set", "cell", "native-dependency-closure") => change(
             &fixture("microsoft-office/excel/excel-legacy-sheets.xls"),
             "/sheet[1]/A1",
@@ -408,9 +405,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/Sheet1/A1:B1",
             &["merge=true"],
         ),
-        ("set", "workbook", "row-column-table-targets") => {
-            change(f, "/Sheet1/row[1]", &["value=Hi"])
-        },
         ("remove", "sheet", "macro-and-dialog-tabs") => {
             fixture("microsoft-office/excel/excel-legacy-sheets.xlsm")
                 .remove(tab)

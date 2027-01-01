@@ -33,6 +33,7 @@
 
 mod area;
 mod formatting;
+pub mod frame;
 pub use area::Settings;
 pub use formatting::TextSettings;
 
@@ -55,6 +56,16 @@ use crate::chart::limits::{
 use crate::chart::types::{DataLabelPosition, LegendPosition};
 use crate::color::{Argb, Rgb};
 use crate::{Error, Result};
+
+pub(crate) fn legend_position(position: LegendPosition) -> (&'static str, &'static str) {
+    match position {
+        LegendPosition::Bottom => ("b", "ctr"),
+        LegendPosition::Top => ("t", "ctr"),
+        LegendPosition::Left => ("l", "ctr"),
+        LegendPosition::Right => ("r", "ctr"),
+        LegendPosition::TopRight => ("r", "min"),
+    }
+}
 
 /// The `ChartEx` namespace (`cx:`).
 pub const NAMESPACE: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
@@ -544,13 +555,7 @@ pub(crate) fn write_with_limits(
     write_axes(&mut xml, spec);
     xml.push_str("</cx:plotArea>");
     if let Some(position) = spec.legend() {
-        let (pos, align) = match position {
-            LegendPosition::Bottom => ("b", "ctr"),
-            LegendPosition::Top => ("t", "ctr"),
-            LegendPosition::Left => ("l", "ctr"),
-            LegendPosition::Right => ("r", "ctr"),
-            LegendPosition::TopRight => ("r", "min"),
-        };
+        let (pos, align) = legend_position(position);
         let _ = write!(
             xml,
             r#"<cx:legend pos="{pos}" align="{align}" overlay="{}"/>"#,
@@ -1378,6 +1383,13 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
         .transpose()?
         .flatten()
     {
+        if let Some(body) = chart.child("title").and_then(|t| t.child("txPr")) {
+            let mut visible = String::new();
+            collect_runs(body, &mut visible, limits)?;
+            if !visible.is_empty() && visible != title {
+                spec.extended_settings_mut().stale_title = true;
+            }
+        }
         spec = spec.with_title(title);
     }
     formatting::read(&mut spec, chart, plot_area);

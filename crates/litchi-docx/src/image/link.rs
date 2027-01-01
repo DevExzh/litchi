@@ -24,6 +24,13 @@ pub enum Story<'a> {
 }
 
 impl Story<'_> {
+    /// The related part of a header, footer or note story.
+    #[inline(never)]
+    pub(crate) fn related_part(self, main: &Relationships) -> Result<PackURI> {
+        self.read(main, |part| Ok(part.cloned()))?
+            .ok_or_else(|| Error::PartNotFound("story".to_owned()))
+    }
+
     /// The target of relationship `id` of this story. `read` reads it from
     /// the relationships of another part than the main one.
     pub(crate) fn target(

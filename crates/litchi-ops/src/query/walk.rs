@@ -1078,6 +1078,7 @@ where
             let chain = plan.chains[chain_id as usize];
             if chain.kinds & kind_bit == 0
                 || (verdict == Verdict::Yield && chain.position.is_none())
+                || (plan.top.len() > 1 && !self.nav.in_alternative(node, plan, &chain))
             {
                 continue;
             }

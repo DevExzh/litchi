@@ -2,6 +2,8 @@
 //! identities owned by a copied element are rewritten.
 mod identity;
 mod notes;
+mod ranges;
+mod relocate;
 mod stories;
 pub(in crate::format::docx) use identity::Reserved;
 use stories::{Owner, Paste};
@@ -23,6 +25,82 @@ use crate::{IntoTarget as _, NewNode, PathArg, Placement, Result, transaction::S
 use litchi_core::{Position, selector::Path};
 use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep};
 use litchi_ooxml_common::mce::InScopeNamespaces;
+
+#[inline(never)]
+fn scope_at(source: &litchi_docx::document::Snapshot, offset: usize) -> Result<InScopeNamespaces> {
+    Ok(
+        InScopeNamespaces::at_offset(source.xml_bytes(), offset, &Default::default())
+            .map_err(litchi_docx::Error::from)?,
+    )
+}
+
+fn related_bytes(
+    doc: &Docx,
+    graph: Option<&litchi_docx::opc::Edit>,
+    owners: &[&Owner],
+) -> Result<usize> {
+    let Some(graph) = graph else { return Ok(0) };
+    let package = doc.property_package()?;
+    let before = package.opc_package();
+    let after = graph.package();
+    let mut bytes = 0;
+    for part in after
+        .iter_parts()
+        .filter(|p| !before.contains_part(p.partname()))
+    {
+        bytes += part.payload_len()? + part.rels().to_xml().len();
+    }
+    for owner in owners {
+        let name = match owner.part() {
+            Some(name) => name,
+            None => before.main_document_part()?.partname(),
+        };
+        bytes += before.get_part(name)?.rels().to_xml().len()
+            + after.get_part(name)?.rels().to_xml().len();
+    }
+    Ok(bytes)
+}
+
+fn check_container(parent: &Node<'_>, container: &ElementPath, moving_control: bool) -> Result<()> {
+    if !matches!(
+        parent.kind,
+        Kind::Body
+            | Kind::Cell
+            | Kind::Sdt
+            | Kind::TextBox
+            | Kind::Header
+            | Kind::Footer
+            | Kind::Footnote
+            | Kind::Endnote
+    ) {
+        return Err(refusal(
+            "choose the body, a cell, a story or a block control for this block",
+        ));
+    }
+    if parent.kind == Kind::Sdt {
+        if matches!(container.steps(), [.., ElementStep::Paragraph(_), _]) {
+            return Err(refusal(
+                "choose a block content control instead of an inline control",
+            ));
+        }
+        let control = parent
+            .own_block()
+            .ok_or_else(|| refusal("choose a block content control"))?
+            .indexed()?
+            .content_control()
+            .ok_or_else(|| refusal("choose a block content control"))?;
+        if moving_control && control.lock()?.locks_control() {
+            return Err(refusal("unlock the content control before moving it"));
+        }
+        Ancestors {
+            adding: false,
+            structural: true,
+            bound: false,
+        }
+        .visit(&control)?;
+    }
+    Ok(())
+}
 
 impl Docx {
     #[inline(never)]
@@ -69,39 +147,12 @@ impl Docx {
             donor.path(&original)?
         };
         let container = receiver.path(parent)?;
-        if block && parent.kind == Kind::Sdt {
-            if matches!(container.steps(), [.., ElementStep::Paragraph(_), _]) {
-                return Err(refusal(
-                    "choose a block content control instead of an inline control",
-                ));
-            }
-            let control = parent
-                .own_block()
-                .ok_or_else(|| refusal("choose a block content control"))?
-                .indexed()?
-                .content_control()
-                .ok_or_else(|| refusal("choose a block content control"))?;
-            Ancestors {
-                adding: false,
-                structural: true,
-                bound: false,
-            }
-            .visit(&control)?;
+        if block {
+            check_container(parent, &container, false)?;
         }
         let (anchor, ordinal) = match (kind, &parent.value) {
             (Kind::Paragraph | Kind::Table | Kind::Sdt, _)
-                if parent.kind == Kind::Body
-                    || (block
-                        && matches!(
-                            parent.kind,
-                            Kind::Cell
-                                | Kind::Sdt
-                                | Kind::TextBox
-                                | Kind::Header
-                                | Kind::Footer
-                                | Kind::Footnote
-                                | Kind::Endnote
-                        )) =>
+                if parent.kind == Kind::Body || block =>
             {
                 if kind == Kind::Sdt && matches!(path.steps(), [.., ElementStep::Paragraph(_), _]) {
                     return Err(refusal(
@@ -206,43 +257,10 @@ impl Docx {
             },
         };
         let xml = snapshot.shared_xml()?;
-        let origin = donor.source(self, &snapshot)?;
-        let span = origin.copy_range(&path)?;
-        let source =
-            InScopeNamespaces::at_offset(origin.xml_bytes(), span.start, &Default::default())
-                .map_err(litchi_docx::Error::from)?;
+        let (origin, _) = donor.source(self, &snapshot)?;
         let mut plan = identity::Copy::new(&donor, &receiver);
-        let mut fragment = plan.duplicate(
-            self,
-            &xml,
-            &origin.xml_bytes()[span],
-            &source,
-            origin.word_namespace(),
-            kind,
-        )?;
-        if !matches!((&donor, &receiver), (Owner::Main, Owner::Main)) {
-            fragment = source
-                .make_self_contained(&fragment, &Default::default())
-                .map_err(litchi_docx::Error::from)?
-                .into_owned();
-        }
-        if let Some(graph) = &plan.graph {
-            let original = self.property_package()?;
-            let before = original.opc_package();
-            let after = graph.package();
-            for part in after
-                .iter_parts()
-                .filter(|p| !before.contains_part(p.partname()))
-            {
-                plan.bytes += part.payload_len()? + part.rels().to_xml().len();
-            }
-            let target = match receiver.part() {
-                Some(name) => name,
-                None => before.main_document_part()?.partname(),
-            };
-            plan.bytes += before.get_part(target)?.rels().to_xml().len()
-                + after.get_part(target)?.rels().to_xml().len();
-        }
+        let (fragment, scope) = plan.fragment(self, &xml, &origin, &path, kind)?;
+        plan.bytes += related_bytes(self, plan.graph.as_ref(), &[&receiver])?;
         let mut stories = Vec::new();
         let (after, raw) = Paste {
             step: *path
@@ -252,7 +270,7 @@ impl Docx {
             parent: &container,
             anchor,
             bytes: fragment,
-            scope: matches!((&donor, &receiver), (Owner::Main, Owner::Main)).then_some(&source),
+            scope: scope.as_ref(),
             budget: budget.saturating_sub(plan.bytes),
         }
         .apply(self, &snapshot, &receiver, &mut stories)?;

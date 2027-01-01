@@ -144,6 +144,23 @@ within the main story to give the copy its own annotations. Use Word for
 partial comments, notes with embedded objects, permission ranges, tracked changes, complex fields,
 section breaks and data-bound controls.
 
+In DOCX, move a paragraph, table or editable block control between the
+body, table cells, headers, footers, notes and text boxes. For example,
+`litchi move report.docx '/body/p[2]' --to '/header[1]'` moves the second
+body paragraph to the end of the first header. Use
+`litchi swap report.docx '/header[1]/p[1]' '/footer[1]/p[1]'` to exchange
+the first paragraphs. Turn off Track Changes before moving between stories.
+
+Pictures and hyperlinks travel with the block. To find links in a header,
+use `litchi query report.docx 'header hyperlink'`. A hyperlink query
+includes links in headers, footers and notes. A plain `p` query still
+searches the main story.
+
+When you move a note's first paragraph, its number stays in the note.
+Keep comment ranges and footnote and endnote references in the main story.
+Word drops comments pasted into headers or text boxes. Use an inline
+picture to move a drawing into a note or text box.
+
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
 parent. For example, to move the first run to the start of the second
@@ -1813,21 +1830,27 @@ you set it. Dumps warn when a value cannot be replayed.
 
 ## Tracked changes in RTF documents
 
-Use `query revision` to list tracked runs in source order across body
-paragraphs, table cells, headers, footers, footnotes and endnotes.
+Use `query revision` to list changes in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes. This
+includes hyperlink labels, field results, text boxes and equations.
 `get /revision[1]` shows the first change, including deleted text and
 the author and local date and time when available. The `type` is
-`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+`ins`, `del`, `moveFrom`, `moveTo` or `format`. A paragraph formatting
+change or row end can have empty `text`.
 
 Set `action=accept` or `action=reject` on one path or on `/revision`
-to review all runs. Selecting either end of a named move reviews both
-ends. Rejecting a character formatting change restores the saved
-properties. Discarding a tracked table row removes the row. Review
-overlapping changes and rows of inner tables in Word. Changes inside
-fields, links, equations and text boxes and changes of paragraph
-formatting are not listed and stay tracked. Reviewing `/revision` or a
-filter warns how many of these changes stay and where they are. Run the
-query again after editing because the remaining changes are renumbered.
+to review all changes. Selecting either end of a named move reviews
+both ends. Rejecting a formatting change restores the saved character
+or paragraph properties. Discarding a tracked label keeps the link.
+When the field itself is tracked, discarding it removes its result too.
+Discarding a tracked row removes the row, including in inner tables
+and tables with merged cells.
+
+Review overlapping changes or incomplete saved formatting in Word.
+A bulk or filtered review leaves such changes in links, fields, text
+boxes, equations and paragraph formatting as they are. It warns about
+them and about unlisted changes that remain, such as cell revisions. Run the query again after editing because the
+remaining changes are renumbered.
 
 ```sh
 litchi query draft.rtf revision
@@ -1869,6 +1892,23 @@ the label uses a named font or the document has a stylesheet, theme or
 language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
+
+## Embedded and linked objects in RTF documents
+
+Use `/ole[N]` to address objects in source order across the body, table cells,
+headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
+application and `linked` for an external reference.
+
+```sh
+litchi query report.rtf ole
+litchi get report.rtf 'ole[linked=false]' --save attachments
+litchi remove report.rtf '/ole[1]'
+```
+
+Extraction keeps a packaged file's name when available and never follows a
+link. `fileSize` reports the size of the packaged file or a known native
+data stream in bytes. Removing an object also removes its cached
+preview. Dumps warn when they omit objects.
 
 ## Hyperlinks in RTF documents
 

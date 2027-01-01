@@ -1361,6 +1361,14 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &{
         PropSpec::new("tableSource", ValueType::Text),
     ]
 };
+// Rows and columns accept cell payloads on set only. Read individual cells.
+pub(super) static BAND_PROPS: [PropSpec; 2] = {
+    let mut p = [CELL_WRITE_PROPS[0], CELL_WRITE_PROPS[1]];
+    p[0].access.add = false;
+    p[1].access.add = false;
+    p[1].access.get = false;
+    p
+};
 pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut p = dimensions::row_props(&ROW_WRITE_TABLE);
     p[0].access.add = true;
@@ -1375,6 +1383,8 @@ pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
         super::structure::grid::COLS.readable(),
         ROW_PROPS[5],
         ROW_PROPS[6],
+        BAND_PROPS[0],
+        BAND_PROPS[1],
     ]
 };
 

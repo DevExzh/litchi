@@ -30,6 +30,10 @@ Deleting a populated line removes its cells. A formula that loses its
 entire input gets a `#REF!` reference. Select a line outside an array
 formula or what-if table to avoid splitting its results.
 
+Insert or remove a line within an XLS frozen heading to resize it.
+At least one line stays frozen. To unfreeze the sheet, set `freeze=none`.
+Split panes keep their screen positions.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
@@ -52,9 +56,17 @@ omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
 cells. Excel recalculates them on open with automatic calculation enabled.
 In manual mode, recalculate the workbook in Excel.
 
+To set XLS cell colors, use `font.color=#123456` or `fill=#332255`.
+Litchi uses a free entry in the workbook's 56-color palette when needed.
+If all entries are in use, the command warns which nearest color it used.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
+
+In XLS, a formula such as `FutureTax+1` keeps the name even if it has
+no definition. Excel evaluates the missing name as `#NAME?`. Set
+`ref=5` on `/namedrange[FutureTax]` to define it for all formulas using it.
 
 In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
 classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`
@@ -537,6 +549,25 @@ addresses.
 The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
 again after editing the data. Set `sort=none` or pass an empty `sort`
 value to clear the saved setting without rearranging the rows.
+
+## Filling XLSX rows and columns
+
+Set `value` or `formula` on a row or column to fill the span used by the
+worksheet, including gaps. For example, if the stored cells run from B2
+through E8, `/Sheet1/row[3]` fills B3:E3 and `/Sheet1/col[F]` fills F2:F8.
+Stored blank cells count. An empty sheet starts with just column A for
+a row fill or row 1 for a column fill.
+
+Enter a formula as it should appear in the first selected cell on each
+sheet. With the same bounds, `formula=B2*$A$1` on column F writes
+`B2*$A$1` in F2 and `B8*$A$1` in F8. Read the results on the individual
+cells. You can set layout properties such as `width` or `height` in the
+same command. For a different span, or to write dates, true/false values or
+numbers as text with `type`, select an explicit cell range.
+
+The fill replaces headings and hidden cells in the span too. It is refused
+without any change if it would write into the covered part of a merged
+range, a part of an array formula or a protected or validated cell.
 
 ## XLSX cell formats
 

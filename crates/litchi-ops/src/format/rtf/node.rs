@@ -123,6 +123,7 @@ pub(crate) enum Item<'f> {
     Equation(usize),
     Revision(usize, &'f litchi_rtf::review::TrackedChange),
     Permission(Option<&'f str>, &'f str),
+    Ole(usize),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -407,6 +408,7 @@ impl<'f> Node<'f> {
             | Item::Row { .. }
             | Item::Picture { .. }
             | Item::Equation(_)
+            | Item::Ole(_)
             | Item::Style(_)
             | Item::AbstractNum(_)
             | Item::Num(_)
@@ -584,6 +586,7 @@ impl<'f> Node<'f> {
                 (super::revision::PROPS, Props::Revision(self.doc, change))
             },
             Item::Permission(id, _) => (super::parts::PERMISSIONS, Props::Permission(id)),
+            Item::Ole(index) => (super::ole::PROPS, Props::Ole(self.doc, index)),
             Item::Equation(index) => (super::equation::PROPS, Props::Equation(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
@@ -659,6 +662,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Equation => "equation",
         Kind::Revision => "revision",
         Kind::PermStart => "permStart",
+        Kind::Ole => "ole",
         Kind::Toc => "toc",
         Kind::Break => "break",
         Kind::Tab => "tab",
