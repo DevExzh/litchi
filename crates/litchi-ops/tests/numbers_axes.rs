@@ -237,5 +237,21 @@ fn rows_and_sizes_cross_storage_boundaries() -> Result<(), Box<dyn std::error::E
             "{path}"
         );
     }
+    let smaller = reopened.remove("/sheet[1]/table[2]/row[2]")?;
+    let smaller = open_bytes(smaller.to_bytes()?)?;
+    let last = smaller.get("/sheet[1]/table[2]/row[65536]")?;
+    assert!(
+        last.view()
+            .format()?
+            .any(|p| p.key() == "height" && p.value().to_string() == "52pt")
+    );
+    assert_eq!(
+        smaller
+            .get("/sheet[1]/table[2]/B65536")?
+            .view()
+            .text()?
+            .as_deref(),
+        Some("first")
+    );
     Ok(())
 }

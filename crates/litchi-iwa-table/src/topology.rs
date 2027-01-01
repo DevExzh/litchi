@@ -1140,7 +1140,7 @@ fn plan<P: TableLeaf>(
     // A removed row can leave the last strip without a place in the grid.
     let strips = u64::from(step.after.rows).div_ceil(size.max(1)).max(1);
     let past_end = |key: u32| step.row_axis && u64::from(key) >= strips;
-    let mut dropped_tiles = Vec::new();
+    let mut dropped = Vec::new();
     let headers = single_bytes(store, 1)?.ok_or(Error::InvalidSource)?;
     let buckets = repeated_bytes(headers, 2)?;
     let mut redistributed = if step.row_axis && (!cells_pending || step.removed().is_some()) {
@@ -1176,8 +1176,8 @@ fn plan<P: TableLeaf>(
             if !repeated_bytes(rewritten.as_deref().unwrap_or(data), 5)?.is_empty() {
                 return Err(refuse(Unsupported::StorageLayout));
             }
-            structure::reserve(&mut dropped_tiles, 1)?;
-            dropped_tiles.push(*tile);
+            structure::reserve(&mut dropped, 1)?;
+            dropped.push(*tile);
             continue;
         }
         match rewritten {
@@ -1189,6 +1189,8 @@ fn plan<P: TableLeaf>(
 
     // Header buckets: the edited axis's headers move (a removed one goes),
     // and the other axis's headers lose the removed cells from their counts.
+    let keep = u64::from(step.after.rows).div_ceil(HEADER_BUCKET_ROWS);
+    let mut trim_headers = false;
     for (bucket, reference) in buckets.into_iter().enumerate() {
         let identifier = references::reference_identifier(reference)?;
         let (index, data) = message(working, identifier, &[HEADER_BUCKET_MESSAGE_TYPE])?;
@@ -1207,7 +1209,16 @@ fn plan<P: TableLeaf>(
             )
         }
         .map_err(storage_fault)?;
-        if let Some(rewritten) = rewritten {
+        if step.after.rows < before.rows && bucket >= keep && !cells_pending {
+            if !repeated_bytes(rewritten.as_deref().unwrap_or(data), 2)?.is_empty()
+                || Some(identifier) == single_reference(store, 2)?
+            {
+                return Err(refuse(Unsupported::StorageLayout));
+            }
+            trim_headers = true;
+            structure::reserve(&mut dropped, 1)?;
+            dropped.push(identifier);
+        } else if let Some(rewritten) = rewritten {
             push(identifier, index, rewritten, Vec::new())?;
         }
     }
@@ -1280,11 +1291,20 @@ fn plan<P: TableLeaf>(
             structure::put_varint(&new_model, number, u64::from(new))?
         };
     }
-    if !dropped_tiles.is_empty() {
-        new_model = structure::put_bytes(&new_model, 4, &without_strips(store, strips)?)?;
+    if !dropped.is_empty() {
+        let mut trimmed = without_strips(store, strips)?;
+        if trim_headers {
+            let ids = references::identifiers(store, &[1, 2])?;
+            let retained = &ids[..keep as usize];
+            if retained.iter().any(|id| dropped.contains(id)) {
+                return Err(refuse(Unsupported::StorageLayout));
+            }
+            trimmed = references::rewrite(&trimmed, &[1, 2], retained)?;
+        }
+        new_model = structure::put_bytes(&new_model, 4, &trimmed)?;
     }
     if new_model != model {
-        push(target.model, model_index, new_model, dropped_tiles.clone())?;
+        push(target.model, model_index, new_model, dropped.clone())?;
     }
 
     // The drawable's layout cache stays as it is: the application rebuilds a
@@ -1319,7 +1339,7 @@ fn plan<P: TableLeaf>(
         push(rewrite.object, rewrite.message, rewrite.data, Vec::new())?;
     }
     let mut removed = calculation.removed;
-    removed.extend(dropped_tiles);
+    removed.extend(dropped);
     Ok(Planned {
         replacements,
         removed,
