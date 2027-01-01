@@ -13,6 +13,7 @@
 mod arrange;
 mod author;
 mod frame;
+mod grid;
 mod inventory;
 mod named_styles;
 mod preset;
@@ -60,10 +61,6 @@ pub(super) fn embedded_kind(message_type: u32) -> Option<Kind> {
 }
 
 impl Kind {
-    const fn geometry_editable(self) -> bool {
-        matches!(self, Self::TextBox | Self::Shape | Self::Image) || self.is_placeholder()
-    }
-
     const fn removable(self) -> bool {
         matches!(self, Self::TextBox | Self::Shape | Self::Image | Self::Line)
     }
@@ -238,8 +235,7 @@ impl Drawable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unsupported {
     /// The operation does not support drawables of this kind (for example
-    /// removing a table, chart, group, movie or placeholder, or setting the
-    /// geometry of a table, chart, group, line or movie).
+    /// removing a table, movie or placeholder).
     Kind {
         /// The selected drawable's kind.
         kind: Kind,
@@ -509,6 +505,8 @@ enum Operation {
         message_index: usize,
         message_type: u32,
         geometry: Geometry,
+        grid: Option<Box<grid::Grid>>,
+        line: bool,
     },
     Remove {
         slide: u64,
@@ -822,6 +820,7 @@ pub struct Edit<'a> {
     deltas: BTreeMap<u64, isize>,
     /// The table template and the deck's table count, once read.
     tables: Option<(Option<u64>, usize)>,
+    owners: Option<litchi_iwa_table::structure::collect::Census>,
 }
 
 impl fmt::Debug for Edit<'_> {
@@ -847,6 +846,7 @@ impl<'a> Edit<'a> {
             removed: BTreeSet::new(),
             deltas: BTreeMap::new(),
             tables: None,
+            owners: None,
         }
     }
 
@@ -3682,16 +3682,30 @@ fn commit_operations(
                 message_index,
                 message_type,
                 geometry,
+                grid,
+                line,
             } => {
+                if let Some(grid) = grid {
+                    let before = inventory::read_item(&workspace, *drawable, limits.wire)
+                        .map_err(lift)?
+                        .geometry
+                        .ok_or(Error::InvalidSource)?;
+                    grid.resize(&mut workspace, before, *geometry)
+                        .map_err(lift)?;
+                }
                 stage::set_geometry(
                     &mut workspace,
                     *drawable,
                     *message_index,
                     *message_type,
                     *geometry,
+                    *line,
                 )?;
-                let staged = read_inventory(&workspace, *slide, limits)?;
-                if staged.item(*drawable).and_then(|item| item.geometry) != Some(*geometry) {
+                if inventory::read_item(&workspace, *drawable, limits.wire)
+                    .map_err(lift)?
+                    .geometry
+                    != Some(*geometry)
+                {
                     return Err(Error::Verification);
                 }
                 touched.entry(*slide).or_default().insert(*drawable);

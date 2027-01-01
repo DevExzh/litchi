@@ -1,16 +1,17 @@
 //! Set the frame of a slide drawable by its source identity.
 
 use super::{
-    DrawableSelector, Edit, Error, Geometry, Operation, Refusal, SlideSelector, Unsupported,
+    DrawableSelector, Edit, Error, Geometry, Kind, Operation, Refusal, SlideSelector, Unsupported,
+    inventory,
 };
 
 impl Edit<'_> {
     /// Stage a new frame for one drawable.
     ///
-    /// Text boxes, shapes, images and placeholders are supported; the shape
-    /// path is left unchanged (Keynote scales it to the frame), as the host's
-    /// `set_shape_geometry` does. A geometry without a rotation keeps the
-    /// drawable's current rotation. Setting the current frame stages nothing.
+    /// The frame is in parent coordinates. A geometry without a rotation
+    /// keeps the current angle. Audio controls can be moved with their
+    /// original zero size. Changing a table extent also sizes its grid.
+    /// Setting the current frame stages nothing.
     ///
     /// # Errors
     ///
@@ -39,14 +40,38 @@ impl Edit<'_> {
         drawable: impl Into<DrawableSelector>,
         geometry: Geometry,
     ) -> Result<&mut Self, Error> {
-        if !geometry.is_valid() {
-            return Err(Error::Refused(Refusal::InvalidGeometry));
-        }
         let (selected, item) = self.drawable(slide.into(), drawable.into())?;
-        if !item.kind.geometry_editable() || item.geometry.is_none() {
-            return Err(Error::Refused(Refusal::Unsupported {
+        let unsupported = || {
+            Error::Refused(Refusal::Unsupported {
                 reason: Unsupported::Kind { kind: item.kind },
-            }));
+            })
+        };
+        let original = item.geometry.ok_or_else(unsupported)?;
+        if item.kind == Kind::Other || item.message_type == inventory::CONNECTION_LINE {
+            return Err(unsupported());
+        }
+        let valid = match item.kind {
+            Kind::Audio => {
+                if (geometry.width, geometry.height) != (original.width, original.height)
+                    || geometry
+                        .rotation
+                        .is_some_and(|angle| Some(angle) != original.rotation)
+                {
+                    return Err(unsupported());
+                }
+                geometry.x.is_finite() && geometry.y.is_finite()
+            },
+            Kind::Line if geometry.height == 0.0 && original.height == 0.0 => {
+                geometry.x.is_finite()
+                    && geometry.y.is_finite()
+                    && geometry.width.is_finite()
+                    && geometry.width > 0.0
+                    && geometry.rotation.is_none_or(f32::is_finite)
+            },
+            _ => geometry.is_valid(),
+        };
+        if !valid {
+            return Err(Error::Refused(Refusal::InvalidGeometry));
         }
         let earlier = self
             .operations
@@ -69,7 +94,16 @@ impl Edit<'_> {
             // Already in place: staging nothing keeps the patch a no-op.
             return Ok(self);
         }
+        let grid = if item.kind == Kind::Table
+            && current.is_some_and(|g| (g.width, g.height) != (geometry.width, geometry.height))
+        {
+            Some(Box::new(self.grid(item.identifier)?))
+        } else {
+            None
+        };
         self.operations.push(Operation::Geometry {
+            grid,
+            line: item.kind == Kind::Line,
             slide: selected.identifier,
             drawable: item.identifier,
             message_index: item.message_index,
@@ -78,4 +112,34 @@ impl Edit<'_> {
         });
         Ok(self)
     }
+}
+
+/// A native straight line carries its length in the Bézier path source too.
+pub(super) fn resize_line(payload: &[u8], geometry: Geometry) -> Result<Option<Vec<u8>>, Error> {
+    use litchi_iwa_codecs::drawable::shape_style as codec;
+    let limits = codec::Limits::DEFAULT;
+    if let Some(stored) = codec::line(payload, limits).map_err(|_| Error::InvalidSource)? {
+        let target = codec::Geometry {
+            position: Some([geometry.x, geometry.y]),
+            size: Some([geometry.width, geometry.height]),
+            angle: geometry.rotation,
+            flags: None,
+        };
+        let width = if stored
+            .geometry
+            .size
+            .is_some_and(|[w, _]| w == geometry.width)
+        {
+            stored.natural_width
+        } else {
+            geometry.width
+        };
+        let data = codec::rewrite_line(payload, target, width, limits)
+            .map_err(|_| Error::InvalidSource)?
+            .into_bytes()
+            .into_owned();
+
+        return Ok(Some(data));
+    }
+    Ok(None)
 }
