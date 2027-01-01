@@ -96,3 +96,19 @@ fn a_titled_slide_uses_the_master_styles_behind_a_byte_order_mark() {
         assert!(!content.contains(&format!(r#"style:name="{style}""#)));
     }
 }
+
+#[test]
+fn a_comment_can_be_added_behind_a_byte_order_mark() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/odf/odp/tdf169979.odp");
+    let deck = litchi_ops::open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let added = deck
+        .add(
+            "/slide[1]",
+            NewNode::wire("comment")
+                .prop(Key::wire("author"), "Ann")
+                .prop(Key::wire("text"), "North"),
+        )
+        .unwrap();
+    check(&added.file, &added.path.to_string(), "text", "North");
+}
