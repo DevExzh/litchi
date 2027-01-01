@@ -294,7 +294,23 @@ fn names_of_sheet(book: &Workbook, source: usize, sheet: usize) -> Result<Vec<bo
                         continue;
                     },
                     Token::ExternalName { .. } | Token::Unknown(_) | Token::PivotName(_) => false,
-                    _ => continue,
+                    Token::Number(_)
+                    | Token::String(_)
+                    | Token::Bool(_)
+                    | Token::Error(_)
+                    | Token::Int(_)
+                    | Token::MissingArg
+                    | Token::Parenthesis
+                    | Token::Attribute(_)
+                    | Token::Array { .. }
+                    | Token::Memory { .. }
+                    | Token::CellRef { .. }
+                    | Token::AreaRef { .. }
+                    | Token::ReferenceError { .. }
+                    | Token::BinaryOp(_)
+                    | Token::UnaryOp(_)
+                    | Token::Function { .. }
+                    | Token::TableReference(_) => continue,
                 };
                 *target |= if here { HERE } else { ELSEWHERE };
             }
