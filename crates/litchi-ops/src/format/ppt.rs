@@ -208,7 +208,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Duplicate the slide in PowerPoint",
-        reason: "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint.",
+        reason: "Use PowerPoint to duplicate slides with linked OLE objects or unresolved animation targets, or when comparison history depends on slide order.",
     },
     GapSpec {
         subject: Subject::OperationWire {

@@ -4,6 +4,7 @@ use super::{Error, Position, Refusal, Result, Transaction, blank};
 use crate::{RecordType, record_wire as wire};
 use std::collections::BTreeMap;
 
+mod comments;
 mod resources;
 mod timing;
 use resources::Resources;
@@ -70,7 +71,7 @@ impl Transaction {
             return Err(unsupported());
         }
         let notes = super::read_payload_u32(atom, 24)?;
-        let timed = timing::check(source)?;
+        let extensions = timing::check(source)?;
         let master_id = super::read_payload_u32(atom, 20)?;
         super::require_master(&self.document, master_id)?;
         // Resolve the text against its original drawing and outline. Only the
@@ -103,7 +104,10 @@ impl Transaction {
         super::order::outline(&owner.working, index)?;
         let mut resources = Resources::default();
         let allocation = blank::allocate(&self.working, &self.inserted_records)?;
-        let record = self.copy_page(bytes, allocation, timed, &mut resources)?;
+        let mut record = self.copy_page(bytes, allocation, extensions.timed, &mut resources)?;
+        if extensions.comments {
+            comments::reindex(self, &mut record, &mut resources)?;
+        }
         let group = owner.working.document.edit().slide_group(index)?;
         let mut payload = super::SlidePayload {
             record,
@@ -164,7 +168,7 @@ impl Transaction {
             return Err(bad_notes());
         }
         let allocation = blank::allocate(&self.working, &self.inserted_records)?;
-        let mut page = self.copy_page(bytes, allocation, timing::check(bytes)?, resources)?;
+        let mut page = self.copy_page(bytes, allocation, timing::check(bytes)?.timed, resources)?;
         page[16..20].copy_from_slice(&slide_id.to_le_bytes());
         let pid = resources.insert(self, &page)?;
         let doc = resources

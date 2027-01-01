@@ -361,6 +361,15 @@ pub(crate) fn raise_author_seed(
     author: &str,
     index: i32,
 ) -> Result<Option<Vec<u8>>> {
+    let name = wire::utf16(author);
+    raise_seeds(document, &|key| (key == name).then_some(index))
+}
+
+/// Update all affected authors in one rewrite of the document extension.
+pub(crate) fn raise_seeds(
+    document: &[u8],
+    lookup: &dyn Fn(&[u8]) -> Option<i32>,
+) -> Result<Option<Vec<u8>>> {
     if wire::record_type(document)? != RecordType::Document as u16 {
         return Err(
             Error::Corrupted("comment authors owner is not a DocumentContainer".into()).into(),
@@ -380,7 +389,7 @@ pub(crate) fn raise_author_seed(
     let Some(info) = info else {
         return Ok(None);
     };
-    let Some(rewritten) = raise_seed_in(children[info], author, index)? else {
+    let Some(rewritten) = raise_seed_in(children[info], lookup)? else {
         return Ok(None);
     };
     let mut data = Vec::with_capacity(document.len().saturating_add(8));
@@ -394,26 +403,32 @@ pub(crate) fn raise_author_seed(
     Ok(Some(wire::rebuild(document, &data)?))
 }
 
-fn raise_seed_in(list: &[u8], author: &str, index: i32) -> Result<Option<Vec<u8>>> {
+fn raise_seed_in(list: &[u8], lookup: &dyn Fn(&[u8]) -> Option<i32>) -> Result<Option<Vec<u8>>> {
     let located =
         binary_tag_edit::locate(list, RecordType::DocInfoList as u16, "___PPT10", ELEMENT)?;
     let document = list;
-    let name = wire::utf16(author);
     let mut records = Vec::with_capacity(located.records().len());
     let mut changed = false;
     for record in located.records() {
-        if wire::record_type(record)? != RecordType::CommentIndex10 as u16 || changed {
+        if wire::record_type(record)? != RecordType::CommentIndex10 as u16 {
             records.push(record.to_vec());
             continue;
         }
         let children = wire::child_list(record)?;
-        let named = children.first().is_some_and(|child| {
-            wire::record_type(child).ok() == Some(CSTRING)
-                && wire::payload(child).ok() == Some(name.as_slice())
-        });
+        let Some(name) = children
+            .first()
+            .filter(|c| wire::record_type(c).ok() == Some(CSTRING))
+        else {
+            records.push(record.to_vec());
+            continue;
+        };
+        let Some(index) = lookup(author_key(wire::payload(name)?)) else {
+            records.push(record.to_vec());
+            continue;
+        };
         let mut rewritten = Vec::with_capacity(children.len());
         for child in &children {
-            if named && wire::record_type(child)? == RecordType::CommentIndex10Atom as u16 {
+            if wire::record_type(child)? == RecordType::CommentIndex10Atom as u16 {
                 let mut payload = wire::payload(child)?.to_vec();
                 if payload.len() != 8 {
                     return Err(
@@ -440,6 +455,13 @@ fn raise_seed_in(list: &[u8], author: &str, index: i32) -> Result<Option<Vec<u8>
         return Ok(None);
     }
     located.rebuild(document, &records, &[]).map(Some)
+}
+
+/// Match the reader's handling of NUL-terminated UTF-16 author names.
+pub(crate) fn author_key(name: &[u8]) -> &[u8] {
+    name.chunks_exact(2)
+        .position(|c| c == [0, 0])
+        .map_or(name, |n| &name[..n * 2])
 }
 
 fn comment_indexes(blob: &Blob<'_>) -> Result<Vec<usize>> {

@@ -127,9 +127,11 @@ allows. Set the name, timing, visibility or background separately on the copy.
 
 Copies keep notes, transitions, sounds, animations, links, pictures,
 tables and groups, including in PPT files saved by newer PowerPoint versions.
-The copy has its own notes page, embedded charts and OLE objects.
-Use PowerPoint for slides with review comments, linked OLE objects or
-unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
+The copy has its own notes page, comments, embedded charts and OLE objects.
+Copied comments keep their authors, dates and positions. The dump leaves
+comments out and warns about them.
+Use PowerPoint when comparison history depends on slide order or a slide
+has linked OLE objects or unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
 
 Changing the layout keeps existing shapes and text at their current positions.
 Placeholders without a matching slot become unpositioned. Changing the
