@@ -254,6 +254,7 @@ impl<'a> Parser<'a> {
         while self.nested_table_builders.len() <= index {
             let next = self.nested_table_builders.len() as u8 + 2;
             let mut builder = NestedTableBuilder::new(next);
+            builder.search_start = self.search_start();
             self.take_leading_pictures(&mut builder);
             self.nested_table_builders.push(builder);
         }
@@ -283,6 +284,9 @@ impl<'a> Parser<'a> {
                 end,
             );
         }
+        if self.text_provenance.search.is_some() {
+            self.search_cell(level, text)?;
+        }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
         // Ordinary table text has no revision side effects. Avoid cloning the
@@ -299,9 +303,12 @@ impl<'a> Parser<'a> {
             }
             // Keep the established validation order: the cell buffer is
             // updated before the parser validates the transport slice.
-            std::str::from_utf8(text).map_err(|_err| {
+            let decoded = std::str::from_utf8(text).map_err(|_err| {
                 crate::Error::MalformedDocument("invalid UTF-8 in table revision".to_string())
             })?;
+            if self.text_provenance.tracking.is_some() {
+                self.change_text(decoded);
+            }
             return Ok(());
         }
 
@@ -555,8 +562,10 @@ impl<'a> Parser<'a> {
             .checked_sub(1)
             .and_then(|i| self.token_spans?.get(i))
             .map(|span| span.start);
+        let end = self.search_start();
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
+        let first = std::mem::replace(&mut builder.search_start, end);
         ceiling::TABLE_ROW_CELL_COUNT.check(builder.row.cell_count().saturating_add(1))?;
         let text = std::str::from_utf8(&builder.cell_text).map_err(|_err| {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
@@ -580,6 +589,9 @@ impl<'a> Parser<'a> {
         let bytes = crate::table::charge_table_bytes(previous_bytes, cell.retained_bytes())?;
         builder.row.add_cell(cell);
         builder.cell_text.clear();
+        if let (Some(search), Some(mark)) = (&mut self.text_provenance.search, terminator) {
+            search.nested.push((mark, first..end));
+        }
         self.table_bytes = bytes;
         Ok(())
     }

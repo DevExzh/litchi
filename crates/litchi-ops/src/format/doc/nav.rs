@@ -157,6 +157,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     Node::story(doc, kind, Arc::new(Story::Note(note)), Position::new(index))
                 })))
             },
+            (Kind::Document, _, Kind::Watermark) => match pick(select, 1) {
+                Some(Some(_)) => Ok(found(super::watermark::node(doc)?)),
+                Some(None) => Ok(Lookup::Missing),
+                None => Ok(Lookup::NotApplicable),
+            },
             (Kind::Document, _, Kind::Comments) => match select {
                 Select::None | Select::Last => Ok(if doc.reader()?.comment_count() > 0 {
                     Lookup::Found(Node::comments(doc))
@@ -546,6 +551,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::TextBox, _, Kind::Ole) => {
+                let nodes = super::ole::text_box_nodes(parent)?;
+                let Some(index) = pick(select, nodes.len()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|index| nodes.into_iter().nth(index))))
+            },
             (Kind::Body, _, Kind::Shape) => {
                 let anchors = doc.reader()?.shape_positions();
                 let Some(index) = pick(select, anchors.len()) else {
@@ -616,6 +628,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Item::Row(row), _) => out.kind("tc", row.cell_count()?),
             (Item::Cell(cell, _), _) => out.kind("p", cell.paragraphs()?.len()),
             (Item::Story { story, .. }, _) => out.kind("p", story.paragraphs().len()),
+            (Item::TextBox(_), _) => out.kind("ole", super::ole::text_box_count(parent)),
             (Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..), _) => out
                 .kind(
                     "r",
@@ -753,6 +766,11 @@ pub(super) fn root_marks<'f>(
     nodes: &mut Vec<Node<'f>>,
 ) -> Result<()> {
     let reader = doc.reader()?;
+    if wants(Kind::Watermark)
+        && let Some(mark) = super::watermark::node(doc)?
+    {
+        nodes.push(mark);
+    }
     if wants(Kind::Styles) && reader.stylesheet().is_some() {
         nodes.push(Node::top(doc, Kind::Styles, Item::Bare, Position::new(0)));
     }

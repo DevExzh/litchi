@@ -723,6 +723,7 @@ struct SmartTagSpan {
 }
 
 struct OpenMoveBookmark {
+    change: Option<usize>,
     kind: crate::MoveBookmarkKind,
     tag: String,
     author: u16,
@@ -910,6 +911,7 @@ struct State {
     /// Packed RTF revision timestamp
     revision_date: Option<i32>,
     revision_event_id: Option<usize>,
+    change: Option<std::num::NonZeroU32>,
     revision_overlap: bool,
     paragraph_content_started: bool,
     paragraph_numbering_declared: bool,
@@ -1300,6 +1302,7 @@ struct NestedTableBuilder<'a> {
     row: super::super::table::Row<'a>,
     cell_text: SmallVec<[u8; 128]>,
     text_tokens: Option<Range<usize>>,
+    search_start: usize,
     definition: Option<usize>,
     sources: Vec<crate::model::provenance::StorySource>,
     inner_rows: Vec<crate::model::provenance::InnerRow>,
@@ -1318,6 +1321,7 @@ impl NestedTableBuilder<'_> {
             row: super::super::table::Row::new(),
             cell_text: SmallVec::new(),
             text_tokens: None,
+            search_start: 0,
             definition: None,
             sources: Vec::new(),
             inner_rows: Vec::new(),
@@ -1761,6 +1765,7 @@ impl Default for State {
             revision_author_id: None,
             revision_date: None,
             revision_event_id: None,
+            change: None,
             revision_overlap: false,
             paragraph_content_started: false,
             paragraph_numbering_declared: false,
@@ -2934,6 +2939,7 @@ mod styles;
 mod table_text;
 pub(crate) use table_text::unicode_text_group;
 mod tables;
+mod track;
 mod unicode;
 
 #[cfg(test)]

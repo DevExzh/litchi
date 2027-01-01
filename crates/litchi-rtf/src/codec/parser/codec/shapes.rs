@@ -80,6 +80,7 @@ impl<'a> Parser<'a> {
         let mut bottom = None;
         let mut closed = false;
         let mut saw_shape_result = false;
+        let first = self.search_start();
         let mut saw_shape_text = false;
         let parameter = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::Shape(parameter))) => *parameter,
@@ -139,7 +140,9 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     saw_shape_result = true;
+                    let result = self.search_start();
                     shape.result = self.parse_shape_result()?;
+                    self.search_result(first, result);
                 },
                 Token::OpenBrace
                     if self.nested_control_word() == Some(ControlWord::ShapeProperty) =>
@@ -485,6 +488,8 @@ impl<'a> Parser<'a> {
             .last()
             .and_then(|c| c.link_hidden);
         let mut visibility = Vec::new();
+        // Word changes the fallback length inside the text of a shape.
+        let mut unicode_skips = vec![self.current_state()?.unicode_skip.max(0)];
         let mut background_stack = vec![self.current_state()?.formatting.background_color];
         let mut observed_background: Option<Option<ColorRef>> = None;
         macro_rules! observe_background {
@@ -513,6 +518,7 @@ impl<'a> Parser<'a> {
             .last()
             .is_some_and(|capture| capture.deleted);
         loop {
+            let origin = self.pos;
             deletion.observe(self.tokens.get(self.pos), depth);
             let before = text.len();
             if matches!(self.tokens.get(self.pos), Some(Token::OpenBrace))
@@ -535,6 +541,7 @@ impl<'a> Parser<'a> {
                 Some(Token::CloseBrace) => {
                     depth -= 1;
                     background_stack.pop();
+                    unicode_skips.pop();
                     link_hidden = visibility.pop().unwrap_or_default();
                     self.pos += 1;
                 },
@@ -605,6 +612,7 @@ impl<'a> Parser<'a> {
                         )
                     })?;
                     background_stack.push(inherited);
+                    unicode_skips.push(unicode_skips.last().copied().unwrap_or(1));
                     self.pos += 1;
                 },
                 Some(Token::Control(ControlWord::ShapeText(_))) => {
@@ -612,8 +620,15 @@ impl<'a> Parser<'a> {
                         "RTF shptxt cannot contain another shptxt destination".to_string(),
                     ));
                 },
+                Some(Token::Control(ControlWord::UnicodeSkip(value))) => {
+                    if let Some(skip) = unicode_skips.last_mut() {
+                        *skip = (*value).max(0);
+                    }
+                    self.pos += 1;
+                },
                 Some(Token::Control(ControlWord::Unicode(code))) => {
-                    let decoded = self.parse_destination_unicode_sequence(*code)?;
+                    let skip = unicode_skips.last().copied().unwrap_or(1);
+                    let decoded = self.parse_destination_unicode(*code, skip)?;
                     observe_background!(
                         decoded.chars().any(|character| !character.is_whitespace())
                     );
@@ -719,6 +734,11 @@ impl<'a> Parser<'a> {
                 self.text_provenance.deleted_drawing_text |=
                     deletion.current.active && text.len() > before;
                 text.truncate(before);
+            }
+            if self.text_provenance.search.is_some()
+                && let Some(added) = text.get(before..)
+            {
+                self.search_text(origin, added, crate::edit::TextLocation::Drawing);
             }
             ceiling::SHAPE_TEXT.check(text.len())?;
         }
@@ -1489,6 +1509,7 @@ impl<'a> Parser<'a> {
         let mut in_instance = false;
         let mut saw_instance = false;
         let mut saw_child = false;
+        let first = self.search_start();
         let mut saw_result = false;
         let mut closed = false;
         let parameter = match self.tokens.get(self.pos) {
@@ -1595,7 +1616,9 @@ impl<'a> Parser<'a> {
                             "RTF shprslt may occur once after root shape-group shpinst".to_string(),
                         ));
                     }
+                    let result = self.search_start();
                     group.result = self.parse_shape_result()?;
+                    self.search_result(first, result);
                     saw_result = true;
                 },
                 Token::OpenBrace => {
