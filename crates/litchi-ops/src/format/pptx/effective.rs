@@ -306,6 +306,75 @@ fn value(
     text::paragraph_properties_value(p, key)
 }
 
+/// An example run can already have the requested value while a slide
+/// inherits a different one. Do not materialize missing defaults or
+/// replace a theme font reference with the example's literal typeface.
+pub(super) fn different_default(
+    tree: &super::node::TreeItem,
+    key: &str,
+    current: &Value<'_>,
+) -> bool {
+    use super::node::TreeContainer;
+    use super::spec::{PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE};
+    let run_key = if key == "font" { "font.latin" } else { key };
+    let run = RUN_WRITE_TABLE
+        .lookup(run_key)
+        .and_then(|(i, _)| RunKey::at(i));
+    let paragraph = PARAGRAPH_WRITE_TABLE
+        .lookup(key)
+        .and_then(|(i, _)| ParagraphKey::at(i));
+    // A custom bullet's character depends on its typeface. Its character
+    // alone cannot prove a mismatch with a named list style.
+    if paragraph == Some(ParagraphKey::List)
+        && matches!(current, Value::Text(marker) if marker.chars().count() == 1)
+    {
+        return false;
+    }
+    let Some(shape) = cache::shape_style(tree) else {
+        return false;
+    };
+    let family = shape.local.master_index();
+    // Date, footer and number fields can have their own example fonts.
+    if family == 2 {
+        return false;
+    }
+    // The projection describes the first level. A deeper level can
+    // intentionally have a different indent.
+    fn first(
+        style: &litchi_pptx::opened::TextStyle,
+        run: Option<RunKey>,
+        paragraph: Option<ParagraphKey>,
+    ) -> Option<Value<'_>> {
+        style.paragraphs(0).find_map(|p| {
+            if let Some(key) = run {
+                text::run_value(p.default_run.as_deref()?, key)
+            } else {
+                text::paragraph_properties_value(p, paragraph?)
+            }
+        })
+    }
+    let owner;
+    let mut default = first(&shape.local, run, paragraph);
+    match tree.container {
+        TreeContainer::Master(_) => {
+            let scene = tree.handle.scene();
+            let Ok(styles) =
+                litchi_pptx::opened::TextStyles::read(litchi_pptx::shape::owned::raw::xml(&scene))
+            else {
+                return false;
+            };
+            owner = styles;
+            default = default.or_else(|| first(&owner.master[family], run, paragraph));
+        },
+        // A missing layout property must keep following future changes
+        // to the master.
+        TreeContainer::Layout { .. } => {},
+        _ => return false,
+    }
+    default
+        .is_some_and(|v| !matches!(&v, Value::Text(font) if font.starts_with('+')) && &v != current)
+}
+
 pub(super) fn is_key(name: &str) -> bool {
     name.starts_with("effective.")
         || matches!(name, "phIndex" | "inheritedFrom")

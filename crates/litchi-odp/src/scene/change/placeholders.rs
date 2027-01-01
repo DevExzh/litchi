@@ -18,6 +18,8 @@ const ROLES: [&str; 3] = ["title", "outline", "notes"];
 
 impl Roles {
     fn read(xml: &str) -> Result<Self> {
+        // The reader leaves a leading byte order mark out of its positions.
+        let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
         let mut roles = Self::default();
         let mut reader = quick_xml::Reader::from_str(xml);
         let mut prefixes = crate::scene::Prefixes::default();

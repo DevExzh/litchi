@@ -269,6 +269,14 @@ fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
                 == bytes
         );
         for (a, b) in [(first, last), (last, first)] {
+            let repeated = file
+                .batch([set(a, "0000FF"), set(b, "0000FF")], mode)
+                .unwrap();
+            assert_eq!(repeated.diagnostics().commits(), 1);
+            assert!(repeated.file().to_bytes().unwrap() == blue.file().to_bytes().unwrap());
+            assert!(
+                matches!(repeated.value(), [ItemResult::Applied(first), ItemResult::Applied(second)] if first.changed && !second.changed)
+            );
             let batch = file
                 .batch([set(a, "0000FF"), set(b, "FF0000")], mode)
                 .unwrap();

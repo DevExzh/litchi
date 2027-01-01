@@ -44,6 +44,7 @@ pub(crate) fn parse(
     }
 
     let mut reader = NsReader::from_str(source);
+    let prefix = litchi_odf_common::core::private::XmlOffsets::new(source).start() as u64;
     let mut buffer = Vec::new();
     let mut location = LocationHandler::new(source, styles_xml, limits);
     let mut protection = ProtectionHandler::default();
@@ -54,7 +55,7 @@ pub(crate) fn parse(
     let mut attributes = 0usize;
 
     loop {
-        let pos_before = reader.buffer_position();
+        let pos_before = prefix + reader.buffer_position();
         let (namespace, event) = match reader.read_resolved_event_into(&mut buffer) {
             Ok(resolved) => resolved,
             Err(error) => {
@@ -78,7 +79,7 @@ pub(crate) fn parse(
         // each historical loop body classified it.
         let location_namespace = codec::location_namespace(&namespace);
         let protection_namespace = protection::classify(&namespace);
-        let pos_after = reader.buffer_position();
+        let pos_after = prefix + reader.buffer_position();
         codec::validate_event_budget(
             &event,
             pos_before,

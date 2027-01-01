@@ -47,6 +47,11 @@ impl Parser<'_> {
         let Some(kind @ (C::Picture | C::ShapePicture(_) | C::NonShapePicture(_))) =
             self.nested_control_word()
         else {
+            // An object owns its preview. Keep the containing group's range
+            // while the story continues reading its result as usual.
+            if matches!(owner, Owner::Text(_)) {
+                self.story_object(self.pos);
+            }
             return Ok(false);
         };
         let start = self.pos;

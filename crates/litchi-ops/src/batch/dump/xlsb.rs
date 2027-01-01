@@ -38,10 +38,10 @@ pub(super) struct Formulas {
     warned: Option<usize>,
 }
 
-/// A fresh XLSB cell edit has no name table or sheet links. Test only
-/// candidate formulas, so a literal such as "Done!" still round trips.
+/// A fresh XLSB cell edit has no names, sheet links or structured tables.
+/// Test only candidate formulas so a literal such as "Done!" still round trips.
 pub(super) fn replayable(out: &mut Out, sheet: usize, formula: &str) -> bool {
-    if (!out.xlsb_formulas.has_names && !formula.contains('!'))
+    if (!out.xlsb_formulas.has_names && !formula.contains(['!', '[']))
         || litchi_xlsb::package::formula::text::Compiler::compile(formula).is_ok()
     {
         return true;
