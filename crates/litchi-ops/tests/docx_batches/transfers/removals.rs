@@ -105,8 +105,7 @@ fn accepting_a_deletion_shortens_crossing_bookmarks_and_drops_enclosed_ones() {
     }
 }
 
-#[test]
-fn accepting_an_embedded_equation_deletion_keeps_only_shared_parts() {
+fn document_with_object() -> (File, String, std::ops::Range<usize>) {
     let file = litchi_ops::open_bytes(
         include_bytes!(
             "../../../../../test-data/libreoffice-core/sw/qa/core/data/ooxml/pass/fdo78906.docx"
@@ -119,7 +118,13 @@ fn accepting_an_embedded_equation_deletion_keeps_only_shared_parts() {
         .rfind("<w:r ")
         .unwrap();
     let end = xml[start..].find("</w:r>").unwrap() + start + 6;
-    let object = &xml[start..end];
+    (file, xml, start..end)
+}
+
+#[test]
+fn accepting_an_embedded_equation_deletion_keeps_only_shared_parts() {
+    let (file, xml, range) = document_with_object();
+    let object = &xml[range];
     for shared in [false, true] {
         let other = if shared { object } else { "" };
         let source = with_xml(
@@ -144,5 +149,29 @@ fn accepting_an_embedded_equation_deletion_keeps_only_shared_parts() {
         let doc = main_document_xml(&edited);
         assert_eq!(doc.matches("<w:object").count(), usize::from(shared));
         assert!(!doc.contains("<w:del "));
+    }
+}
+
+#[test]
+fn a_deleted_vml_fill_releases_its_image_unless_another_shape_uses_it() {
+    let (file, xml, range) = document_with_object();
+    let fill =
+        r#"<w:r><w:pict><v:rect id="A"><v:fill type="frame" r:id="rId5"/></v:rect></w:pict></w:r>"#;
+    for other in [String::new(), fill.replace("id=\"A\"", "id=\"B\"")] {
+        let content = format!(r#"<w:del w:id="12" w:author="Ada">{fill}</w:del>{other}"#);
+        let source = with_xml(
+            &file,
+            xml.replace(&xml[range.clone()], &content),
+            SourceMode::Auto,
+        );
+        let edited = check(
+            &source,
+            r#"[{"command":"set","path":"/revision","props":{"action":"accept"}}]"#,
+        );
+        assert_eq!(
+            parts(&edited).contains_key("word/media/image1.wmf"),
+            !other.is_empty()
+        );
+        assert!(main_document_xml(&edited).contains(&other));
     }
 }
