@@ -115,7 +115,7 @@ fn warning_mode_never_turns_a_refused_copy_into_a_new_slide() {
     use litchi_ops::Code;
     use litchi_ops::batch::{ItemResult, Options, Unsupported};
 
-    let path = "poi/test-data/slideshow/WithComments.ppt";
+    let path = "govdocs1/ppt/123307.ppt";
     let original = fixture(path);
     let source = eager(&original);
     let copy = ("DuPlicateFrom", "1");
@@ -466,4 +466,76 @@ fn explicit_blank_replaces_the_modern_layout_on_the_requested_slide_only() {
         .file;
     assert!(bound(&copy, 0));
     assert!(!bound(&copy, 5));
+}
+
+#[test]
+fn copied_comments_keep_their_content_with_independent_author_indexes() {
+    let mut fresh = created().add("/", NewNode::wire("slide")).unwrap().file;
+    for author in ["Anne", "Ben", "Anne"] {
+        fresh = fresh
+            .add(
+                "/slide[1]",
+                NewNode::wire("comment")
+                    .prop(Key::wire("author"), author)
+                    .prop(Key::wire("text"), "Please check"),
+            )
+            .unwrap()
+            .file;
+    }
+    for source in [
+        fresh,
+        eager(&fixture("poi/test-data/slideshow/WithComments.ppt")),
+    ] {
+        let before = source.to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let mut copy = BatchItem::new("add");
+            copy.kind = Some("slide".into());
+            copy.parent = Some("/".into());
+            copy.props = Some(Props::from_wire([("duplicateFrom", "1")]));
+            let commit = source.batch([&copy, &copy], mode).unwrap();
+            let after = commit.file().to_bytes().unwrap();
+            let file = eager(&after);
+            let pkg = litchi_ppt::Package::from_bytes(&after).unwrap();
+            let catalog = pkg.presentation().unwrap().comment_catalog().unwrap();
+            let [original, first, second] = catalog.slides() else {
+                panic!("expected three reviewed slides")
+            };
+            for slide in [first, second] {
+                assert_eq!(slide.comments.len(), original.comments.len());
+                for (old, copied) in original.comments.iter().zip(&slide.comments) {
+                    let mut expected = old.clone();
+                    assert!(copied.index > old.index);
+                    expected.index = copied.index;
+                    assert_eq!(*copied, expected);
+                }
+            }
+            let mut keys = std::collections::HashSet::new();
+            for comment in catalog.comments() {
+                assert!(keys.insert((&comment.author, comment.index)));
+            }
+            let changed = file
+                .set(
+                    "/slide[2]/comment[1]",
+                    litchi_ops::props::wire_entries(["text=Checked"]),
+                )
+                .unwrap();
+            assert_eq!(
+                value(&changed, "/slide[1]/comment[1]", "text"),
+                value(&source, "/slide[1]/comment[1]", "text")
+            );
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&file)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+            let dump = file.dump().unwrap();
+            let replay = created().batch(dump.items(), mode).unwrap();
+            assert_eq!(super::previews(replay.file()).len(), 3);
+        }
+    }
 }

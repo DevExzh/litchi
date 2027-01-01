@@ -31,6 +31,22 @@ impl Edit {
         })
     }
 
+    /// Edit one character run in a table cell. Member, row and column
+    /// positions start at zero. An empty member path selects a direct table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses covered cells, invalid text ranges and incompatible alternate drawings.
+    pub fn set_table_run(
+        &mut self,
+        root: super::Target,
+        members: &[usize],
+        cell: (Position, Position),
+        change: &crate::slide_order::TableRun,
+    ) -> Result<()> {
+        self.stage(1, |tx| tx.set_table_run(root, members, cell, change))
+    }
+
     /// Change a table on a slide or in a group. Each member index selects a child,
     /// starting at zero. For insertions, supply an optional size in master
     /// units and one seed per column (one shared seed for a new column).

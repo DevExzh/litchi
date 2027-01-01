@@ -18,9 +18,17 @@ pub struct Watermark {
     pub opacity: Option<i32>,
     /// WordArt font size in 16.16 points.
     pub size: Option<i32>,
+    /// Whether the picture is drawn with changed brightness or contrast.
+    pub washout: bool,
 }
 
 impl Watermark {
+    /// The shape and its header-story-relative character position.
+    #[must_use]
+    pub const fn anchor(&self) -> &ShapeAnchor {
+        &self.anchor
+    }
+
     /// Width and height of the anchor rectangle in twips.
     #[must_use]
     pub fn extent(&self) -> Option<(i32, i32)> {
@@ -74,6 +82,8 @@ impl Watermark {
                 .rem_euclid(360 << 16),
             opacity: props.get_int(Id::FillOpacity),
             size: props.get_int(Id::GeoTextDefaultPointSize),
+            washout: picture
+                && (props.has(Id::PictureBrightness) || props.has(Id::PictureContrast)),
         })
     }
 }
@@ -90,6 +100,14 @@ pub struct WatermarkUpdate {
     pub color: Option<(u8, u8, u8)>,
     /// Clockwise rotation in 16.16 degrees.
     pub rotation: Option<i32>,
+    /// WordArt opacity in 16.16 units, from zero through one.
+    pub opacity: Option<i32>,
+    /// WordArt font size in 16.16 points.
+    pub size: Option<i32>,
+    /// Unrotated frame width in twips.
+    pub width: Option<i32>,
+    /// Unrotated frame height in twips.
+    pub height: Option<i32>,
 }
 
 /// Word stores the frame around the same centre, with its axes exchanged

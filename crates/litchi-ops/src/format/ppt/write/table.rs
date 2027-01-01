@@ -379,8 +379,14 @@ pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Resu
 
 /// Attribute a layout refusal to the size or span that requested it. A
 /// failed native operation still aborts this entire staging transaction.
-pub(super) fn stage(action: Action, edit: &mut litchi_ppt::package::edit::Edit) -> Result<()> {
+pub(super) fn stage(mut action: Action, edit: &mut litchi_ppt::package::edit::Edit) -> Result<()> {
     use litchi_ppt::slide_order::DrawingChange;
+    if let Action::CellRun(run) = &mut action {
+        let key = std::mem::take(&mut run.key);
+        return action
+            .stage(edit)
+            .map_err(|e| super::presentation::named_error(super::native_edit_error(e), &key));
+    }
     let property = match &action {
         Action::Table(_, _, key) => *key,
         Action::Size(_, DrawingChange::ResizeRow(..)) => "height",
@@ -401,4 +407,32 @@ pub(super) fn stage(action: Action, edit: &mut litchi_ppt::package::edit::Edit) 
             .caused_by_argument(code)
             .with_property_wire(property)
     })
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CellRun {
+    pub table: Address,
+    pub cell: (Position, Position),
+    pub change: litchi_ppt::slide_order::TableRun,
+    pub key: String,
+}
+
+pub(super) fn run_key(props: &crate::Props<'_>, text: Option<&str>) -> Result<String> {
+    let key = props
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+        .or_else(|| props.iter().next())
+        .ok_or_else(|| unsupported_target("select a run property"))?
+        .0
+        .as_str();
+    if text.is_some_and(|s| {
+        s.chars()
+            .any(|c| c < ' ' && c != '\t' || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    }) {
+        return Err(super::elements::invalid(
+            "run text cannot contain line breaks or invalid XML characters",
+        )
+        .with_property_wire(key));
+    }
+    Ok(key.to_owned())
 }

@@ -25,6 +25,7 @@ use crate::raw::worksheet::edit::{Action, rewrite_value_only_with_provenance};
 use crate::workbook::source::{LazySource, own_selector};
 use crate::{Selector, SourceBackedWorkbook};
 
+mod publication;
 pub mod sheet;
 
 /// Maximum unique cells in one atomic value transaction.
@@ -344,9 +345,7 @@ impl crate::workbook::source::deferred::Change for Record {
     fn write(&self, package: &SourceBackedPackage, writer: &mut dyn Write) -> Result<()> {
         package.check_execution()?;
         crate::workbook::source::deferred::Change::check(self, package)?;
-        let plan = self.after().topology_plan_from(self.before())?;
-        package.clone().write_topology_to_stream(writer, plan)?;
-        Ok(())
+        crate::workbook::source::deferred::Change::write_authenticated(self, package, writer)
     }
 
     fn write_authenticated(
@@ -356,7 +355,8 @@ impl crate::workbook::source::deferred::Change for Record {
     ) -> Result<()> {
         package.check_execution()?;
         let plan = self.after().topology_plan_from(self.before())?;
-        package.clone().write_topology_to_stream(writer, plan)?;
+        publication::source(package, self.before().sheets(), self.after().sheets())?
+            .write_topology_to_stream(writer, plan)?;
         Ok(())
     }
 }

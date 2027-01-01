@@ -1920,6 +1920,10 @@ pub mod cell {
     pub use super::Vertical;
 }
 
+pub mod column {
+    pub use super::Type;
+}
+
 pub mod comment {
     pub use super::Direction;
 }
@@ -2122,6 +2126,7 @@ pub mod row {
     pub use super::LineRule;
     pub use super::RevisionType;
     pub use super::RowAlign;
+    pub use super::Type;
 }
 
 pub mod ruby {
