@@ -179,3 +179,8 @@ pub(super) fn bitmap_file(dib: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(dib);
     bytes
 }
+
+/// Signed OfficeArt 16.16 fractions from thousandths of one percent.
+pub(super) fn doc_crop(crop: [i32; 4]) -> [i32; 4] {
+    crop.map(|v| (f64::from(v) * (65_536.0 / 100_000.0)).round() as i32)
+}

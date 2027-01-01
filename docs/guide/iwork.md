@@ -80,6 +80,30 @@ pass each format's source and semantic limits.
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
 
+## Adding a Keynote table
+
+Add a `table` to a slide with `rows` and `cols` or with `data`. The first
+table uses a table style from the presentation theme. This also works
+after you remove the last table. If the deck already contains a table,
+new tables copy its styles and header settings.
+
+## Moving and sizing Keynote objects
+
+Use `set` on a slide's `table`, `chart`, `group`, `connector` (straight
+line) or `video`. For example, setting `x=72pt`, `width=480pt` and
+`rotation=15` on `/slide[1]/table[1]` moves its left edge, scales the
+columns proportionally and rotates the table by 15 degrees. Setting
+`height` scales the rows. The position (`x`, `y`) and size describe
+the frame before rotation.
+
+A group that contains objects can be moved and rotated. Resize it in
+Keynote, because each object in it has its own size. A straight line
+has no height: set `width` for its length and `rotation` for its direction.
+
+Use `x` and `y` to move an `audio` control. It has no visible movie
+frame to resize or rotate. Move an attached connection line by moving
+its endpoints in Keynote. Unlock a locked object in Keynote first.
+
 ## Removing Keynote objects
 
 Use `remove` with a slide path such as `/slide[1]/table[1]`,
@@ -87,6 +111,11 @@ Use `remove` with a slide path such as `/slide[1]/table[1]`,
 shapes. Removing an object also removes its animation builds and their
 steps. If another object still needs the target, remove that dependency
 in Keynote first. Charts and groups cannot be removed through these paths.
+
+Removing a title or body placeholder hides it on the slide. Use
+`hidden=false` to show it again. Animations on other objects stay in
+place. If a build targets the placeholder itself or the slide style
+overrides visibility, change that setting in Keynote first.
 
 ## Paragraph boundaries
 
@@ -174,6 +203,18 @@ In Numbers, set `height` on `/sheet[1]/table[1]/row[2]` or `width` on
 length. A bare number means points. For example, `width=144` and
 `width=2in` set the same width. Set the property to JSON `null` to restore
 the table default. `get` and `query` report only explicit overrides.
+
+Within one Numbers table, use `move` to reposition a row or column and
+`swap` to exchange two rows or two columns. For example,
+`litchi move book.numbers '/sheet[1]/table[1]/row[2]' --index 3`
+puts the second row fourth. The path counts from one and the destination
+index counts from zero. Values, formats, sizes and comments follow the
+moved cells. Formulas follow their references and keep their saved
+results. Only a formula that reads the moved cells in another order, or
+depends on one that does, loses its result until recalculation. A merged range must stay rectangular with
+its original top-left cell, and a formula range must stay contiguous.
+Tables with active filters, categories, pivots, dependent charts or
+unsupported calculation dependencies can block a move or swap.
 
 Pages body tables and Keynote slide tables can be omitted from text
 and Markdown when their cell lists share segments with another table

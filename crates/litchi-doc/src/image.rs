@@ -4,6 +4,7 @@ use std::mem::size_of;
 mod drawing;
 mod metafile;
 pub(crate) use drawing::{DrawingSource, shape_identity};
+pub use metafile::placeable_wmf;
 
 const BLOCK_TYPE_OFFSET: usize = 0xE;
 const MM_MODE_TYPE_OFFSET: usize = 0x6;
@@ -356,18 +357,7 @@ impl Image {
         }
         let shape =
             litchi_odraw::Container::try_new(record).map_err(ImageError::DecodeOfficeArtRecord)?;
-        use litchi_odraw::prop::Id;
-        let props =
-            litchi_odraw::prop::Props::from_container(&shape, litchi_odraw::Limits::default())
-                .map_err(ImageError::DecodeOfficeArtRecord)?;
-        let crop = [
-            Id::BlipCropFromLeft,
-            Id::BlipCropFromTop,
-            Id::BlipCropFromRight,
-            Id::BlipCropFromBottom,
-        ]
-        .map(|id| props.get_int(id).unwrap_or(0));
-        Ok((description(&props)?, crop))
+        shape_attributes(&shape)
     }
 
     /// Get raw image data from the document buffer (zero-copy when possible).
@@ -473,15 +463,21 @@ impl Image {
     }
 }
 
-/// The alternative text of the picture `shape` draws: its `wzDescription`
-/// property (0x0381, [MS-ODRAW] 2.3.4.3), a NUL-terminated UTF-16LE string,
-/// `None` when it is absent or empty.
-pub(crate) fn shape_description(
+/// Read the description and crop from the same OfficeArt property table.
+fn shape_attributes(
     shape: &litchi_odraw::Container<'_>,
-) -> Result<Option<String>, ImageError> {
+) -> Result<(Option<String>, [i32; 4]), ImageError> {
+    use litchi_odraw::prop::Id;
     let props = litchi_odraw::prop::Props::from_container(shape, litchi_odraw::Limits::default())
         .map_err(ImageError::DecodeOfficeArtRecord)?;
-    description(&props)
+    let crop = [
+        Id::BlipCropFromLeft,
+        Id::BlipCropFromTop,
+        Id::BlipCropFromRight,
+        Id::BlipCropFromBottom,
+    ]
+    .map(|id| props.get_int(id).unwrap_or(0));
+    Ok((description(&props)?, crop))
 }
 
 fn description(props: &litchi_odraw::prop::Props<'_>) -> Result<Option<String>, ImageError> {

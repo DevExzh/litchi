@@ -1,9 +1,9 @@
 //! Interleave pictures and equations at their original story offsets.
+use super::picture;
 use super::{
     Budget, Category, Event, FileFormat, Inline, Location, Reason, Recorder, Result, RunProps,
     push_event,
 };
-use super::{ImageData, picture};
 use crate::report::ShapeContainer;
 pub(super) use litchi_rtf::math::Story;
 use litchi_rtf::{Package, picture::Owner};
@@ -47,7 +47,7 @@ pub(super) fn collect(
     target: FileFormat,
     events: &mut Events,
     order: &dyn Fn(usize) -> (usize, usize),
-    images: &mut Vec<ImageData>,
+    images: picture::Pictures<'_>,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<Stories> {
@@ -94,7 +94,8 @@ pub(super) fn collect(
                 )?;
                 continue;
             }
-            let Some(picture) = picture::collect(pic, images, target, rec, budget)? else {
+            let Some(picture) = picture::collect(pic, (images.0, images.1), target, rec, budget)?
+            else {
                 continue;
             };
             let entries = stories.list(item.owner);

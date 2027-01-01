@@ -112,35 +112,6 @@ pub(super) fn repeated_bytes(data: &[u8], number: u32) -> Result<Vec<&[u8]>> {
     Ok(output)
 }
 
-/// The values of every unpacked varint field `number`; a packed occurrence
-/// is decoded too.
-pub(super) fn repeated_varints(data: &[u8], number: u32) -> Result<Vec<u64>> {
-    let mut output = Vec::new();
-    for field in fields(data)? {
-        if field.number != number {
-            continue;
-        }
-        match field.wire_type {
-            0 => {
-                reserve(&mut output, 1)?;
-                output.push(varint(field.payload)?);
-            },
-            2 => {
-                let mut rest = field.payload;
-                while !rest.is_empty() {
-                    let (value, length) = litchi_iwa_common::varint::decode_varint_from_bytes(rest)
-                        .map_err(|_error| Error::Invalid)?;
-                    reserve(&mut output, 1)?;
-                    output.push(value);
-                    rest = rest.get(length..).ok_or(Error::Invalid)?;
-                }
-            },
-            _ => return Err(Error::Invalid),
-        }
-    }
-    Ok(output)
-}
-
 /// Rebuild `data`, replacing each field for which `map` returns `Some`
 /// (an empty replacement drops the field) and copying the rest.
 pub(super) fn rebuild(

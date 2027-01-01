@@ -571,3 +571,22 @@ fn numbers_explicit_number_retypes_date_seconds() {
 
 #[path = "iwork_edits/comment_references.rs"]
 mod comment_references;
+
+#[test]
+fn removing_the_last_commented_pages_table_preserves_its_author() {
+    for source in [
+        "pages/body-table-read-native.pages",
+        "pages/body-table-comment-hidden-native-saved.pages",
+    ] {
+        let file = fixture(source);
+        let commit = file.edit(|edit| edit.remove("/body/tbl[1]")).unwrap();
+        let reopened = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert!(reopened.validate().unwrap().is_valid(), "{source}");
+        assert_eq!(
+            reopened.query("tbl").unwrap().count() + 1,
+            file.query("tbl").unwrap().count()
+        );
+        let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}

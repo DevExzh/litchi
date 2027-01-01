@@ -12,6 +12,8 @@
 
 mod arrange;
 mod author;
+mod frame;
+mod grid;
 mod inventory;
 mod named_styles;
 mod preset;
@@ -59,10 +61,6 @@ pub(super) fn embedded_kind(message_type: u32) -> Option<Kind> {
 }
 
 impl Kind {
-    const fn geometry_editable(self) -> bool {
-        matches!(self, Self::TextBox | Self::Shape | Self::Image) || self.is_placeholder()
-    }
-
     const fn removable(self) -> bool {
         matches!(self, Self::TextBox | Self::Shape | Self::Image | Self::Line)
     }
@@ -237,8 +235,7 @@ impl Drawable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unsupported {
     /// The operation does not support drawables of this kind (for example
-    /// removing a table, chart, group, movie or placeholder, or setting the
-    /// geometry of a table, chart, group, line or movie).
+    /// removing a table, movie or placeholder).
     Kind {
         /// The selected drawable's kind.
         kind: Kind,
@@ -272,9 +269,17 @@ pub enum Unsupported {
     InlineObjects,
     /// A match crosses a protected text object.
     ProtectedText(&'static str),
-    /// The deck holds no slide table whose structure a new table can copy
+    /// The deck has neither a slide table nor a usable table preset
     /// ([`Edit::add_table`]).
     TableTemplate,
+    /// The package registry cannot establish ownership of the new table.
+    TableRegistry,
+    /// Resizing a group that contains objects: every object in it has a
+    /// frame of its own that would have to follow.
+    GroupSize,
+    /// A height for a straight line: its length is the width and its
+    /// direction the rotation.
+    LineHeight,
     /// A drawing or frame style the shared shape-style engine cannot
     /// rewrite (an unmodelled style shape, an image fill where a standard
     /// fill is expected) ([`Edit::set_shape_style`]).
@@ -296,7 +301,12 @@ impl fmt::Display for Unsupported {
             Self::RegistryShape => f.write_str("an unmodelled package-registry shape"),
             Self::ProtectedText(kind) => f.write_str(kind),
             Self::InlineObjects => f.write_str("text with inline object markers"),
-            Self::TableTemplate => f.write_str("a deck without a slide table to copy"),
+            Self::TableRegistry => f.write_str("a deck whose package references prevent table verification, resave it in Keynote first"),
+            Self::GroupSize => f.write_str("the size of a group that contains objects"),
+            Self::LineHeight => f.write_str("the height of a straight line"),
+            Self::TableTemplate => {
+                f.write_str("a deck without a slide table or usable theme table preset")
+            },
             Self::ShapeStyle => f.write_str("a shape style outside the shared engine"),
         }
     }
@@ -508,6 +518,8 @@ enum Operation {
         message_index: usize,
         message_type: u32,
         geometry: Geometry,
+        grid: Option<Box<grid::Grid>>,
+        line: bool,
     },
     Remove {
         slide: u64,
@@ -563,7 +575,7 @@ enum Operation {
     AddTable {
         slide: u64,
         slide_position: Position,
-        template: u64,
+        template: table::Template,
         name: Box<str>,
         table: NewTable,
     },
@@ -821,6 +833,7 @@ pub struct Edit<'a> {
     deltas: BTreeMap<u64, isize>,
     /// The table template and the deck's table count, once read.
     tables: Option<(Option<u64>, usize)>,
+    owners: Option<litchi_iwa_table::structure::collect::Census>,
 }
 
 impl fmt::Debug for Edit<'_> {
@@ -846,6 +859,7 @@ impl<'a> Edit<'a> {
             removed: BTreeSet::new(),
             deltas: BTreeMap::new(),
             tables: None,
+            owners: None,
         }
     }
 
@@ -894,80 +908,6 @@ impl<'a> Edit<'a> {
             });
         }
         Ok(())
-    }
-
-    /// Stage a new frame for one drawable.
-    ///
-    /// Text boxes, shapes, images and placeholders are supported; the shape
-    /// path is left unchanged (Keynote scales it to the frame), as the host's
-    /// `set_shape_geometry` does. A geometry without a rotation keeps the
-    /// drawable's current rotation. Setting the current frame stages nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns typed selector errors, [`Refusal::InvalidGeometry`], and
-    /// [`Refusal::Unsupported`] for other kinds.
-    ///
-    /// ```no_run
-    /// use litchi_keynote::slide::drawable::Geometry;
-    /// use litchi_keynote::{DrawableSelector, Package, SlideSelector};
-    ///
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let package = Package::open("deck.key")?;
-    /// let mut edit = package.edit_slide_drawables();
-    /// edit.set_geometry(
-    ///     SlideSelector::index(0),
-    ///     DrawableSelector::index(1),
-    ///     Geometry::new(10.0, 20.0, 300.0, 200.0).with_rotation(90.0),
-    /// )?;
-    /// let _commit = edit.commit()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn set_geometry<'s>(
-        &mut self,
-        slide: impl Into<SlideSelector<'s>>,
-        drawable: impl Into<DrawableSelector>,
-        geometry: Geometry,
-    ) -> Result<&mut Self, Error> {
-        if !geometry.is_valid() {
-            return Err(Error::Refused(Refusal::InvalidGeometry));
-        }
-        let (selected, item) = self.drawable(slide.into(), drawable.into())?;
-        if !item.kind.geometry_editable() || item.geometry.is_none() {
-            return Err(Error::Refused(Refusal::Unsupported {
-                reason: Unsupported::Kind { kind: item.kind },
-            }));
-        }
-        let earlier = self
-            .operations
-            .iter()
-            .rev()
-            .find_map(|operation| match operation {
-                Operation::Geometry {
-                    drawable, geometry, ..
-                } if *drawable == item.identifier => Some(*geometry),
-                _ => None,
-            });
-        let current = earlier.or(item.geometry);
-        let geometry = Geometry {
-            rotation: geometry
-                .rotation
-                .or(current.and_then(|current| current.rotation)),
-            ..geometry
-        };
-        if earlier.is_none() && item.geometry == Some(geometry) {
-            // Already in place: staging nothing keeps the patch a no-op.
-            return Ok(self);
-        }
-        self.operations.push(Operation::Geometry {
-            slide: selected.identifier,
-            drawable: item.identifier,
-            message_index: item.message_index,
-            message_type: item.message_type,
-            geometry,
-        });
-        Ok(self)
     }
 
     /// Stage the removal of one text box, shape, line or image with its
@@ -2324,7 +2264,8 @@ impl<'a> Edit<'a> {
     /// header counts and storage layout, without its content, sort, filter,
     /// category or summary state. Rows and columns divide the frame evenly;
     /// seeded cells are written with [`Self::set_table_cell`]'s writer. The
-    /// table gets its own formula owner.
+    /// table gets its own formula owner. Without a slide table, the first
+    /// table uses the presentation theme’s table preset.
     ///
     /// # Errors
     ///
@@ -2332,7 +2273,7 @@ impl<'a> Edit<'a> {
     /// [`Refusal::InvalidTableSize`] (also for a seeded cell outside the
     /// table or a non-finite number), [`Error::Limit`], and
     /// [`Refusal::Unsupported`] with [`Unsupported::TableTemplate`] for a deck
-    /// without a slide table.
+    /// without a slide table or usable theme table preset.
     ///
     /// ```no_run
     /// use litchi_keynote::slide::drawable::{Geometry, NewTable, TableCellValue};
@@ -2389,9 +2330,7 @@ impl<'a> Edit<'a> {
         let selected = self.slide(slide.into())?;
         self.check_drawable_limit(selected.identifier)?;
         let (template, count) = self.table_template()?;
-        let template = template.ok_or(Error::Refused(Refusal::Unsupported {
-            reason: Unsupported::TableTemplate,
-        }))?;
+        let template = table::Template::select(self.source, template)?;
         let staged = self
             .operations
             .iter()
@@ -3755,16 +3694,26 @@ fn commit_operations(
                 message_index,
                 message_type,
                 geometry,
+                grid,
+                line,
             } => {
+                if let Some(grid) = grid {
+                    grid.resize(&mut workspace, *geometry).map_err(lift)?;
+                    grid.verify(&workspace, limits.wire, *geometry)?;
+                }
                 stage::set_geometry(
                     &mut workspace,
                     *drawable,
                     *message_index,
                     *message_type,
                     *geometry,
+                    *line,
                 )?;
-                let staged = read_inventory(&workspace, *slide, limits)?;
-                if staged.item(*drawable).and_then(|item| item.geometry) != Some(*geometry) {
+                if inventory::read_item(&workspace, *drawable, limits.wire)
+                    .map_err(lift)?
+                    .geometry
+                    != Some(*geometry)
+                {
                     return Err(Error::Verification);
                 }
                 touched.entry(*slide).or_default().insert(*drawable);
@@ -3926,7 +3875,7 @@ fn commit_operations(
                     &mut workspace,
                     &table::Request {
                         slide: *slide,
-                        template: *template,
+                        template,
                         name,
                         rows: table.rows,
                         columns: table.columns,
@@ -4314,6 +4263,18 @@ fn commit_operations(
     let candidate = source.structure_reopen(bytes).map_err(map_read_error)?;
     // A group's child has no separate top-level inventory entry.
     for operation in operations {
+        if let Operation::Geometry {
+            grid: Some(grid),
+            drawable,
+            ..
+        } = operation
+        {
+            let frame = inventory::read_item(&candidate, *drawable, limits.wire)
+                .map_err(lift)?
+                .geometry
+                .ok_or(Error::Verification)?;
+            grid.verify(&candidate, limits.wire, frame)?;
+        }
         if let Operation::Replacement(change) = operation
             && inventory::storage_text(&candidate, change.storage, limits.wire).map_err(lift)?
                 != change.text
@@ -4419,7 +4380,14 @@ fn verify_table(
             SlideSelector::position(slide),
             crate::TableSelector::index(ordinal),
         )
-        .map_err(|_error| Error::Verification)?;
+        .map_err(|error| match error {
+            crate::slide::table::cells::Error::UnsupportedDependency => {
+                Error::Refused(Refusal::Unsupported {
+                    reason: Unsupported::TableRegistry,
+                })
+            },
+            _ => Error::Verification,
+        })?;
     let read = read.table();
     let dimensions = read.dimensions();
     if read.name() != name

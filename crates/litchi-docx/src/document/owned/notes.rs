@@ -305,7 +305,7 @@ impl Edit<Package> {
         }
         output.extend_from_slice(&xml[cursor..]);
         if output != xml.as_slice() {
-            self.replace_part(&name, output)?;
+            self.replace_story_runs(&name, &xml, output, None)?;
         }
         Ok(self)
     }

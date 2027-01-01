@@ -14,9 +14,7 @@
 //!
 //! A deck without the creation table (native decks) is refused, as the
 //! host refuses it; `edit_slide_drawables().add_table` copies a slide table
-//! there. The shared from-scratch graph is not a fallback yet: native
-//! Keynote themes archive their table style network in two messages, which
-//! `table_create::fresh::preset_styles` does not read.
+//! there, or builds the first one from the theme.
 
 use litchi_iwa_table::structure::create::{self, Graph};
 use litchi_iwa_table::structure::metadata::{self, Transition};
@@ -105,6 +103,9 @@ pub(super) fn add(source: &Package, request: &Request) -> Result<(Published<Pack
     let template = scaffold(&working)?.ok_or(Error::Refused(Refusal::NoTemplate))?;
     let mut graph = create::clone_template(&mut working, shape, template, None, slide, 0.0)?;
 
+    if request.rows > 256 {
+        graph.complete_storage(&mut working, request.rows)?;
+    }
     let target = Target {
         info: graph.info,
         model: graph.model,

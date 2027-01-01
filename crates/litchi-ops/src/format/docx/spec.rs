@@ -2276,7 +2276,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Removing one end of a range breaks the range, so close or remove the range first.",
+                reason: "To shorten a range, remove one main document paragraph at a time. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2286,7 +2286,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Move paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "Move direct text paragraphs or whole tables across stories with Track Changes on. Keep comments and note references in the main story. Turn off tracking for controls and drawings. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2296,7 +2296,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Swap paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "Swap direct text paragraphs or whole tables across stories with Track Changes on. Keep comments and note references in the main story. Turn off tracking for controls and drawings. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::ViewWire("html"),

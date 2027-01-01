@@ -517,7 +517,7 @@ impl Edit<Package> {
         let xml = self.part_payload(name)?.ok_or_else(not_found)?;
         let mut check = BlockReadback::default();
         let updated = story_with_text(&xml, text, self.is_strict()?, &mut check)?;
-        self.replace_part_with_splices(name, updated, Some(check))
+        self.replace_story_runs(name, &xml, updated, Some(check))
     }
 
     /// Change the story part `name`'s formatting: `paragraph` applies to its
