@@ -459,16 +459,24 @@ fn plain_headers(items: &[BatchItem<'static>], h: &History) -> usize {
 /// The watermark comes after all existing commands have settled. Charge
 /// every possible header copy and the two full endpoints of the final edit.
 pub(in crate::batch::dump) fn watermark(dump: &mut Dump, source: &crate::format::doc::Doc) {
-    let drawing = "dump skipped DOC drawings in the text";
-    let warning = match crate::format::doc::replay_watermark(source) {
-        Ok(None) if dump.doc_header_drawings => drawing,
-        Ok(None) => return,
-        Ok(Some((props, count))) => {
-            if dump.doc_header_drawings && source.parsed().header_shape_positions().len() > count {
-                dump.warnings.push(
-                    Error::new(Code::UnsupportedProperty, drawing).with_format(FileFormat::Doc),
-                );
-            }
+    let replay = crate::format::doc::replay_watermark(source);
+    if matches!(replay, Ok(None)) {
+        return;
+    }
+    // Leave the generic drawing notice in its original position whenever
+    // a different drawing is still missing from the dump.
+    if dump.doc_header_drawings
+        && replay
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .is_none_or(|(_, count)| source.parsed().header_shape_positions().len() == *count)
+    {
+        dump.warnings
+            .retain(|w| w.message() != super::marks::DRAWINGS);
+    }
+    let warning = match replay {
+        Ok(Some((props, _))) => {
             let history = history(&mut dump.items.iter());
             let retained = history.total.min(plain_headers(&dump.items, &history));
             let copies = 3 * (1 + breaks(&dump.items));
@@ -492,14 +500,13 @@ pub(in crate::batch::dump) fn watermark(dump: &mut Dump, source: &crate::format:
             dump.items.pop();
             "dump skipped the DOC watermark to keep the replay within its limits"
         },
-        Err(_) => "dump skipped a DOC watermark that cannot be recreated as one text watermark",
+        _ => "dump skipped DOC header drawings with a watermark that cannot be recreated as one text watermark",
     };
-    let error = Error::new(Code::UnsupportedProperty, warning).with_format(FileFormat::Doc);
-    dump.warnings.push(if warning == drawing {
-        error
-    } else {
-        error.with_property_wire("watermark")
-    });
+    dump.warnings.push(
+        Error::new(Code::UnsupportedProperty, warning)
+            .with_format(FileFormat::Doc)
+            .with_property_wire("watermark"),
+    );
 }
 
 #[cfg(test)]

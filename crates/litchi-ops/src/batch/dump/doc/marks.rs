@@ -22,6 +22,7 @@ const MARKS: [char; 12] = [
 const FIELD: u8 = 1;
 const LOOK: u8 = 2;
 const OBJECT: u8 = 4;
+pub(super) const DRAWINGS: &str = "dump skipped DOC drawings in the text";
 const NOTE: u8 = 8;
 const SECTION: u8 = 16;
 const CONTENTS: u8 = 32;
@@ -35,7 +36,7 @@ const LOST: [(u8, &str); 6] = [
         LOOK,
         "dump skipped formatting of DOC fields that differs from the text before them",
     ),
-    (OBJECT, "dump skipped DOC drawings in the text"),
+    (OBJECT, DRAWINGS),
     (
         NOTE,
         "dump skipped DOC notes with a mark of their own or outside the body paragraphs",
@@ -870,7 +871,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
         }
     }
     for (bit, message) in LOST {
-        if marks.lost & bit != 0 {
+        if marks.lost & bit != 0 || bit == OBJECT && marks.header_drawings {
             warn(out, message);
         }
     }
