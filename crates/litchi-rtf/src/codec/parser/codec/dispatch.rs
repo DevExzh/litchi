@@ -1545,9 +1545,10 @@ impl Parser<'_> {
                         return Ok(true);
                     }
                     let start = self.pos.saturating_sub(1);
+                    let before = (self.opaque_nodes.len(), self.unknown_syntax_markers);
                     let object = self.parse_object_destination(true)?;
                     let index = self.objects.len();
-                    self.body_object(start, index);
+                    self.body_object(start, index, before);
                     self.objects.push(object);
                     self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                         crate::BodyStoryEvent::Object(index),

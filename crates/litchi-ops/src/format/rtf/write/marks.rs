@@ -26,6 +26,7 @@ use crate::value::Scalar;
 pub(super) enum Target {
     Section(usize),
     Ole(usize),
+    FormField(usize),
     Bookmark(usize),
     Field(usize),
     Hyperlink(usize),
@@ -38,6 +39,7 @@ impl Target {
     /// The native entry `node` stands for, if any.
     pub(super) fn of(node: &Node<'_>) -> Option<Self> {
         Some(match node.item {
+            Item::FormField(i) => Self::FormField(i),
             Item::Ole(index) => Self::Ole(index),
             Item::Section { index, .. } => Self::Section(index),
             Item::Bookmark { index, .. } => Self::Bookmark(index),
@@ -57,6 +59,7 @@ impl Target {
             Self::Tab(..) => 3,
             Self::Hyperlink(_) => 4,
             Self::Ole(_) => 5,
+            Self::FormField(_) => 6,
         }
     }
 }
@@ -90,6 +93,8 @@ pub(super) fn append(targets: &mut Vec<Target>, node: &Node<'_>, maximum: usize)
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn invalid(key: &str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key.to_owned())
@@ -178,6 +183,7 @@ fn text<'a>(props: &'a Props<'_>, key: &'static str) -> Result<Option<&'a str>> 
         .transpose()
 }
 
+mod forms;
 pub(super) mod section;
 use section::section_values;
 
@@ -492,6 +498,7 @@ pub(super) fn set(
             }
             Ok(commit)
         },
+        Some(Target::FormField(_)) => forms::edit(file, targets, Some(props), limits),
         Some(Target::Ole(_)) => Err(super::update::unsupported(
             props.iter().next().map_or("", |(key, _)| key.as_str()),
             "RTF object properties are read-only. Use Word to change the object",
@@ -565,6 +572,7 @@ pub(super) fn remove(file: &Rtf, targets: &[Target], limits: &SemanticLimits) ->
             }
             Ok(())
         }),
+        Some(Target::FormField(_)) => forms::edit(file, targets, None, limits),
         Some(Target::Ole(_)) => {
             let indices: Vec<_> = targets
                 .iter()

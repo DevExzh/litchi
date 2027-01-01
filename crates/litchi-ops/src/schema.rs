@@ -199,6 +199,10 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         }];
     }
     #[cfg(feature = "rtf")]
+    if adapter == Adapter::Rtf && canonical == "formfield" {
+        return crate::format::rtf::FORM_ALIASES;
+    }
+    #[cfg(feature = "rtf")]
     if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
         return crate::format::rtf::PARAGRAPH_ALIASES;
     }

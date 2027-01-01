@@ -152,7 +152,7 @@ impl History {
 mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use marks::{
-    SectionValue,
+    FormUpdate, SectionValue,
     inline::{
         BreakKind, CommentPatch, InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces,
         StoryText,

@@ -32,6 +32,17 @@ fn a_deleted_date_and_footer_page_cannot_be_recalculated() {
 }
 
 #[test]
+fn a_header_form_field_stays_out_of_the_body() {
+    let s = br"{\rtf1{\header H {\field{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname A}}}}{\fldrslt old}} h}Body}";
+    let out = convert(s, FileFormat::Docx, &Options::new()).unwrap();
+    assert!(out.report.findings_in(Category::Controls).next().is_some());
+    let doc = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let bytes = doc.part_xml("/word/document.xml").unwrap().unwrap();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    assert!(xml.contains("Body") && !xml.contains("fldChar"), "{xml}");
+}
+
+#[test]
 fn a_deleted_cell_mark_is_a_revision_on_the_paragraph_end() {
     let input = br"{\rtf1\ansi\trowd\cellx2400\pard\intbl A{\deleted Old\par}B\cell\row}";
     let out = convert(input, FileFormat::Docx, &Options::new()).unwrap();

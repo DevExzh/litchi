@@ -208,6 +208,7 @@ fn cut_paragraphs(
             let anchors = if !provenance.deleted_body_fields.is_empty()
                 || !provenance.deleted_table_marks.is_empty()
                 || !provenance.row_marks.is_empty()
+                || (mode == Cut::Body && !source.objects().is_empty())
                 || (!source.tables().is_empty()
                     && (mode == Cut::Body
                         || provenance
@@ -1405,8 +1406,11 @@ pub(super) fn commit_properties(
             }
         })
         .collect();
-    if let Err(error) = verify_with_copies(&source, &snapshot, &order, None, copied_unknown, false)
-    {
+    let copies = order::Copies {
+        opaque: copied_unknown,
+        ..Default::default()
+    };
+    if let Err(error) = verify_with_copies(&source, &snapshot, &order, None, &copies, false) {
         return appearance::list_indent_override(&source, position, &expected, changes)
             .ok_or(error);
     }
@@ -3370,17 +3374,17 @@ fn verify(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
 ) -> Result<(), Error> {
-    verify_with_copies(source, candidate, order, removed, 0, false)
+    let copies = order::Copies::default();
+    verify_with_copies(source, candidate, order, removed, &copies, false)
 }
 
-/// [`verify`], where the splice wrote `copied_unknown` more control words
-/// the reader does not model than it removed (each is one opaque node).
+/// Account for complete copied destinations and their previews.
 fn verify_with_copies(
     source: &Package,
     candidate: &Package,
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
-    copied_unknown: isize,
+    copies: &order::Copies,
     tables_checked: bool,
 ) -> Result<(), Error> {
     let expected: Vec<_> = source.body().paragraphs().collect();
@@ -3494,16 +3498,22 @@ fn verify_with_copies(
             "a section of the body does not read back unchanged",
         ));
     }
-    if source.opaque().len().checked_add_signed(copied_unknown) != Some(candidate.opaque().len())
-        || !anchors::keeps_unknown(source, candidate, removed.is_some())
+    if source.opaque().len().checked_add_signed(copies.opaque) != Some(candidate.opaque().len())
+        || !anchors::keeps_unknown(source, candidate, removed.is_some(), copies.markers)
     {
         return Err(Error::unsupported_source(
             "the paragraph edit would duplicate or drop an unknown RTF control or destination, edit the text in place instead",
         ));
     }
     let same_collections = kept(source.fields().len(), candidate.fields().len())
-        && kept(source.objects().len(), candidate.objects().len())
-        && kept(source.pictures().len(), candidate.pictures().len())
+        && kept(
+            source.objects().len() + copies.objects,
+            candidate.objects().len(),
+        )
+        && kept(
+            source.pictures().len() + copies.pictures,
+            candidate.pictures().len(),
+        )
         && kept(source.shapes().len(), candidate.shapes().len())
         && kept(source.revisions().len(), candidate.revisions().len())
         && kept(source.annotations().len(), candidate.annotations().len())

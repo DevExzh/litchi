@@ -103,6 +103,29 @@ impl Parser<'_> {
                                 .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
                             continue;
                         },
+                        // Word repeats text outside the document's code page.
+                        // Read the Unicode copy and skip the plain one.
+                        Some(ControlWord::UnicodeAlternate) => {
+                            self.pos += 2;
+                            self.skip_group()?;
+                            if !matches!(
+                                self.tokens.get(self.pos..self.pos.saturating_add(3)),
+                                Some([
+                                    Token::OpenBrace,
+                                    Token::Control(ControlWord::IgnorableDestination),
+                                    Token::Control(ControlWord::UnicodeAlternateDestination),
+                                ])
+                            ) {
+                                return Err(crate::Error::MalformedDocument(
+                                    "RTF formfield text lacks its Unicode copy".to_string(),
+                                ));
+                            }
+                            self.pos += 3;
+                            depth = depth
+                                .checked_add(2)
+                                .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
+                            continue;
+                        },
                         Some(_) => {
                             return Err(crate::Error::MalformedDocument(
                                 "RTF formfield contains an active or unknown nested destination"

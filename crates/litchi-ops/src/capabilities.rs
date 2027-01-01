@@ -2260,6 +2260,8 @@ const fn view_gap(adapter: Adapter, mode: Mode) -> Option<&'static GapSpec> {
         #[cfg(feature = "ppt")]
         Adapter::Ppt => shared_view_gap(mode),
         #[cfg(feature = "rtf")]
+        Adapter::Rtf if matches!(mode, Mode::Forms) => None,
+        #[cfg(feature = "rtf")]
         Adapter::Rtf => shared_view_gap(mode),
         #[cfg(feature = "ods")]
         Adapter::Ods => shared_view_gap(mode),

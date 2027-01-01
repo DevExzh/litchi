@@ -9,12 +9,18 @@ use std::{ops::Range, sync::OnceLock};
 #[derive(Debug, Clone)]
 pub(crate) struct Source {
     pub(crate) range: Range<usize>,
+    /// The same object in the older copy of a text box.
+    pub(crate) copy: Option<Range<usize>>,
     pub(crate) location: Location,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Location {
-    Body(usize),
+    Body {
+        index: usize,
+        opaque: usize,
+        markers: usize,
+    },
     Story(Box<Story>),
 }
 
@@ -73,7 +79,7 @@ impl Package {
     #[must_use]
     pub fn ole_object(&self, index: usize) -> Option<&EmbeddedObject<'_>> {
         match &self.raw().text_provenance().objects.get(index)?.location {
-            Location::Body(i) => self.objects().get(*i),
+            Location::Body { index, .. } => self.objects().get(*index),
             Location::Story(story) => story
                 .object
                 .get_or_init(|| Parser::read_story_object(self, story).ok().map(Box::new))

@@ -14,6 +14,7 @@ use crate::transaction::SemanticLimits;
 pub(crate) enum Axis {
     Picture,
     Ole,
+    FormField,
     Note(bool),
     Comment,
     Paragraph,
@@ -78,6 +79,9 @@ impl Removals {
                 Some((Axis::Paragraph, i.get()))
             },
             _ => match path.path().steps() {
+                [step] if path.path().is_absolute() && coalesce::name_is(step, "formfield") => {
+                    Some((Axis::FormField, step.index()?.get()))
+                },
                 [step] if path.path().is_absolute() && coalesce::name_is(step, "ole") => {
                     Some((Axis::Ole, step.index()?.get()))
                 },
@@ -98,6 +102,7 @@ impl Removals {
             let count = match axis {
                 Axis::Note(foot) => doc.notes().iter().filter(|n| n.is_footnote == foot).count(),
                 Axis::Comment => doc.annotations().len(),
+                Axis::FormField => doc.raw().form_fields().len(),
                 Axis::Ole => doc.ole_count().ok()?,
                 Axis::Paragraph
                     if doc.fields().is_empty()
@@ -142,7 +147,10 @@ impl Removals {
         indices.reverse();
         // In ascending rank order each deletion occupies the first original
         // slot at or after its rank that is not already selected.
-        if matches!(self.axis, Axis::Comment | Axis::Ole | Axis::Note(_)) {
+        if matches!(
+            self.axis,
+            Axis::Comment | Axis::Ole | Axis::FormField | Axis::Note(_)
+        ) {
             let mut next = 0;
             for i in &mut indices {
                 *i = (*i).max(next);
@@ -152,6 +160,10 @@ impl Removals {
         let doc = self.base.package();
         let mut edit = super::native_edit(&self.base, limits)?;
         let native = match self.axis {
+            Axis::FormField => {
+                let forms: Vec<_> = indices.into_iter().map(|i| (i, None)).collect();
+                edit.commit_forms(&forms)?
+            },
             Axis::Ole => {
                 edit.commit_inline(litchi_rtf::edit::InlineChange::RemoveObjects(&indices))?
             },

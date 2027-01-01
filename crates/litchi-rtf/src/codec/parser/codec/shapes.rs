@@ -82,6 +82,7 @@ impl<'a> Parser<'a> {
         let mut saw_shape_result = false;
         self.embedded_changes(self.pos.saturating_sub(1));
         let first = self.search_start();
+        let first_object = self.text_provenance.objects.len();
         let mut saw_shape_text = false;
         let parameter = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::Shape(parameter))) => *parameter,
@@ -142,7 +143,9 @@ impl<'a> Parser<'a> {
                     }
                     saw_shape_result = true;
                     let result = self.search_start();
+                    let fallback = self.text_provenance.objects.len();
                     shape.result = self.parse_shape_result()?;
+                    self.pair_objects(first_object, fallback);
                     self.search_result(first, result);
                 },
                 Token::OpenBrace
@@ -1511,6 +1514,7 @@ impl<'a> Parser<'a> {
         let mut saw_instance = false;
         let mut saw_child = false;
         let first = self.search_start();
+        let first_object = self.text_provenance.objects.len();
         let mut saw_result = false;
         let mut closed = false;
         let parameter = match self.tokens.get(self.pos) {
@@ -1618,7 +1622,9 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     let result = self.search_start();
+                    let fallback = self.text_provenance.objects.len();
                     group.result = self.parse_shape_result()?;
+                    self.pair_objects(first_object, fallback);
                     self.search_result(first, result);
                     saw_result = true;
                 },

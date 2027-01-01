@@ -199,7 +199,12 @@ impl Anchors {
 // Removing a note or live field also removes the cache owned by a deleted
 // field inside it, and a removed picture takes its \picprop marker with it.
 // Keep the full check for every other opaque marker.
-pub(super) fn keeps_unknown(before: &Package, after: &Package, removing: bool) -> bool {
+pub(super) fn keeps_unknown(
+    before: &Package,
+    after: &Package,
+    removing: bool,
+    copied: usize,
+) -> bool {
     let lost = if removing {
         before
             .model()
@@ -210,6 +215,6 @@ pub(super) fn keeps_unknown(before: &Package, after: &Package, removing: bool) -
     } else {
         0
     };
-    before.model().unknown_syntax_markers().checked_sub(lost)
+    (before.model().unknown_syntax_markers() + copied).checked_sub(lost)
         == Some(after.model().unknown_syntax_markers())
 }

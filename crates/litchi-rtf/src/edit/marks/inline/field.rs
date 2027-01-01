@@ -95,7 +95,7 @@ pub(super) fn remove(
             .take_while(|&&id| source.groups.get(id).is_some_and(|g| g.open > group.open))
             .count();
         removed.extend(i - nested..=i);
-        edits.push((group.range.clone(), crossing(source, group)));
+        edits.push((group.range.clone(), crossing(source, group, None)));
     }
     removed.sort_unstable();
     Ok(removed)
@@ -103,7 +103,11 @@ pub(super) fn remove(
 
 /// The start and end markers in `field` whose counterpart lies outside it.
 /// They belong to a bookmark or a comment that outlives the field.
-fn crossing(source: &Source<'_>, field: &Group) -> Vec<u8> {
+pub(in crate::edit::marks) fn crossing(
+    source: &Source<'_>,
+    field: &Group,
+    owned: Option<usize>,
+) -> Vec<u8> {
     let first = source.groups.partition_point(|g| g.open <= field.open);
     let groups = source.groups.get(first..).unwrap_or_default();
     let inside = groups.partition_point(|g| g.open < field.close);
@@ -145,6 +149,9 @@ fn crossing(source: &Source<'_>, field: &Group) -> Vec<u8> {
     kept.sort_unstable();
     let mut bytes = Vec::new();
     for group in kept.iter().filter_map(|&i| groups.get(i)) {
+        if owned == Some(group.open) {
+            continue;
+        }
         let raw = source.bytes().get(group.range.clone());
         bytes.extend_from_slice(raw.unwrap_or_default());
     }

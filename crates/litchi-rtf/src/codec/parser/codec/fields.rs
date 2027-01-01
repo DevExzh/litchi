@@ -89,6 +89,7 @@ impl Parser<'_> {
         self.field_drawing_captures
             .push(DrawingStoryCapture::default());
         let mut form_field = None;
+        let mut form = crate::model::provenance::FormSource::default();
         let mut data_field = None;
         let mut data_range = None;
         let mut grid = Vec::new();
@@ -243,8 +244,33 @@ impl Parser<'_> {
                         // Group depth, operand start and instruction start for
                         // each field embedded in the outer instruction.
                         let mut operands = Vec::<(usize, usize, Option<usize>)>::new();
+                        let mut object_tail = None;
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
+                            if let Some((end, resume_at)) = object_tail
+                                && start == end
+                            {
+                                object_tail = None;
+                                self.pos = resume_at;
+                                continue;
+                            }
+                            if in_result
+                                && matches!(token, Token::OpenBrace)
+                                && !scope.current.active
+                                && !inherited.active
+                                && matches!(
+                                    self.tokens.get(start + 1),
+                                    Some(Token::Control(ControlWord::Object))
+                                )
+                            {
+                                self.story_object(start);
+                                // Hyperlinks already separate the visible result
+                                // from their object's private destinations.
+                                if link.is_none() && object_tail.is_none() {
+                                    object_tail = self.enter_object_result()?;
+                                    continue;
+                                }
+                            }
                             scope.observe(Some(token), nested_depth);
                             if in_result
                                 && matches!(token, Token::Control(ControlWord::Revised(true)))
@@ -414,9 +440,13 @@ impl Parser<'_> {
                                         && (matches!(
                                             self.tokens.get(self.pos + 1),
                                             Some(Token::Control(ControlWord::Picture))
-                                        ) || link
-                                            .as_mut()
-                                            .is_some_and(|l| l.skip_group(self))) =>
+                                        ) || form_field.is_some()
+                                            && links::destination(
+                                                self.tokens.get(self.pos + 1),
+                                            )
+                                            || link
+                                                .as_mut()
+                                                .is_some_and(|l| l.skip_group(self))) =>
                                 {
                                     // The destination has its own text. Retain its unknown
                                     // controls without giving the label any of its ranges.
@@ -483,6 +513,7 @@ impl Parser<'_> {
                                                         .to_string(),
                                                 ));
                                             }
+                                            form.destination = start;
                                             form_field = Some(self.parse_form_field_destination()?);
                                         },
                                         Some(ControlWord::DataField) => {
@@ -649,6 +680,14 @@ impl Parser<'_> {
                                     }
                                 }
                             }
+                            if in_result && result.len() > before && form_field.is_some() {
+                                if let Some(last) = form.text.last_mut().filter(|r| r.end == start)
+                                {
+                                    last.end = self.pos;
+                                } else {
+                                    form.text.push(start..self.pos);
+                                }
+                            }
                             let longest = instruction.len().max(result.len());
                             ceiling::FORM_FIELD_INSTRUCTION_OR_RESULT_BYTES.check(longest)?;
                         }
@@ -710,6 +749,7 @@ impl Parser<'_> {
             field.drawing_order = field_drawings.drawing_order;
             field.result_events = field_drawings.story_events;
             if form_field.is_some() {
+                form.field = Some(self.fields.len());
                 field_owner = crate::FieldOwner::FormField;
             }
             let field_position =
@@ -809,6 +849,10 @@ impl Parser<'_> {
             let to_cow = |value: Option<String>| {
                 value.map(|text| Cow::Borrowed(self.arena.alloc_str(&text)))
             };
+            // The range counts body text. Cells, headers, footers, notes and
+            // other field results keep only the position in their own text.
+            let other_story = enclosing_destination != Destination::DocumentBody;
+            let outside_body = field_in_table || other_story;
             let form_field = super::super::super::form_field::FormField {
                 field_type,
                 text_type: builder.text_type,
@@ -838,13 +882,13 @@ impl Parser<'_> {
                     self.arena
                         .alloc_slice_copy(data_field.as_deref().unwrap_or_default()),
                 ),
-                result_text: Cow::Borrowed(self.arena.alloc_str(if field_in_table {
+                result_text: Cow::Borrowed(self.arena.alloc_str(if outside_body {
                     ""
                 } else {
                     result_text
                 })),
                 position: field_position,
-                range_end: if field_in_table {
+                range_end: if outside_body {
                     field_position
                 } else {
                     self.body_text_len
@@ -860,14 +904,17 @@ impl Parser<'_> {
                 .ok_or_else(|| ceiling::FORM_FIELD_AGGREGATE_TEXT.exceeded(usize::MAX))?;
             ceiling::FORM_FIELD_AGGREGATE_TEXT.check(self.form_field_text_bytes)?;
             let index = self.form_fields.len();
+            self.text_provenance.forms.push(form);
             self.form_fields.push(form_field);
             self.form_field_statuses.push(field_status);
-            self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                crate::BodyStoryEvent::FormFieldStart(index),
-            ));
-            self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                crate::BodyStoryEvent::FormFieldEnd(index),
-            ));
+            if !other_story {
+                self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
+                    crate::BodyStoryEvent::FormFieldStart(index),
+                ));
+                self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
+                    crate::BodyStoryEvent::FormFieldEnd(index),
+                ));
+            }
         } else if data_field.is_some() {
             // Data fields attached to non-form fields are inert legacy payloads and
             // are intentionally not exposed as executable/external content.

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In RTF, list, fill, rename and remove legacy form fields, review tracked objects with their previews, find objects in comments, list labels, text boxes and field results, and copy embedded objects with their paragraphs.
 - In XLSX, move or swap rows and columns, update control links across sheets, and extend rules and editable ranges on insertion. Hyperlink reads and dumps support UTF-16 worksheets and UTF-8 worksheets with a byte order mark.
 - ODP and FODP text edits preserve inline objects outside the replacement and report removals. Dumps of slides with many text boxes replay in groups.
 - In DOCX, swap tables with comments or note references and track paragraph and table transfers between stories. Replacing story text releases unused pictures, and mixed note queries skip unrelated blocks.

@@ -414,6 +414,12 @@ pub(super) fn properties(
     root: &super::Node<'_>,
     file: &crate::format::rtf::Rtf,
 ) -> crate::Result<()> {
+    if !file.document().form_fields().is_empty() {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump omits legacy RTF form fields (/formfield) and their settings",
+        ));
+    }
     if !matches!(file.package().ole_count(), Ok(0)) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,

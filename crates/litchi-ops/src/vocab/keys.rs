@@ -381,7 +381,7 @@ pub const CHARTAREAFILL: PropKey<Text> = PropKey::new("chartareafill");
 /// `chartborder` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
-/// `checked` (bool): formfield, sdt in doc, docx, odm, odt, oth.
+/// `checked` (bool): formfield, sdt in doc, docx, odm, odt, oth, rtf.
 pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
 /// `childCount` (int, read only): element in odf.
@@ -573,7 +573,7 @@ pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 /// `decreaseColor` (string): chart in docx, pptx, xlsb, xlsx.
 pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 
-/// `default` (bool | string, read only): formfield, style in doc, docx.
+/// `default` (bool | string, read only): formfield, style in doc, docx, rtf.
 pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 
 /// `defaultColWidth` (number): sheet in xls.
@@ -699,7 +699,7 @@ pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 /// `empty` (bool, read only): cell in ods, xls, xlsb, xlsx.
 pub const EMPTY: PropKey<bool> = PropKey::new("empty");
 
-/// `enabled` (bool, read only): formfield in docx.
+/// `enabled` (bool): formfield in docx, rtf.
 pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 
 /// `end` (int): comment, formfield, revision in doc.
@@ -933,7 +933,7 @@ pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 /// `hangingIndent` (length): paragraph, style in doc, docx, rtf.
 pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
-/// `hasFormFieldData` (bool, read only): formfield in doc, docx.
+/// `hasFormFieldData` (bool, read only): formfield in doc, docx, rtf.
 pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
 /// `headEndWidth` (length): connector, placeholder, shape in odp.
@@ -1038,7 +1038,7 @@ pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 /// `itemCount` (int, read only): slicer in xlsx.
 pub const ITEM_COUNT: PropKey<i64> = PropKey::new("itemCount");
 
-/// `items` (list | string): formfield, sdt in docx, odm, odt, oth.
+/// `items` (list | string): formfield, sdt in docx, odm, odt, oth, rtf.
 pub const ITEMS: PropKey<List> = PropKey::new("items");
 
 /// `keepAspect` (bool): group in ppt, pptx.
@@ -1716,7 +1716,7 @@ pub const RESOURCE_COUNT: PropKey<i64> = PropKey::new("resourceCount");
 /// `restart` (string): animation in pptx.
 pub const RESTART: PropKey<Text> = PropKey::new("restart");
 
-/// `result` (int): formfield in docx, odm, odt, oth.
+/// `result` (int): formfield in docx, odm, odt, oth, rtf.
 pub const RESULT: PropKey<i64> = PropKey::new("result");
 
 /// `returnToParent` (bool): zoom in pptx.
@@ -6172,15 +6172,15 @@ pub mod formfield {
     use super::*;
 
     /// `checked` (bool), scoped to the `formfield` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
     /// `default` (string, read only), scoped to the `formfield` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const DEFAULT: PropKey<Text> = PropKey::new("default");
 
-    /// `enabled` (bool, read only), scoped to the `formfield` element.
-    /// Declared by docx.
+    /// `enabled` (bool), scoped to the `formfield` element.
+    /// Declared by docx, rtf.
     pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 
     /// `end` (int, read only), scoped to the `formfield` element.
@@ -6188,19 +6188,19 @@ pub mod formfield {
     pub const END: PropKey<i64> = PropKey::new("end");
 
     /// `hasFormFieldData` (bool, read only), scoped to the `formfield` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
     /// `items` (list), scoped to the `formfield` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx, odm, odt, oth, rtf.
     pub const ITEMS: PropKey<List> = PropKey::new("items");
 
     /// `name` (string), scoped to the `formfield` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `result` (int), scoped to the `formfield` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx, odm, odt, oth, rtf.
     pub const RESULT: PropKey<i64> = PropKey::new("result");
 
     /// `start` (int, read only), scoped to the `formfield` element.
@@ -6208,11 +6208,11 @@ pub mod formfield {
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `text` (string), scoped to the `formfield` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (enum | string), scoped to the `formfield` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 
     /// `value` (string, read only), scoped to the `formfield` element.

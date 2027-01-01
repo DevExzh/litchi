@@ -49,7 +49,14 @@ impl Parser<'_> {
         else {
             // An object owns its preview. Keep the containing group's range
             // while the story continues reading its result as usual.
-            if matches!(owner, Owner::Text(_)) {
+            if matches!(owner, Owner::Text(_) | Owner::TextBox(_)) {
+                let start = self.pos;
+                if let Some(change) = self.states.last().and_then(|s| s.revision_type)
+                    && self.take_story_object(change == crate::RevisionType::Deletion)?
+                {
+                    self.track_object(start, change);
+                    return Ok(true);
+                }
                 self.story_object(self.pos);
             }
             return Ok(false);

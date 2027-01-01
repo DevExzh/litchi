@@ -13,7 +13,7 @@ mod breaks;
 mod comments;
 pub use breaks::BreakKind;
 pub use comments::CommentPatch;
-mod field;
+pub(super) mod field;
 mod links;
 mod story_text;
 pub use story_text::StoryText;
@@ -147,7 +147,7 @@ fn source_text(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
     source_bytes_and_view(package)
 }
 
-fn source_bytes_and_view(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
+pub(super) fn source_bytes_and_view(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
     let bytes = package.source_bytes().ok_or_else(refused)?;
     if crate::compressed::is_compressed_rtf(bytes) {
         return Err(Error::unsupported_source(
@@ -300,8 +300,16 @@ impl Edit {
                 InlineChange::RemoveObjects(indices) => {
                     let objects = &package.raw().text_provenance().objects;
                     for &i in indices {
-                        let group = objects.get(i).ok_or_else(refused)?.range.clone();
-                        edits.push((group, Vec::new()));
+                        // The older copy of a text box follows all objects
+                        // of the newer one. Keep the cuts in source order.
+                        let object = objects.get(i).ok_or_else(refused)?;
+                        for range in [Some(&object.range), object.copy.as_ref()]
+                            .into_iter()
+                            .flatten()
+                        {
+                            let at = edits.partition_point(|(r, _)| r.start < range.start);
+                            edits.insert(at, (range.clone(), Vec::new()));
+                        }
                     }
                 },
                 InlineChange::Insert(..) => {},

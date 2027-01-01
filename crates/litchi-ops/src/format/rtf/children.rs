@@ -537,6 +537,9 @@ impl<'f> Children<'f> {
                 }),
             (Kind::Document, Kind::PermStart) => super::parts::permission(doc, &mut self.raw)
                 .map(|(id, text)| Node::top(doc, kind, Item::Permission(id, text), position)),
+            (Kind::Document, Kind::FormField) => (self.ordinal
+                < doc.document().form_fields().len())
+            .then(|| Node::top(doc, kind, Item::FormField(self.ordinal), position)),
             (Kind::Document, Kind::Ole) => (self.ordinal < package.ole_count().ok()?)
                 .then(|| Node::top(doc, kind, Item::Ole(self.ordinal), position)),
             (Kind::Document, Kind::Equation) => (self.ordinal < package.equation_count())

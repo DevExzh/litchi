@@ -430,7 +430,8 @@ impl<'a> Parser<'a> {
                             | ControlWord::Footnote
                             | ControlWord::Endnote
                             | ControlWord::ShapeText(_)
-                            | ControlWord::LegacyTextBoxText,
+                            | ControlWord::LegacyTextBoxText
+                            | ControlWord::Annotation,
                         ) => NoteGuardContext {
                             body_flow: false,
                             visible_field_result: false,
@@ -448,8 +449,7 @@ impl<'a> Parser<'a> {
                             inert_section_format: false,
                         },
                         Some(
-                            ControlWord::Annotation
-                            | ControlWord::Object
+                            ControlWord::Object
                             | ControlWord::Result
                             | ControlWord::Picture
                             | ControlWord::Shape(_)

@@ -16,7 +16,7 @@ pub(crate) struct Form {
 }
 
 /// Write one line per field: path, type, name, then its state or value.
-pub(super) fn write(forms: Vec<Form>, out: &mut impl fmt::Write) -> fmt::Result {
+pub(super) fn write(forms: Vec<Form>, out: &mut dyn fmt::Write) -> fmt::Result {
     for field in forms {
         // A value may hold line breaks; each field stays on one line.
         let value = field.value.map(|value| value.replace(['\r', '\n'], " "));

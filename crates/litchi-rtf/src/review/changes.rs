@@ -90,6 +90,8 @@ pub(crate) struct Tracking {
     pub open_move: Option<usize>,
     /// Body rows keyed by the terminating token and its revision owner.
     pub rows: Vec<((usize, usize), (usize, usize))>,
+    /// Opening token of the last tracked object, which may be the only change in a group.
+    pub last_object: usize,
     pub text_bytes: usize,
     pub error: Option<crate::Error>,
 }

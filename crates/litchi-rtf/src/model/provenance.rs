@@ -127,6 +127,7 @@ pub(crate) struct TextProvenance {
     pub(crate) tracking: Option<Box<crate::review::changes::Tracking>>,
     pub(crate) search: Option<Box<search::Capture>>,
     pub(crate) deleted_equations: usize,
+    pub(crate) forms: Vec<FormSource>,
     pub(crate) objects: Vec<object::Source>,
     pub(crate) object_overflow: bool,
     pub(crate) equations: Vec<crate::math::Equation>,
@@ -500,4 +501,13 @@ impl crate::Package {
             provenance.formatted_cell_text || provenance.cell_marks,
         ))
     }
+}
+
+/// The owning field, its form destination and the tokens contributing to
+/// the displayed result. Formatting groups between text spans stay put.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FormSource {
+    pub(crate) field: Option<usize>,
+    pub(crate) destination: usize,
+    pub(crate) text: Vec<Range<usize>>,
 }

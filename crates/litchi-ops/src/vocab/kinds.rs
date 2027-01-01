@@ -64,7 +64,7 @@ element_kinds! {
     Footnote => "footnote",
     /// The `footnotes` element (docx, pages).
     Footnotes => "footnotes",
-    /// The `formfield` element (doc, docx, odm, odt, oth).
+    /// The `formfield` element (doc, docx, odm, odt, oth, rtf).
     FormField => "formfield",
     /// The `frame` element (odi, odm, odt, oth).
     Frame => "frame",

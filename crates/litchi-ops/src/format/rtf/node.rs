@@ -124,6 +124,7 @@ pub(crate) enum Item<'f> {
     Revision(usize, &'f litchi_rtf::review::TrackedChange),
     Permission(Option<&'f str>, &'f str),
     Ole(usize),
+    FormField(usize),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -394,6 +395,7 @@ impl<'f> Node<'f> {
                 .map(Cow::Borrowed),
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
+            Item::FormField(i) => super::forms::text(self.doc, i).map(Cow::Borrowed),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
             Item::Permission(_, text) => Some(Cow::Borrowed(text)),
             Item::Revision(_, change) => Some(Cow::Borrowed(change.text())),
@@ -586,6 +588,7 @@ impl<'f> Node<'f> {
                 (super::revision::PROPS, Props::Revision(self.doc, change))
             },
             Item::Permission(id, _) => (super::parts::PERMISSIONS, Props::Permission(id)),
+            Item::FormField(i) => (super::forms::PROPS, Props::FormField(self.doc, i)),
             Item::Ole(index) => (super::ole::PROPS, Props::Ole(self.doc, index)),
             Item::Equation(index) => (super::equation::PROPS, Props::Equation(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
@@ -663,6 +666,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Revision => "revision",
         Kind::PermStart => "permStart",
         Kind::Ole => "ole",
+        Kind::FormField => "formfield",
         Kind::Toc => "toc",
         Kind::Break => "break",
         Kind::Tab => "tab",

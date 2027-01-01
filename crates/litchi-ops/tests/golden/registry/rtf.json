@@ -80,6 +80,10 @@
         {
           "element": "ole",
           "pathSegment": "ole"
+        },
+        {
+          "element": "formfield",
+          "pathSegment": "formfield"
         }
       ],
       "properties": {
@@ -4350,6 +4354,96 @@
     },
     {
       "format": "rtf",
+      "element": "formfield",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "stable": [
+          "/formfield[@name=X]"
+        ],
+        "positional": [
+          "/formfield[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "aliases": [
+            "value"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "items": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "result": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 24
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "default": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "enabled": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "hasFormFieldData": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4504,13 +4598,6 @@
     },
     {
       "subject": "element",
-      "element": "formfield",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF form fields (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) as formfield nodes and their writes",
-      "reason": "RTF form fields are read by the native model but not yet projected into generic paths and queries"
-    },
-    {
-      "subject": "element",
       "element": "sdt",
       "code": "unsupported_path",
       "followUp": "none: content controls are DOCX-only",
@@ -4587,13 +4674,6 @@
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
       "reason": "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately."
-    },
-    {
-      "subject": "view",
-      "mode": "forms",
-      "code": "unsupported_capability",
-      "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",

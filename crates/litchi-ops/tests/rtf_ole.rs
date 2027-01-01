@@ -218,7 +218,7 @@ fn word_repeats_section_settings_after_objects_in_notes_and_text_boxes() {
     let f = open_bytes(input.as_bytes()).unwrap();
     assert_eq!(f.query("section").unwrap().count(), 1);
     assert_eq!(prop(&f, "/section[1]", "columns"), "2");
-    assert_eq!(f.query("ole").unwrap().count(), 1);
+    assert_eq!(f.query("ole").unwrap().count(), 2);
     let commit = f.apply(remove("/ole[1]")).unwrap();
     assert_eq!(
         commit.file().to_bytes().unwrap(),
@@ -230,4 +230,195 @@ fn word_repeats_section_settings_after_objects_in_notes_and_text_boxes() {
         open_bytes(bare.into_bytes()).unwrap_err().code(),
         Code::CorruptFile
     );
+}
+
+#[test]
+fn both_copies_of_a_text_box_hold_one_object() {
+    let input = format!(
+        r"{{\rtf1\ansi a{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt box {PACKAGE}{LINK}{{text}}\par}}}}{{\shprslt{{\*\do\dobxcolumn\dobypara\dodhgt1\dptxbx{{\dptxbxtext box {PACKAGE}{LINK}{{text}}\par}}\dpx0\dpy0\dpxsize900\dpysize900}}}}}}b\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 2);
+    assert_eq!(
+        f.remove("/ole[1]").unwrap().to_bytes().unwrap(),
+        input.replace(PACKAGE, "").as_bytes()
+    );
+    let none = f.apply(remove("/ ole")).unwrap();
+    assert_eq!(none.file().query("ole").unwrap().count(), 0);
+    let undone = none.patch().inverse().apply(none.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), input.as_bytes());
+}
+
+#[test]
+fn tracked_objects_follow_the_run_including_preview_controls() {
+    use litchi_ops::{Props, view::Mode};
+    for (mark, accept_keeps) in [
+        (r"\revised\revauth1\threaded", true),
+        (r"\deleted\revauthdel1", false),
+    ] {
+        let preview = mark.trim_end_matches(r"\threaded");
+        let object = PACKAGE.replace("package}", &format!(r"{{{preview} package}}}}"));
+        let input = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}A{{{mark} x{object}y}}B{{\*\unknown private}}\par}}"
+        );
+        let f = open_bytes(input.as_bytes()).unwrap();
+        assert_eq!(f.query("ole").unwrap().count(), usize::from(accept_keeps));
+        assert_eq!(f.query("revision").unwrap().count(), 1);
+        let dump = f.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("revision"))
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let copy = litchi_ops::create(litchi_core::FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(
+                copy.file().view(Mode::Text).unwrap(),
+                f.view(Mode::Text).unwrap()
+            );
+            for (action, keep) in [("accept", accept_keeps), ("reject", !accept_keeps)] {
+                let mut item = BatchItem::new("set");
+                item.path = Some("/revision[1]".into());
+                item.props = Some(Props::from_wire([("action", action)]));
+                let changed = f.batch([item], mode).unwrap();
+                let g = changed.file();
+                let bytes = g.to_bytes().unwrap();
+                let s = std::str::from_utf8(&bytes).unwrap();
+                assert_eq!(g.query("ole").unwrap().count(), usize::from(keep));
+                assert_eq!(
+                    g.view(Mode::Text).unwrap(),
+                    if keep { "AxyB\n" } else { "AB\n" }
+                );
+                assert_eq!(s.contains("616263"), keep);
+                assert!(
+                    !s.contains("threaded")
+                        && !s.contains("revauth")
+                        && !s.contains("revised")
+                        && !s.contains("deleted")
+                );
+                assert!(s.contains(r"{\*\unknown private}"));
+                assert_eq!(
+                    changed
+                        .patch()
+                        .inverse()
+                        .apply(g)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    input.as_bytes()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn object_locations_exclude_metadata_and_preserve_sibling_text() {
+    let input = format!(
+        r"{{\rtf1\ansi A\chatn{{\*\annotation left{PACKAGE}\sectd\sftnbj right}}{{\listtext first{LINK}\tab}}{{\*\do\dptxbx{{\dptxbxtext box{PACKAGE}end}}}}{{\field{{\*\fldinst EMBED Package}}{{\fldrslt head{LINK}tail}}}}B\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 4);
+    assert_eq!(prop(&f, "/ole[2]", "name"), "Book");
+    assert_eq!(prop(&f, "/ole[3]", "name"), "report.txt");
+    for (path, expected) in [
+        ("/comments/comment[1]", "leftright"),
+        ("/body/textbox[1]", "boxpackageend"),
+        ("/field[1]", "headcachedtail"),
+    ] {
+        assert_eq!(
+            f.get(path).unwrap().view().text().unwrap().as_deref(),
+            Some(expected)
+        );
+    }
+    let dump = f.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("/ole"))
+            .count(),
+        1
+    );
+    let g = f.remove("/ ole").unwrap();
+    assert_eq!(
+        g.to_bytes().unwrap(),
+        input.replace(PACKAGE, "").replace(LINK, "").as_bytes()
+    );
+    let sole =
+        open_bytes(format!(r"{{\rtf1\ansi{{\pntext {PACKAGE}}}Body\par}}").into_bytes()).unwrap();
+    assert_eq!(
+        sole.remove("/ole[1]").unwrap().to_bytes().unwrap(),
+        br"{\rtf1\ansi Body\par}"
+    );
+}
+
+#[test]
+fn embedded_workbook_and_preview_follow_their_paragraph() {
+    let plain = format!(r"{{\rtf1\ansi\pard First\par\pard A{PACKAGE}B\par\pard Last\par}}");
+    for (source, path, original) in [(WORD, "/body/p[7]", 2), (plain.as_bytes(), "/body/p[2]", 1)] {
+        let f = open_bytes(source).unwrap();
+        let mut copy = BatchItem::new("add");
+        copy.parent = Some("/body".into());
+        copy.from = Some(path.into());
+        let mut mov = BatchItem::new("move");
+        mov.path = Some(path.into());
+        mov.index = Some(0);
+        let mut swap = BatchItem::new("swap");
+        swap.path = Some(path.into());
+        swap.path2 = Some("/body/p[1]".into());
+        let marker = if original == 2 {
+            "WORD_VISUAL_OBJECTS_007"
+        } else {
+            "First"
+        };
+        for (cmd, added) in [(copy, 1), (mov, 0), (swap, 0)] {
+            let one = f.apply(&cmd).unwrap();
+            let bytes = one.file().to_bytes().unwrap();
+            let raw = std::str::from_utf8(&bytes).unwrap();
+            let at = raw.find(r"\object").unwrap();
+            if added == 0 {
+                assert!(at < raw.find(marker).unwrap());
+            } else {
+                let end = raw.rfind(r"\object").unwrap();
+                assert!(raw[at..].starts_with(&raw[end..end + 100]));
+                let a = prop(one.file(), "/ole[1]", "fileSize");
+                assert_eq!(
+                    prop(one.file(), &format!("/ole[{}]", original + 1), "fileSize"),
+                    a
+                );
+            }
+            assert_eq!(one.file().query("ole").unwrap().count(), original + added);
+            assert_eq!(
+                one.patch()
+                    .inverse()
+                    .apply(&open_bytes(bytes.clone()).unwrap())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = f.batch([&cmd], mode).unwrap();
+                assert_eq!(result.file().to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn adjacent_empty_paragraphs_do_not_share_an_object() {
+    let mut input = br"{\rtf1\ansi\pard ".to_vec();
+    input.extend([0xe9; 100]);
+    input.extend_from_slice(format!(r"\par\pard {PACKAGE}\par\pard next\par}}").as_bytes());
+    let f = open_bytes(input).unwrap();
+    for (i, count) in [(1, 1), (2, 2), (3, 1)] {
+        let mut copy = BatchItem::new("add");
+        copy.parent = Some("/body".into());
+        copy.from = Some(format!("/body/p[{i}]").into());
+        let g = f.apply(copy).unwrap();
+        assert_eq!(g.file().query("ole").unwrap().count(), count);
+    }
 }

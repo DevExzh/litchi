@@ -34,6 +34,7 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
         Kind::Run if node.paragraph_position().is_some() => Some(MutationKind::Run),
         Kind::Picture if node.paragraph_position().is_some() => Some(MutationKind::Picture),
         Kind::Ole
+        | Kind::FormField
         | Kind::Section
         | Kind::Bookmark
         | Kind::Hyperlink

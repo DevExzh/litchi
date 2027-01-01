@@ -62,6 +62,7 @@ impl<'a> Parser<'a> {
         ceiling::GENERATED_LIST_MARKER_COUNT.check(self.generated_list_markers.len() + 1)?;
 
         let marker_start = self.pos.saturating_sub(1);
+        let mut has_object = false;
         self.pos += 1;
         let mut depth = 0usize;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
@@ -70,6 +71,19 @@ impl<'a> Parser<'a> {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
                     self.pos += 1;
+                    if text.is_empty() && has_object {
+                        // Removing the sole object also removes the otherwise
+                        // empty marker. Keep the decode range on the object.
+                        if let Some(range) = self.token_bytes(&(marker_start..self.pos))
+                            && let Some(obj) = self.text_provenance.objects.last_mut()
+                            && self.tokens.get(marker_start + 2) == Some(&Token::OpenBrace)
+                            && super::group_end(self.tokens, marker_start + 2) == self.pos - 1
+                            && range.contains(&obj.range.start)
+                        {
+                            obj.range = range;
+                        }
+                        return Ok(());
+                    }
                     let marker = crate::GeneratedListMarker {
                         kind,
                         text: Cow::Borrowed(self.arena.alloc_str(&text)),
@@ -106,6 +120,10 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
                 Some(Token::OpenBrace) => {
+                    if self.take_story_object(false)? {
+                        has_object = true;
+                        continue;
+                    }
                     if matches!(
                         self.tokens.get(self.pos + 1),
                         Some(Token::Control(ControlWord::IgnorableDestination))

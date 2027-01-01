@@ -1970,11 +1970,43 @@ language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
 
+## Legacy form fields in RTF documents
+
+Use `view forms` to list existing text inputs, check boxes and drop-downs.
+Select a control by position or by its name. The first list item has
+`result=0`. A check box reports its current state in `checked` and its
+initial state in `default`.
+
+```sh
+litchi view survey.rtf forms
+litchi query survey.rtf 'formfield[checked=true]'
+litchi set survey.rtf '/formfield[@name=City]' --prop text=Boston
+litchi set survey.rtf '/formfield[2]' --prop checked=true
+litchi set survey.rtf '/formfield[3]' --prop items=East,West --prop result=1
+litchi remove survey.rtf '/formfield[3]'
+```
+
+Use `text` or `value` to fill a regular text input or select an entry by
+its label. In an unprotected document you can also rename a field with
+`name`, change `enabled` or replace its list of up to 25 choices. Use up
+to 20 characters for a field name and 255 for each choice. A document
+protected for form filling accepts only value changes on enabled fields.
+Use Word to insert a field or change its type. A dump warns when it omits
+form controls. Form fields inside text boxes are not listed.
+
 ## Embedded and linked objects in RTF documents
 
 Use `/ole[N]` to address objects in source order across the body, table cells,
-headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
-application and `linked` for an external reference.
+headers, footers, notes, comments, list labels, text boxes and field results.
+An object in a text box counts once, and removing it also removes it from the
+copy of the box for older programs. The first object is `/ole[1]`. Check `progId` for the application and `linked` for
+an external reference. Tracked insertions appear in the list. Rejecting a
+deletion restores the object and its preview. Accepting a deletion or
+rejecting an insertion removes both.
+
+Move or swap a body paragraph to take its embedded objects with it.
+To copy the paragraph with its objects and their previews, use
+`litchi add report.rtf /body --from '/body/p[7]'`.
 
 ```sh
 litchi query report.rtf ole

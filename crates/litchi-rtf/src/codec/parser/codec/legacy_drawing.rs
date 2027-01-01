@@ -292,6 +292,9 @@ impl<'a> Parser<'a> {
                             continue;
                         },
                         Some(Token::Control(ControlWord::Field | ControlWord::Object)) => {
+                            if !deletion.current.active {
+                                self.story_object(self.pos);
+                            }
                             self.record_legacy_text_box_nested_destination();
                             depth += 1;
                             outer_skips.push(unicode_skip);

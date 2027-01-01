@@ -97,6 +97,9 @@ impl Parser<'_> {
             }
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
+                    if self.take_story_object(removed || deletion.active)? {
+                        continue;
+                    }
                     if self.is_story_math() {
                         self.scoped_math(text.len(), "comment", removed || deletion.active)?;
                         continue;
