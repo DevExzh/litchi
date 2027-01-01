@@ -894,8 +894,9 @@ impl Writer<'_, '_, '_> {
                     let twips =
                         |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
                     let mut doc = doc
+                        .clone()
                         .with_dimensions_twips(twips(picture.width), twips(picture.height))
-                        .map_err(write_error)?;
+                        .unwrap_or(doc);
                     if self.crops.has_cropped_placement(image) {
                         doc = doc.with_crop(bridge::doc_crop(crop));
                     }
