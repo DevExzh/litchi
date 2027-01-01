@@ -451,6 +451,8 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+When legacy change tracking is on, add, rename or move sheets in Excel so
+it can record the changes in the workbook’s revision history.
 
 Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
 delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
@@ -485,6 +487,13 @@ fn main() -> litchi::Result<()> {
 The formula in B1 becomes `A3*10`. References to deleted cells become
 `#REF!` and ranges shrink when an entire edge is removed. If an array
 formula or table would be split, the command leaves the workbook unchanged.
+
+Inserting or deleting rows and columns and shifting cells moves form and
+ActiveX controls according to their placement settings. Linked cells and
+list ranges follow the cells they refer to. Deleting the linked cell leaves
+a `#REF!` link. On an unprotected sheet, editable ranges shrink with the
+grid and disappear when their last cell is deleted. Saved custom views
+keep their original selections and page breaks.
 
 ## Sorting XLSX rows
 
@@ -528,6 +537,25 @@ addresses.
 The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
 again after editing the data. Set `sort=none` or pass an empty `sort`
 value to clear the saved setting without rearranging the rows.
+
+## Filling XLSX rows and columns
+
+Set `value` or `formula` on a row or column to fill the span used by the
+worksheet, including gaps. For example, if the stored cells run from B2
+through E8, `/Sheet1/row[3]` fills B3:E3 and `/Sheet1/col[F]` fills F2:F8.
+Stored blank cells count. An empty sheet starts with just column A for
+a row fill or row 1 for a column fill.
+
+Enter a formula as it should appear in the first selected cell on each
+sheet. With the same bounds, `formula=B2*$A$1` on column F writes
+`B2*$A$1` in F2 and `B8*$A$1` in F8. Read the results on the individual
+cells. You can set layout properties such as `width` or `height` in the
+same command. For a different span, or to write dates, true/false values or
+numbers as text with `type`, select an explicit cell range.
+
+The fill replaces headings and hidden cells in the span too. It is refused
+without any change if it would write into the covered part of a merged
+range, a part of an array formula or a protected or validated cell.
 
 ## XLSX cell formats
 
