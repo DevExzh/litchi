@@ -68,9 +68,9 @@ pub(super) fn layout(kind: u16, p: &[u8], shift: AxisShift) -> Result<Option<Vec
             body = p.to_vec();
             patch_page_breaks(&mut body, shift, kind == HORIZONTAL_PAGE_BREAKS)?;
         },
-        0x0041 | 0x0090 => {
+        0x0090 => {
             return Err(refused(
-                "remove the worksheet panes or sorting in Excel before shifting lines",
+                "remove worksheet sorting in Excel before shifting lines",
             ));
         },
         _ => return Ok(None),
