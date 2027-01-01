@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODP and FODP text edits preserve inline objects outside the replacement and report removals. Dumps of slides with many text boxes replay in groups.
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
 - In ODT and FODT, use `formfield` and `sdt` paths to read, fill, rename and remove Writer form fields and inline content controls.
 - In ODT and FODT, list, accept or reject tracked body changes individually, by author or type, or all at once. Listings warn about incomplete ranges and separate header or footer changes.
