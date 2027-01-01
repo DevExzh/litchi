@@ -174,9 +174,40 @@ impl Pptx {
                         TextTarget::Shape { shape: *shape },
                         values.format.properties().with_empty_paragraph_mark(),
                     );
-                    native
-                        .set_text_properties(part, &[edit])
-                        .map_err(super::write::shape_error)?;
+                    if let Err(cause) = native.set_text_properties(part, &[edit]) {
+                        let error = super::write::shape_error(cause);
+                        // An ambiguous list style can block a character assignment
+                        // while the same placeholder still accepts frame changes.
+                        if error.code() == Code::UnsupportedProperty
+                            && error.property_wire().is_none()
+                        {
+                            let replacement = values.text.as_deref();
+                            for (key, value) in props.iter() {
+                                let mut one = Props::new();
+                                one.push(key.reborrow(), value.reborrow());
+                                let Ok(values) = super::write::admit_shape_props(&one, limits)
+                                else {
+                                    continue;
+                                };
+                                if values.format.is_empty() {
+                                    continue;
+                                }
+                                let single = TextAssignment::new(
+                                    edit.target(),
+                                    values.format.properties().with_empty_paragraph_mark(),
+                                );
+                                let mut probe = self.native_edit(&source, limits)?;
+                                let parent = owner.select(&mut probe)?;
+                                if let Some(text) = replacement {
+                                    probe.set_shape_text(parent, shape.get(), text)?;
+                                }
+                                if probe.set_text_properties(parent, &[single]).is_err() {
+                                    return Err(error.with_property_wire(key.as_str()));
+                                }
+                            }
+                        }
+                        return Err(error);
+                    }
                 }
             },
         }

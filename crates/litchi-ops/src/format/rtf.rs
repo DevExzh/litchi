@@ -12,6 +12,7 @@ mod inner;
 pub(crate) mod links;
 mod nav;
 mod node;
+mod ole;
 mod paragraph;
 pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;
@@ -98,6 +99,7 @@ struct RtfState {
     /// The documents of the headers, footers and notes that were read.
     stories: Arc<std::sync::OnceLock<stories::Documents>>,
     inner_tables: std::sync::OnceLock<Arc<inner::Index>>,
+    ole: ole::Descriptions,
     cell_paths: std::sync::OnceLock<Arc<cell::Paths>>,
 }
 
@@ -145,6 +147,7 @@ impl Rtf {
             style_names: Arc::clone(&self.0.style_names),
             stories: Default::default(),
             inner_tables: Default::default(),
+            ole: Default::default(),
             cell_paths: Default::default(),
             origin: None,
             package,
@@ -164,6 +167,7 @@ impl Rtf {
             style_names: Default::default(),
             stories: Default::default(),
             inner_tables: Default::default(),
+            ole: Default::default(),
             cell_paths: Default::default(),
             origin: self.0.origin.clone(),
             package,
@@ -342,6 +346,7 @@ impl Rtf {
             style_names: Default::default(),
             stories: Default::default(),
             inner_tables: Default::default(),
+            ole: Default::default(),
             cell_paths: Default::default(),
             package,
             origin: None,
@@ -368,6 +373,7 @@ impl Rtf {
             style_names: Default::default(),
             stories: Default::default(),
             inner_tables: Default::default(),
+            ole: Default::default(),
             cell_paths: Default::default(),
             package,
             origin: None,

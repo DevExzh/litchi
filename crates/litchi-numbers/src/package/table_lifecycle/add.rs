@@ -84,6 +84,9 @@ fn theme_styles(working: &Working<'_>) -> Result<fresh::Styles, Error> {
     let document = working.object(1)?;
     let index = structure::document_message(document)?;
     let theme = references::identifiers(&document.messages[index].data, &[DOCUMENT_THEME_FIELD])?;
+    if theme.is_empty() {
+        return Err(Error::Refused(super::Refusal::NoTemplate));
+    }
     let [theme] = theme.as_slice() else {
         return Err(Error::InvalidSource);
     };
@@ -130,6 +133,7 @@ pub(super) fn add_table(source: &Package, request: &Request<'_>) -> Result<Publi
             create::fresh(&mut working, shape, sheet, &component, &styles)?
         },
     };
+    graph.complete_storage(&mut working, request.rows)?;
     let limits = working.archive_limits();
 
     // Attach to the sheet's drawables.
@@ -261,6 +265,25 @@ pub(super) fn add_table(source: &Package, request: &Request<'_>) -> Result<Publi
         if let Some(component) = owner_component {
             let engine_component = registry.component_for_entry(&component)?.identifier;
             transition.reference(&registry, engine_component, info_component_id, new_info)?;
+        }
+    }
+    // Publish the UUIDs and raise the watermark together. References to
+    // later strips can then be checked against that watermark in groups.
+    if transition.external_additions.len() > super::REFERENCE_GROUP {
+        let remaining = transition
+            .external_additions
+            .split_off(super::REFERENCE_GROUP);
+        metadata::apply(
+            &mut working,
+            &transition,
+            inserted.last().map(|entry| entry.0),
+            &[],
+        )?;
+        transition = Transition::default();
+        for group in remaining.chunks(super::REFERENCE_GROUP) {
+            transition.external_additions.extend_from_slice(group);
+            metadata::apply(&mut working, &transition, None, &[])?;
+            transition.external_additions.clear();
         }
     }
     Ok(working.publish(&transition)?)

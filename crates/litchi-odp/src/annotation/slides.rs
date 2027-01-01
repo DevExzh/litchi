@@ -29,7 +29,9 @@ impl Scene {
                 _ => {},
             }
         };
-        let end = reader.buffer_position() as usize;
+        let end = litchi_odf_common::core::private::XmlOffsets::new(xml)
+            .position(reader.buffer_position())
+            .ok()?;
         if xml
             .get(end..self.pages.first()?.range.start)?
             .contains("xmlns")

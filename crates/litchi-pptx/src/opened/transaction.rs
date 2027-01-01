@@ -1176,7 +1176,18 @@ impl Edit {
         if Self::edits_picture_fills(owner.blob(), &[edits]) {
             return self.stage_picture_fills(&selected_slide.part_name, &[edits], &mut stage);
         }
-        let (xml, changed) = stage(owner.blob(), &[edits])?;
+        let (mut xml, mut changed) = stage(owner.blob(), &[edits])?;
+        if selected_slide.content_type != litchi_opc::constants::content_type::PML_SLIDE
+            && let [edit] = edits
+            && let Some(updated) = super::text_format::placeholder::defaults(
+                xml.as_deref().unwrap_or_else(|| owner.blob()),
+                edit,
+                shape,
+            )?
+        {
+            xml = Some(updated);
+            changed = 1;
+        }
         if let Some(xml) = xml {
             self.working
                 .get_part_mut(&selected_slide.part_name)?

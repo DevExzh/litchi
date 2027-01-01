@@ -144,6 +144,23 @@ within the main story to give the copy its own annotations. Use Word for
 partial comments, notes with embedded objects, permission ranges, tracked changes, complex fields,
 section breaks and data-bound controls.
 
+In DOCX, move a paragraph, table or editable block control between the
+body, table cells, headers, footers, notes and text boxes. For example,
+`litchi move report.docx '/body/p[2]' --to '/header[1]'` moves the second
+body paragraph to the end of the first header. Use
+`litchi swap report.docx '/header[1]/p[1]' '/footer[1]/p[1]'` to exchange
+the first paragraphs. Turn off Track Changes before moving between stories.
+
+Pictures and hyperlinks travel with the block. To find links in a header,
+use `litchi query report.docx 'header hyperlink'`. A hyperlink query
+includes links in headers, footers and notes. A plain `p` query still
+searches the main story.
+
+When you move a note's first paragraph, its number stays in the note.
+Keep comment ranges and footnote and endnote references in the main story.
+Word drops comments pasted into headers or text boxes. Use an inline
+picture to move a drawing into a note or text box.
+
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
 parent. For example, to move the first run to the start of the second
@@ -1815,6 +1832,23 @@ the label uses a named font or the document has a stylesheet, theme or
 language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
+
+## Embedded and linked objects in RTF documents
+
+Use `/ole[N]` to address objects in source order across the body, table cells,
+headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
+application and `linked` for an external reference.
+
+```sh
+litchi query report.rtf ole
+litchi get report.rtf 'ole[linked=false]' --save attachments
+litchi remove report.rtf '/ole[1]'
+```
+
+Extraction keeps a packaged file's name when available and never follows a
+link. `fileSize` reports the size of the packaged file or a known native
+data stream in bytes. Removing an object also removes its cached
+preview. Dumps warn when they omit objects.
 
 ## Hyperlinks in RTF documents
 

@@ -339,6 +339,11 @@ impl Parser<'_> {
             return Ok(true);
         }
 
+        // Word repeats the section properties after an object in a note.
+        let in_note = matches!(
+            self.current_state()?.destination,
+            Destination::Footnote | Destination::Endnote
+        );
         if let Some(side) = match control {
             ControlWord::PageBorderTop => Some(crate::PageBorderSide::Top),
             ControlWord::PageBorderLeft => Some(crate::PageBorderSide::Left),
@@ -347,6 +352,9 @@ impl Parser<'_> {
             _ => None,
         } {
             let border = self.parse_page_border_run()?;
+            if in_note {
+                return Ok(true);
+            }
             if !self.section_properties_active {
                 self.begin_section()?;
             }
@@ -404,6 +412,9 @@ impl Parser<'_> {
         );
         if !is_section_control(control) {
             return Ok(false);
+        }
+        if in_note {
+            return Ok(true);
         }
         if matches!(control, ControlWord::SectionDefault) && in_root_document_body {
             self.start_root_section_format_run();
