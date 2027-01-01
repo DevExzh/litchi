@@ -1075,6 +1075,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - PPTX slides inherit title and body formatting, empty text boxes retain formatting, and dumps identify omitted text frames. Batches remove linked slides and apply repeated formatting to merged cells faster.
+- ODP and ODS files with a byte order mark at the start of a part no longer fail when you add a slide with a title, add a comment, change layers or page layouts, or read the view settings of a workbook.
 - Edit ODT, ODS and ODP files that contain versioned embedded documents. Writer charts now report `column` for upright columns and `bar` for horizontal bars.
 - Wildcard queries now work in FODS spreadsheets and in ODS files with a UTF-8 byte-order mark. FODS supports editing and removing conditional formats and data validations.
 - New Numbers tables accept text and formulas beyond row 256 and row heights beyond row 65,536. After removing all tables, you can add one using the workbook theme.
