@@ -525,3 +525,32 @@ fn one_comment_among_plain_paragraphs_needs_no_trial() {
         assert!(h.atomic + h.file * 4 * 3 >= done.diagnostics().snapshot_bytes());
     }
 }
+
+#[test]
+fn a_text_watermark_after_many_paragraphs_needs_no_trial() {
+    let mut builder = litchi_doc::Builder::new();
+    for _ in 0..700 {
+        builder.add_paragraph("Text").unwrap();
+    }
+    let file = open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let added = file
+        .add(
+            "/",
+            crate::NewNode::wire("watermark").prop(crate::Key::wire("text"), "Draft"),
+        )
+        .unwrap();
+    trial::REPLAYS.set(0);
+    let dump = added.file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(
+        dump.items().last().unwrap().kind.as_deref(),
+        Some("watermark")
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(done.file().get("/watermark").is_ok());
+    }
+}

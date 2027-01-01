@@ -671,7 +671,7 @@ pub(crate) fn add_with_limits(
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
         Some(kind @ (Kind::Media | Kind::Audio | Kind::Video)) => {
-            return media::add(file, &parent, &node, kind, limits);
+            return media::add(file, &parent, &node, kind, limits).map_err(media::history_advice);
         },
         Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
@@ -959,9 +959,20 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         // The projected fill can be dormant under a master. The title
         // projection does not prove exclusive text ownership. The native
         // editors check both cases before deciding whether a set is a no-op.
-        if kind == Kind::Slide && matches!(spec.name, "title" | "layout" | "layoutType")
+        if kind == Kind::Slide
+            && matches!(spec.name, "title" | "layout" | "layoutType" | "masterId")
             || matches!(kind, Kind::Slide | Kind::SlideMaster)
                 && spec.name.starts_with("background")
+        {
+            mask |= 1 << i;
+            continue;
+        }
+        // The projected name "cut" also covers Cut Through Black. An
+        // explicit cut selects the plain direction even on such a slide.
+        if spec.name == "transition"
+            && requested
+                .as_text()
+                .is_some_and(|v| v.eq_ignore_ascii_case("cut"))
         {
             mask |= 1 << i;
             continue;
@@ -1685,7 +1696,9 @@ fn build_plans(
                     let (kind, default_dir) = values
                         .effect
                         .unwrap_or((current.transition_type, current.direction));
-                    let dir = if current.transition_type == kind {
+                    let dir = if current.transition_type == kind
+                        && !(values.effect.is_some() && kind == litchi_ppt::TransitionType::Cut)
+                    {
                         current.direction
                     } else {
                         default_dir
@@ -2241,7 +2254,7 @@ fn transition_effect(
     use litchi_ppt::{TransitionDirection as D, TransitionType as T};
     let supported = [
         (T::None, D::None),
-        (T::Cut, D::ThroughBlack),
+        (T::Cut, D::None),
         (T::Blinds, D::Vertical),
         (T::Checkerboard, D::Horizontal),
         (T::Cover, D::FromLeft),
@@ -2603,7 +2616,14 @@ fn stage_plans(
             Plan::Slide(plan) => {
                 if plan.layout.is_some() || plan.master_id.is_some() {
                     edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
-                        .map_err(native_edit_error)?;
+                        .map_err(|e| {
+                            let key = if plan.master_id.is_some() {
+                                "masterId"
+                            } else {
+                                "layout"
+                            };
+                            presentation::named_error(native_edit_error(e), key)
+                        })?;
                 }
                 if let Some(change) = plan.background {
                     edit.set_background(BackgroundTarget::Slide(plan.position), &change)

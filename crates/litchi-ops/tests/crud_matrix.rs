@@ -205,6 +205,7 @@ const SPECS: &[Spec] = &[
             // place (generated), and legacy form fields (Microsoft Word).
             "unified-ops/acceptance-fixtures/edits.doc",
             "microsoft-office/word/word-legacy-form.doc",
+            "ole/doc/objects/graph.doc",
         ],
     },
     Spec {

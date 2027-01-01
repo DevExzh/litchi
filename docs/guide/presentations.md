@@ -109,7 +109,8 @@ manual line break (a vertical tab).
 
 Add `notes` under `/slide[1]` with `text` set to one nonempty line without
 surrounding whitespace. Litchi creates the notes master if the presentation
-has none. Use `set` on `/slide[1]/notes` to edit an existing page.
+has none. New pages include a slide number in the master's number box.
+Use `set` on `/slide[1]/notes` to edit an existing page.
 If two slides reference the same page, removing it from one slide
 leaves the page and its text attached to the other. Removing the slide
 that owns the page transfers it to the first remaining slide that refers
@@ -127,14 +128,26 @@ allows. Set the name, timing, visibility or background separately on the copy.
 
 Copies keep notes, transitions, sounds, animations, links, pictures,
 tables and groups, including in PPT files saved by newer PowerPoint versions.
-The copy has its own notes page, embedded charts and OLE objects.
-Use PowerPoint for slides with review comments, linked OLE objects or
-unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
+The copy has its own notes page, comments, embedded charts and OLE objects.
+When slides share a notes page, only a copy of the first slide that
+refers to it gets the notes.
+Copied comments keep their authors, dates and positions. The dump leaves
+comments out and warns about them.
+Use PowerPoint when comparison history depends on slide order or a slide
+has linked OLE objects or unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
 
 Changing the layout keeps existing shapes and text at their current positions.
 Placeholders without a matching slot become unpositioned. Changing the
-layout replaces any saved PowerPoint 2007 or later layout binding. To
-switch masters while the slide has such a binding, use PowerPoint.
+layout alone replaces the saved PowerPoint layout binding.
+
+Query `slideMaster` to find the presentation’s native master IDs. Set
+`masterId` (also accepted as `master`) on a slide to switch designs.
+For a title master, set `layout=Title Slide` in the same command unless
+the slide already has that layout. The slide keeps its local overrides.
+When you switch back from a custom layout, Litchi restores the original
+layout reference. If PowerPoint saved the slide on the custom layout
+without a previous reference, select a layout on the destination master.
+The default in that case is Title and Content.
 
 Removing a slide also removes its entries from custom shows. A jump to a
 deleted slide goes to the next surviving slide. If there is no next slide,
@@ -317,7 +330,9 @@ To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
 one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
 columns keep their sizes.
 
-On a PowerPoint 97 or later binary slide, set `transitionSpeed` to `slow`,
+On a PowerPoint 97 or later binary slide, `transition=cut` selects a
+plain Cut, including on a slide that used Cut Through Black.
+Set `transitionSpeed` to `slow`,
 `medium` or `fast` even without a visual effect. Set `advanceTime` in
 milliseconds and use `advanceClick` to control manual advance. These
 settings can share one edit. For example, `transition=none`,

@@ -32,25 +32,7 @@ impl Edit {
             return Err(Error::Refused(Refusal::AnchoredContent));
         }
         if let Some(update) = update {
-            let mut units = 0;
-            for (value, limit) in [
-                (&update.text, WatermarkUpdate::MAX_TEXT_UNITS),
-                (&update.font, WatermarkUpdate::MAX_FONT_UNITS),
-            ] {
-                let Some(v) = value else { continue };
-                let count = v.encode_utf16().count();
-                if count > limit || v.trim().is_empty() || v.chars().any(char::is_control) {
-                    return Err(Error::Refused(Refusal::InvalidProperty));
-                }
-                units += count;
-            }
-            if update
-                .rotation
-                .is_some_and(|n| !(0..360 << 16).contains(&n))
-                || (units != 0 || update.color.is_some()) && marks.iter().any(|m| m.text.is_none())
-            {
-                return Err(Error::Refused(Refusal::InvalidProperty));
-            }
+            let units = validate(update, marks.iter().any(|m| m.text.is_none()))?;
             let added = units.saturating_mul(marks.len());
             self.ensure_replacement_capacity(added)?;
             if !self
@@ -82,5 +64,72 @@ impl Edit {
             .remove_watermarks(&mut work, &marks)
             .map_err(anchored)?;
         self.adopt_stories(candidate, work, 0)
+    }
+}
+
+fn validate(update: &WatermarkUpdate, picture: bool) -> Result<usize> {
+    let mut units = 0;
+    for (value, limit) in [
+        (&update.text, WatermarkUpdate::MAX_TEXT_UNITS),
+        (&update.font, WatermarkUpdate::MAX_FONT_UNITS),
+    ] {
+        let Some(v) = value else { continue };
+        let count = v.encode_utf16().count();
+        if count > limit || v.trim().is_empty() || v.chars().any(char::is_control) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        units += count;
+    }
+    if update
+        .rotation
+        .is_some_and(|n| !(0..360 << 16).contains(&n))
+        || update.opacity.is_some_and(|n| !(0..=65536).contains(&n))
+        || [update.size, update.width, update.height]
+            .iter()
+            .flatten()
+            .any(|&n| n <= 0)
+        || (units != 0
+            || update.color.is_some()
+            || update.opacity.is_some()
+            || update.size.is_some())
+            && picture
+    {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
+    Ok(units)
+}
+
+impl Edit {
+    pub(crate) fn add_watermark(&mut self, mark: &WatermarkUpdate) -> Result<()> {
+        use crate::tracked_revision::RevisionEditor;
+        self.ensure_operation_capacity()?;
+        self.refuse_tracked(0, 0)?;
+        if mark.text.is_none() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let units = validate(mark, false)?;
+        let sections = self.editor.sections().map_err(Error::Invalid)?.len().max(1);
+        let (bounds, exists) = self.header_bounds(sections)?;
+        let slots: Vec<_> = (super::SEPARATORS..bounds.len() - 2)
+            .filter(|&i| {
+                matches!(i % super::SECTION_STORIES, 0 | 1 | 4)
+                    && (i < super::SEPARATORS + super::SECTION_STORIES || bounds[i] < bounds[i + 1])
+            })
+            .collect();
+        let added = (units + 3).saturating_mul(slots.len());
+        self.ensure_replacement_capacity(added)?;
+        let mut work = Splices::default();
+        let mut candidate = self.editor.clone();
+        let n = bounds.len();
+        RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, bounds);
+        if !exists {
+            candidate
+                .create_story(&mut work, StorySlot::Header, n)
+                .map_err(anchored)?;
+        }
+        candidate
+            .insert_watermark(&mut work, &slots, mark)
+            .map_err(anchored)?;
+        self.adopt_stories(candidate, work, added)
     }
 }
