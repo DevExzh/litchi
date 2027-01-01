@@ -80,9 +80,8 @@ pub(super) fn check_parts(
             || part.partname().as_str().ends_with(".vml");
         let control = vml || ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE;
         let checked = control && controls.is_some()
-            || shift.context.is_some()
-                && (drawing || ty == "application/vnd.ms-office.chartex+xml");
-        if shift.context.is_some()
+            || shift.is_cut() && (drawing || ty == "application/vnd.ms-office.chartex+xml");
+        if shift.is_cut()
             && matches!(
                 ty,
                 litchi_opc::constants::content_type::DML_CHART

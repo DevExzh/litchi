@@ -12,6 +12,10 @@ pub(super) struct Order {
 }
 
 impl Shift<'_> {
+    pub(super) fn is_cut(self) -> bool {
+        self.band.is_some() || self.order().is_some()
+    }
+
     pub(super) fn order(self) -> Option<Order> {
         self.context.and_then(|ctx| ctx.order)
     }

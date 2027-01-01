@@ -166,7 +166,7 @@ impl Rule {
                 RangeKind::Reference
             },
         )?;
-        let coverage = if shift.context.is_some() && !self.formulas.is_empty() && !new.is_empty() {
+        let coverage = if shift.is_cut() && !self.formulas.is_empty() && !new.is_empty() {
             Some(Coverage::new(area, Some(&new), self.validation)?)
         } else {
             None
@@ -204,7 +204,7 @@ impl Rule {
                 },
             ));
         }
-        if !self.validation || shift.context.is_some() {
+        if !self.validation || shift.is_cut() {
             for (_, offset) in &mut steps {
                 offset.first = offset.corner;
             }

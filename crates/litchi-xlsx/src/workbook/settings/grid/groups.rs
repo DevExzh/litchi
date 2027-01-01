@@ -25,7 +25,7 @@ pub(super) fn expand(
     local: bool,
     max: usize,
 ) -> crate::Result<Option<Vec<u8>>> {
-    if shift.context.is_none() || memchr::memmem::find(bytes, b"shared").is_none() {
+    if !shift.is_cut() || memchr::memmem::find(bytes, b"shared").is_none() {
         return Ok(None);
     }
     let groups = scan(bytes, shift, sheet, local, max).map_err(unsupported)?;

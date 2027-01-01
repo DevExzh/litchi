@@ -235,7 +235,7 @@ impl Shift<'_> {
             }
             // A relative defined name denotes an offset at its caller, not a
             // fixed cell on the sheet. Excel retains mixed offsets as well.
-            if steps[0].1.defined && steps[0].0.context.is_some() {
+            if steps[0].1.defined && steps[0].0.is_cut() {
                 let absolute = |c: CellRef| c.row_absolute && c.column_absolute;
                 if !match reference.target {
                     Target::Cell(c) => absolute(c),

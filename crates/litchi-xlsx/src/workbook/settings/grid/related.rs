@@ -134,7 +134,7 @@ impl Shift<'_> {
         if parts.values().any(|seen| !seen) {
             return Err(unsupported("missing worksheet or related part owner"));
         }
-        if self.context.is_none() {
+        if !self.is_cut() {
             return Ok(changed);
         }
         for part in opc
@@ -295,7 +295,7 @@ impl Shift<'_> {
 
     pub(super) fn sibling_anchor(self, bytes: &[u8], sheet: &str) -> Result<Option<String>> {
         let mut reader = quick_xml::Reader::from_reader(bytes);
-        if self.context.is_some()
+        if self.is_cut()
             && let Ok(Event::Start(tag)) = reader.read_event()
             && matches!(
                 tag.local_name().as_ref(),

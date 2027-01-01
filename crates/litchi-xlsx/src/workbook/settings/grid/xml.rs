@@ -483,12 +483,12 @@ fn scan(
                 || !attr.value(b"r2")?.is_empty())
         {
             match attr.value(b"t")? {
-                "shared" if shift.context.is_some() => {
+                "shared" if shift.is_cut() => {
                     // Groups that needed changes were expanded before this scan.
                     depth += usize::from(!empty);
                     continue;
                 },
-                "array" | "dataTable" if shift.context.is_some() => {
+                "array" | "dataTable" if shift.is_cut() => {
                     if selected {
                         let range = attr.span(b"ref")?;
                         let raw = field(xml, range.clone());
@@ -525,7 +525,7 @@ fn scan(
             }
         }
         let mut remove = false;
-        if (selected || (!workbook && shift.context.is_some()))
+        if (selected || (!workbook && shift.is_cut()))
             && matches!(name, "conditionalFormatting" | "dataValidation")
         {
             if rule.is_some() {
@@ -601,7 +601,7 @@ fn scan(
                 }
             }
             // Excel moves the hyperlink itself but preserves the literal destination.
-            if !remove && shift.context.is_none() {
+            if !remove && !shift.is_cut() {
                 let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
                     edits.formula(xml, loc, &steps, sheet, Some(selected))?;

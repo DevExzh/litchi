@@ -53,6 +53,7 @@ impl Shift<'_> {
                 ..Default::default()
             },
         )];
+        let remote_control = rewrite.is_some() && local == Some(false);
         let mut check = |s: &str, span: Option<std::ops::Range<usize>>| {
             if s.contains('<') {
                 return Err(INVALID);
@@ -102,6 +103,14 @@ impl Shift<'_> {
                 return Err(INVALID);
             }
             let key = tag.local_name();
+            if remote_control
+                && key.as_ref() == b"control"
+                && guard::attribute(bytes, start, &tag, b"shapeId")
+                    .map_err(|_| INVALID)?
+                    .is_empty()
+            {
+                return Err(INVALID);
+            }
             if stationary && matches!(key.as_ref(), b"from" | b"to") {
                 if empty {
                     return Err(INVALID);

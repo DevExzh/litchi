@@ -319,7 +319,9 @@ impl Shift<'_> {
                 Some((order.boundary(*a), order.boundary(*b)))
             } else if self.insert && kind == RangeKind::Coverage && *b + 1 == self.at {
                 Some((*a, *b + self.count))
-            } else if kind == RangeKind::Reference && *a < *b {
+            } else if (kind == RangeKind::Reference || self.insert && kind == RangeKind::Coverage)
+                && *a < *b
+            {
                 self.reference(*a, *b)
             } else {
                 self.interval(*a, *b)
