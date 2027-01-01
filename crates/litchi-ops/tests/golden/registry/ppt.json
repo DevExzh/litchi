@@ -654,6 +654,9 @@
         },
         "masterId": {
           "type": "int",
+          "aliases": [
+            "master"
+          ],
           "constraint": {
             "min": 2147483648,
             "max": 4294967295
@@ -5576,21 +5579,12 @@
     },
     {
       "subject": "operation",
-      "verb": "set",
-      "element": "slide",
-      "context": "layout-inheritance",
-      "code": "unsupported_capability",
-      "followUp": "Choose a master from the presentation that supports the slide placeholders",
-      "reason": "A slide bound to a PowerPoint 2007 or later layout needs PowerPoint to switch masters."
-    },
-    {
-      "subject": "operation",
       "verb": "add",
       "element": "slide",
       "context": "slide-duplication",
       "code": "unsupported_capability",
       "followUp": "Duplicate the slide in PowerPoint",
-      "reason": "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint."
+      "reason": "Use PowerPoint to duplicate slides with linked OLE objects or unresolved animation targets, or when comparison history depends on slide order."
     },
     {
       "subject": "operation",

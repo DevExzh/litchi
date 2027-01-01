@@ -60,6 +60,8 @@ use spec::{
 };
 pub(crate) use spec::{SPEC, legacy_props};
 
+pub(crate) static SLIDE_ALIASES: &[crate::registry::PropAlias] =
+    &spec::SLIDE_WRITE_TABLE.prop_aliases();
 pub(crate) static CONNECTOR_ALIASES: &[crate::registry::PropAlias] =
     &spec::CONNECTOR_FRAME.prop_aliases();
 pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
@@ -200,23 +202,13 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "set",
-            element: "slide",
-            context: "layout-inheritance",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Choose a master from the presentation that supports the slide placeholders",
-        reason: "A slide bound to a PowerPoint 2007 or later layout needs PowerPoint to switch masters.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "add",
             element: "slide",
             context: "slide-duplication",
         },
         code: Code::UnsupportedCapability,
         follow_up: "Duplicate the slide in PowerPoint",
-        reason: "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint.",
+        reason: "Use PowerPoint to duplicate slides with linked OLE objects or unresolved animation targets, or when comparison history depends on slide order.",
     },
     GapSpec {
         subject: Subject::OperationWire {

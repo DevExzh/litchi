@@ -5135,20 +5135,11 @@
       "reason": "If more than two slides share a page or the notes lack a matching slide reference, repair the links in PowerPoint before removing notes."
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "slide",
-      "context": "layout-inheritance",
-      "code": "unsupported_capability",
-      "followUp": "Choose a master from the presentation that supports the slide placeholders",
-      "reason": "A slide bound to a PowerPoint 2007 or later layout needs PowerPoint to switch masters."
-    },
-    {
       "code": "unsupported_capability",
       "context": "slide-duplication",
       "element": "slide",
       "followUp": "Duplicate the slide in PowerPoint",
-      "reason": "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint.",
+      "reason": "Use PowerPoint to duplicate slides with linked OLE objects or unresolved animation targets, or when comparison history depends on slide order.",
       "subject": "operation",
       "verb": "add"
     },
