@@ -21,6 +21,8 @@ fn records(file: &File, kind: litchi_xlsb::raw::Kind) -> Vec<Vec<u8>> {
 fn cutting_a_shared_range_shifts_each_members_original_references() {
     use litchi_xlsb::builder::{Builder, Worksheet};
     let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_cell(1, 2, 0.);
+    sheet.set_cell(5, 3, 0.);
     sheet.set_shared_formula(1, 2, 5, 3, "A2+$A$1").unwrap();
     let mut book = Builder::new();
     book.add_worksheet(sheet);
@@ -68,6 +70,9 @@ fn cutting_a_shared_range_shifts_each_members_original_references() {
             .unwrap();
         let shifted = below.remove("/Sheet1/row[8]").unwrap();
         assert_eq!(text(&shifted, "/Sheet1/G9").as_deref(), Some("9"));
+        for path in ["/Sheet1/C2", "/Sheet1/D6"] {
+            assert_eq!(read(&shifted, path, "cachedValue").as_deref(), Some("0"));
+        }
     }
     let changed = file.remove("/Sheet1/col[B]").unwrap();
     assert_eq!(

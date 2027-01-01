@@ -164,6 +164,7 @@ impl Shift<'_> {
         let mut row = 0;
         let mut names = 0;
         let mut column = 0;
+        let mut shared = std::collections::HashMap::new();
         for record in Records::new(data, self.limits) {
             let r = record?;
             let (k, p) = (r.kind(), r.payload());
@@ -184,12 +185,10 @@ impl Shift<'_> {
                     names += 1;
                     Target::Name(names - 1)
                 },
-                // A moved shared formula such as ROW() can still be
-                // calculated separately for each member.
-                kind::SHR_FMLA if effects.cells.contains(&pack(sheet, row, column)) => continue,
                 // The preceding formula owns the definition, even if a
                 // shared range has a hole at its top left.
-                kind::SHR_FMLA | kind::ARR_FMLA => Target::Block((sheet, row, column)),
+                kind::SHR_FMLA => Target::Cell((sheet, row, column)),
+                kind::ARR_FMLA => Target::Block((sheet, row, column)),
                 kind::FMLA_NUM | kind::FMLA_STRING | kind::FMLA_BOOL | kind::FMLA_ERROR => {
                     column = get(p, 0)?;
                     let flags = flags_at(k, p)?.and_then(|at| p.get(at));
@@ -208,19 +207,28 @@ impl Shift<'_> {
             }
             let (mut all, mut text) = (false, false);
             for [tokens, extra] in formulas(k, p, self.limits)? {
-                let body = &p[tokens];
+                let (mut body, mut extra) = (&p[tokens], &p[extra]);
                 if body.is_empty() {
                     continue;
                 }
-                if body[0] == ptg_types::PTG_EXP {
-                    let anchor = pack(sheet, get(body, 1)?, get(&p[extra], 0)?);
-                    if effects.cells.contains(&anchor) {
+                // Resolve offsets at actual members. Treating a relative
+                // template as reading every cell erases unrelated caches.
+                if k == kind::SHR_FMLA {
+                    shared.insert((row, column), (body, extra));
+                } else if body[0] == ptg_types::PTG_EXP {
+                    let (r, c) = (get(body, 1)?, get(extra, 0)?);
+                    if effects.cells.contains(&pack(sheet, r, c)) {
                         effects.cells.insert(pack(sheet, row, column));
+                        continue;
                     }
-                    continue;
+                    let Some(&definition) = shared.get(&(r, c)) else {
+                        continue;
+                    };
+                    (body, extra) = definition;
                 }
-                let parsed = Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)
-                    .parse_spanned()?;
+                let parsed =
+                    Parser::with_base_cell_and_extra(body, extra, row, column, self.limits)
+                        .parse_spanned()?;
                 for (i, (token, _)) in parsed.iter().enumerate() {
                     all |= Self::stretches(&parsed[..=i])
                         || match self.named_sheet(&parsed[..=i]) {
@@ -346,8 +354,8 @@ impl Shift<'_> {
             | Token::PivotName(_) => return true,
             _ => return false,
         };
-        // An offset from the cell that uses the name or belongs to the group.
-        if relative && matches!(k, kind::NAME | kind::SHR_FMLA) {
+        // An offset from the cell that uses the name.
+        if relative && k == kind::NAME {
             return true;
         }
         let (a, b) = match sheet {
