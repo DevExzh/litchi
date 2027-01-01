@@ -1141,10 +1141,27 @@ fn plan<P: TableLeaf>(
     let strips = u64::from(step.after.rows).div_ceil(size.max(1)).max(1);
     let past_end = |key: u32| step.row_axis && u64::from(key) >= strips;
     let mut dropped_tiles = Vec::new();
+    let headers = single_bytes(store, 1)?.ok_or(Error::InvalidSource)?;
+    let buckets = repeated_bytes(headers, 2)?;
+    let mut redistributed = if let Some(order) = order.filter(|_| step.row_axis && !cells_pending) {
+        reorder::redistribute(
+            working,
+            before.rows,
+            order,
+            &tiles,
+            size,
+            &buckets,
+            &patched,
+        )?
+    } else {
+        BTreeMap::new()
+    };
     for (key, tile) in tiles.iter().filter(|_| !cells_pending) {
         let (index, original) = message(working, *tile, &[TILE_MESSAGE_TYPE])?;
         let data = patched.get(tile).map_or(original, Vec::as_slice);
-        let rewritten = if step.row_axis {
+        let rewritten = if let Some(bytes) = redistributed.remove(tile) {
+            Ok((bytes != original).then_some(bytes))
+        } else if step.row_axis {
             storage::tile_rows(
                 data,
                 *key,
@@ -1172,12 +1189,13 @@ fn plan<P: TableLeaf>(
 
     // Header buckets: the edited axis's headers move (a removed one goes),
     // and the other axis's headers lose the removed cells from their counts.
-    let headers = single_bytes(store, 1)?.ok_or(Error::InvalidSource)?;
-    for (bucket, reference) in repeated_bytes(headers, 2)?.into_iter().enumerate() {
+    for (bucket, reference) in buckets.into_iter().enumerate() {
         let identifier = references::reference_identifier(reference)?;
         let (index, data) = message(working, identifier, &[HEADER_BUCKET_MESSAGE_TYPE])?;
         let bucket = u64::try_from(bucket).map_err(|_error| Error::InvalidSource)?;
-        let rewritten = if step.row_axis {
+        let rewritten = if let Some(bytes) = redistributed.remove(&identifier) {
+            Ok((bytes != data).then_some(bytes))
+        } else if step.row_axis {
             storage::header_bucket(data, bucket, Some(HEADER_BUCKET_ROWS), step.edit, &none)
         } else {
             storage::header_bucket(

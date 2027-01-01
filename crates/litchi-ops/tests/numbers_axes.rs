@@ -193,3 +193,49 @@ fn cross_table_formula_follows_the_source() -> Result<(), Box<dyn std::error::Er
     assert!(formula.contains("D5"), "{formula}");
     Ok(())
 }
+
+#[test]
+fn rows_and_sizes_cross_storage_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+    let book = litchi_numbers::Package::new()
+        .edit_table_lifecycle(0)?
+        .add("Tall", 65_537, 3)?
+        .commit()?
+        .into_package();
+    let mut bytes = Vec::new();
+    book.write_to(&mut bytes)?;
+    let file = open_bytes(bytes)?
+        .edit(|tx| {
+            tx.set(
+                "/sheet[1]/table[2]/B256",
+                props! {Key::wire("value") => "first"},
+            )?;
+            tx.set(
+                "/sheet[1]/table[2]/B257",
+                props! {Key::wire("value") => "next"},
+            )?;
+            tx.set(
+                "/sheet[1]/table[2]/row[256]",
+                props! {Key::wire("height") => "52pt"},
+            )
+        })?
+        .into_file();
+    let moved = file.move_to("/sheet[1]/table[2]/row[256]", Placement::End)?;
+    let reopened = open_bytes(moved.to_bytes()?)?;
+    for (target, key, value) in [
+        ("B256", "value", "next"),
+        ("B65537", "value", "first"),
+        ("row[65537]", "height", "52pt"),
+    ] {
+        let path = format!("/sheet[1]/table[2]/{target}");
+        assert!(
+            reopened
+                .get(&path)?
+                .view()
+                .format()?
+                .into_iter()
+                .any(|p| p.key() == key && p.value().to_string() == value),
+            "{path}"
+        );
+    }
+    Ok(())
+}

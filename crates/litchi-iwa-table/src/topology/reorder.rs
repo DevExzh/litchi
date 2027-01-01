@@ -1,10 +1,13 @@
 //! Reorder existing axes without changing the table geometry.
 
+use std::collections::BTreeMap;
+
 use litchi_iwa_common::wire as w;
 use litchi_numbers_wire::table_merges::read_table_merges;
 
 use super::shift::Failure;
 use super::storage::{AxisEdit, Reorder};
+use super::structure::{map_wire, put_varint, reserve};
 use super::{Error, Geometry, Step, Unsupported, checked, refuse, single_bytes, single_varint};
 
 impl Step {
@@ -87,4 +90,115 @@ pub(super) fn merges(model: &[u8], rows: bool, order: Reorder) -> Result<Vec<u8>
     )
     .map_err(|_| unsupported())?;
     Ok(updated)
+}
+
+pub(super) fn redistribute(
+    working: &super::Working<'_, impl super::TableLeaf>,
+    count: u32,
+    order: Reorder,
+    tiles: &[(u32, u64)],
+    size: u64,
+    buckets: &[&[u8]],
+    patched: &BTreeMap<u64, Vec<u8>>,
+) -> Result<BTreeMap<u64, Vec<u8>>, Error> {
+    let mut output = BTreeMap::new();
+    let crosses = |span: u64| u64::from(order.from) / span != u64::from(order.to) / span;
+    if crosses(size) {
+        let mut inputs = Vec::new();
+        reserve(&mut inputs, tiles.len())?;
+        for &(key, id) in tiles {
+            let (_, original) = super::message(working, id, &[super::TILE_MESSAGE_TYPE])?;
+            inputs.push((
+                u64::from(key),
+                id,
+                patched.get(&id).map_or(original, Vec::as_slice),
+            ));
+        }
+        spread(&inputs, size, count, order, true, &mut output)?;
+    }
+    if crosses(super::HEADER_BUCKET_ROWS) {
+        let mut inputs = Vec::new();
+        reserve(&mut inputs, buckets.len())?;
+        for (key, reference) in buckets.iter().enumerate() {
+            let id = super::references::reference_identifier(reference)?;
+            let (_, data) = super::message(working, id, &[super::HEADER_BUCKET_MESSAGE_TYPE])?;
+            inputs.push((key as u64, id, data));
+        }
+        spread(
+            &inputs,
+            super::HEADER_BUCKET_ROWS,
+            count,
+            order,
+            false,
+            &mut output,
+        )?;
+    }
+    Ok(output)
+}
+
+/// Redistribute sparse row records across existing tiles or header buckets.
+/// Tile indices are local, header indices are global. No object is created.
+fn spread(
+    parts: &[(u64, u64, &[u8])],
+    span: u64,
+    count: u32,
+    order: Reorder,
+    tiles: bool,
+    output: &mut BTreeMap<u64, Vec<u8>>,
+) -> Result<(), Error> {
+    let field = if tiles { 5 } else { 2 };
+    let layout = || refuse(Unsupported::StorageLayout);
+    let mut moved = Vec::new();
+    reserve(&mut moved, count as usize)?;
+    moved.resize(count as usize, None);
+    for &(key, _, data) in parts {
+        let base = key.checked_mul(span).ok_or_else(layout)?;
+        for record in super::repeated_bytes(data, field)? {
+            let index = single_varint(record, 1)?.ok_or_else(layout)?;
+            let row = if tiles {
+                base.checked_add(index).ok_or_else(layout)?
+            } else {
+                index
+            };
+            if row >= u64::from(count) || row / span != key {
+                return Err(layout());
+            }
+            let dest = order.apply(row as u32) as usize;
+            if moved[dest].replace(record).is_some() {
+                return Err(Error::InvalidSource);
+            }
+        }
+    }
+    for &(key, id, data) in parts {
+        let base = key.checked_mul(span).ok_or_else(layout)?;
+        let mut records = Vec::new();
+        let mut extent = 0;
+        for row in base..base.saturating_add(span).min(u64::from(count)) {
+            if let Some(record) = moved[row as usize].take() {
+                let index = if tiles { row - base } else { row };
+                reserve(&mut records, 1)?;
+                records.push(put_varint(record, 1, index)?);
+                extent = index + 1;
+            }
+        }
+        let mut bytes = w::rewrite_repeated_length_delimited_fields(data, field, &records)
+            .map_err(|e| map_wire(&e))?;
+        if tiles {
+            let original = super::repeated_bytes(data, field)?.len() as u64;
+            let num = single_varint(data, 4)?.ok_or_else(layout)?;
+            let size = if num == original {
+                records.len() as u64
+            } else {
+                extent
+            };
+            bytes = put_varint(&bytes, 4, size)?;
+        }
+        if output.insert(id, bytes).is_some() {
+            return Err(Error::InvalidSource);
+        }
+    }
+    if moved.iter().any(Option::is_some) {
+        return Err(layout());
+    }
+    Ok(())
 }
