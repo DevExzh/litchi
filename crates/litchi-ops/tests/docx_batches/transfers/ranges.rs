@@ -137,3 +137,51 @@ fn tables_exchange_complete_comments_and_note_references_with_body_blocks() {
         assert!(source.apply(&items(cmd)[0]).unwrap_err().message().contains("outside"));
     }
 }
+
+#[test]
+fn unchanged_words_stay_beside_retained_objects() {
+    for mark in [
+        r#"<w:r><w:footnoteReference w:id="3"/></w:r>"#,
+        r#"<w:r><w:endnoteReference w:id="3"/></w:r>"#,
+        r#"<w:r><w:commentReference w:id="3"/></w:r>"#,
+        r#"<w:bookmarkStart w:name="Here" w:id="3"/><w:bookmarkEnd w:id="3"/>"#,
+        r#"<w:r><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" id="A"/></w:pict></w:r>"#,
+        r#"<w:r><w:drawing/></w:r>"#,
+        r#"<w:proofErr w:type="spellStart"/>"#,
+    ] {
+        let xml = XML
+            .replace("FIRST_PRIVATE", "where ")
+            .replace("tail", "is a number")
+            .replace("</w:r><w:r>", &format!("</w:r>{mark}<w:r>"));
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let original = file.to_bytes().unwrap();
+        let equal = file
+            .set(
+                "/body/p[1]",
+                litchi_ops::props! {litchi_ops::Key::wire("text") => "where is a number"},
+            )
+            .unwrap();
+        assert_eq!(equal.to_bytes().unwrap(), original);
+        for (replacement, left, right) in [
+            ("and where is a number", "and where ", "is a number"),
+            ("où is a number", "où ", "is a number"),
+            ("where is a digit", "where ", "is a digit"),
+        ] {
+            for rev in [
+                "",
+                r#","revision.author":"Ada","revision.date":"2026-05-25T10:20:00Z""#,
+            ] {
+                let edited = check(
+                    &file,
+                    &format!(
+                        r#"[{{"command":"set","path":"/body/p[1]","props":{{"text":"{replacement}"{rev}}}}}]"#
+                    ),
+                );
+                let xml = main_document_xml(&edited);
+                let (a, b) = xml.split_once(mark).unwrap_or_else(|| panic!("{xml}"));
+                assert!(a.contains(&format!(">{left}</w:t>")), "{xml}");
+                assert!(b.contains(&format!(">{right}</w:t>")), "{xml}");
+            }
+        }
+    }
+}

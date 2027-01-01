@@ -3,6 +3,7 @@
 use super::{
     Data, Feature, Kind, PropSpec, Result, SheetHandle, Value, ValueType, Xls, int, owned,
 };
+use crate::format::xls_chart::scale;
 use litchi_xls::chart::{self, AxisKind, GroupKind};
 
 macro_rules! props {
@@ -122,29 +123,6 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     })
 }
 
-fn scale(
-    axis: Option<&chart::Axis>,
-    settings: Option<&chart::AxisSettings>,
-) -> [Option<Value<'static>>; 4] {
-    let Some(s) = axis.and_then(|a| a.scale.as_ref()) else {
-        return [const { None }; 4];
-    };
-    let field = |mask: u16, value| {
-        if s.flags & mask == 0 {
-            Value::number(value)
-        } else {
-            None
-        }
-    };
-    let [min, max] = settings.map(|s| s.bounds).unwrap_or_default();
-    [
-        min.and_then(Value::number),
-        max.and_then(Value::number),
-        field(4, s.major),
-        field(8, s.minor),
-    ]
-}
-
 fn chart(
     file: &Xls,
     index: usize,
@@ -164,26 +142,7 @@ fn chart(
         None if formats => file.owner().reader_ref().ok().map(|r| r.formatting()),
         None => None,
     };
-    let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
-        (chart::Kind::Empty, _) => None,
-        (chart::Kind::Line, _) => Some("line"),
-        (chart::Kind::Bar, Some(GroupKind::Bar { flags, .. })) if flags & 1 == 0 => Some("column"),
-        (chart::Kind::Bar, _) => Some("bar"),
-        (chart::Kind::Area, _) => Some("area"),
-        (chart::Kind::Pie, Some(GroupKind::Pie { hole_size, .. })) if *hole_size != 0 => {
-            Some("doughnut")
-        },
-        (chart::Kind::Pie, _) => Some("pie"),
-        (chart::Kind::OfPie, _) => Some("ofPie"),
-        (chart::Kind::Scatter, Some(GroupKind::Scatter { flags, .. })) if flags & 1 != 0 => {
-            Some("bubble")
-        },
-        (chart::Kind::Scatter, _) => Some("scatter"),
-        (chart::Kind::Radar, _) => Some("radar"),
-        (chart::Kind::Surface, _) => Some("surface"),
-        (chart::Kind::Stock, _) => Some("stock"),
-        (chart::Kind::Combo, _) => Some("combo"),
-    };
+    let family = crate::format::xls_chart::family(c);
     let mut children = Vec::new();
     let parent = Some(index as u32);
     for i in 0..c.series.len() {

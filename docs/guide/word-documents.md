@@ -210,9 +210,11 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
-In a DOCX body paragraph, replacing plain text around an inline equation
-keeps the equation in place. To preserve a field result or a content
-control's displayed value, set the surrounding runs separately. With
+When you replace text in a DOCX paragraph, unchanged words at either end
+stay on their side of an inline equation, picture, note or comment reference.
+For example, adding “and ” to “where¹ is a number” leaves the note after
+“where”. To preserve a field result or a content control's displayed value,
+set the surrounding runs separately. With
 `--unsupported warn`, a blocked paragraph text change leaves those runs
 alone and other supported properties still apply.
 
@@ -222,6 +224,9 @@ in a tracked insertion keeps it in that insertion, with the same author.
 Rejecting the insertion removes the added run too. When the anchor is a
 direct run, `--after` puts the new run, field, picture, link or inline equation
 before any control, revision or range marker that follows it.
+For a MathType or Equation Editor object in its own run, you can also
+anchor a new run with `--before '/body/p[1]/equation[1]'` or
+`--after '/body/p[1]/equation[1]'` when adding to `/body/p[1]`.
 
 When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
@@ -631,6 +636,12 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
+Removing a single paragraph from the main document, including a paragraph
+in a table cell or block control, shortens bookmarks and editing permissions
+to the surviving text. Removing the last paragraph in a range removes the range.
+A comment stays on the remaining text when you delete its start. Deleting
+the paragraph with the comment reference also deletes the comment.
+
 Removing a body paragraph, run, table or row also removes pictures,
 charts and embedded files that lose their last reference. Content that
 holds a footnote or endnote reference cannot be removed this way. Remove
@@ -640,8 +651,10 @@ keeping its paragraph, remove the picture directly, for example with
 `litchi remove draft.docx '/body/p[3]/picture[1]'`.
 
 While a deletion is pending, the package keeps its pictures and notes so
-you can reject it. Accepting the deletion removes pictures and notes that
-lose their last reference. Converting a DOCX to binary DOC keeps pending
+you can reject it. Accepting the deletion removes VML shapes and releases
+pictures, embedded objects and notes that lose their last reference.
+A bookmark that crosses the deletion still marks the surviving text.
+Converting a DOCX to binary DOC keeps pending
 deletions of text in the body and its tables as tracked deletions. Deleted
 table rows, pictures and notes, and deleted text in headers, footers, notes
 and comments, are left out with a warning. Review pending table edits before
@@ -1493,23 +1506,31 @@ an independent picture.
 Use `/watermark` or `query watermark` to read the first named WordArt or
 picture watermark in header order. Editing or removing it applies to all
 header copies. Use an opaque RGB fill, a font name of up to 31 UTF-16 code
-units and a rotation in degrees. Width, height, opacity and font
-size are read-only when present.
+units and a rotation in degrees. For text, `size` sets the font size in
+points. Set `opacity` from zero (transparent) to one (opaque), or use a
+percentage such as `25%`. The frame's `width` and `height` are lengths
+before rotation.
 
 ```sh
+litchi add report.doc / --type watermark --prop text=Draft
 litchi get report.doc /watermark
 litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
+litchi set report.doc /watermark --prop size=24pt --prop opacity=0.25 --prop width=350pt --prop height=121pt
 litchi remove report.doc /watermark
 ```
 
-A picture watermark supports rotation and removal. Use Word to insert a
-new watermark. A DOC dump skips header drawings, including watermarks.
+Adding a text watermark covers default, first and even pages. Later
+sections keep their links to earlier headers. A picture watermark supports
+resizing, rotation and removal. DOC-to-DOCX conversion keeps text and
+picture watermarks in their owning headers. A DOC dump can restore one
+uniform text watermark. It warns when it skips picture or mixed watermarks.
 
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find objects in paragraphs and text
-boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
-its paragraphs, starting at one. You can save an object from a text box
+Use `query ole` to find objects in paragraphs and text
+boxes. Paths such as `/body/textbox[N]/ole[M]`, `/header[N]/textbox[M]/ole[K]`
+and `/footer[N]/textbox[M]/ole[K]` count objects across all paragraphs
+of the selected box, starting at one. You can save an object from a text box
 with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
@@ -1524,12 +1545,36 @@ litchi get report.doc '/body/p[7]/ole[1]' --save workbook.xlsx
 litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
-Extraction never follows links. Removing an inline body object deletes
-its field and preview, including in a table cell such as
-`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
-removed. If a tracked change overlaps the object, accept or reject that
-change before removing the object. A dump warns about omitted objects.
+Extraction never follows links. Removing an inline object deletes its field
+and preview. This works in the body, including cells such as
+`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`, and in headers, footers, footnotes,
+endnotes and comments. For example, use
+`/footnote[1]/p[1]/ole[1]` for the first object in the first paragraph of
+the first footnote. Shared storage stays until the last reference is removed.
+If a tracked change overlaps the object, accept or reject that change
+before removing the object. A dump warns about omitted objects.
 Save attachments separately before replaying the document.
+
+### Embedded charts in DOC
+
+Use `query chart` to find Microsoft Graph charts and chart sheets in
+embedded Excel chart objects. Each chart belongs to its `ole` field.
+A worksheet attachment remains an `ole` node. Litchi never follows links.
+
+```sh
+litchi query report.doc chart
+litchi get report.doc '/body/p[9]/ole[1]/chart[1]'
+litchi query report.doc 'chart > series'
+litchi query report.doc 'chart > axis'
+```
+
+These nodes are read-only. A chart reports its stored `title`, `chartType`
+and `seriesCount`. Series include the name, categories and comma-separated
+values when available. Select an axis by position or by a unique role,
+such as `axis[@role=value]`, to read its title and explicit scale settings.
+Save the parent object with `get --save` to keep the workbook separately
+from a dump. A chart that cannot be read is listed without properties. Use
+`get` with its path to see the reason.
 
 ## DOCX pictures
 

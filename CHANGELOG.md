@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In DOCX, swap tables with comments or note references and track paragraph and table transfers between stories. Replacing story text releases unused pictures, and mixed note queries skip unrelated blocks.
+- In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
 - In ODT and FODT, use `formfield` and `sdt` paths to read, fill, rename and remove Writer form fields and inline content controls.
@@ -19,6 +20,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS formulas keep undefined names, row and column edits support frozen and split panes, and cell fonts and fills use free palette entries or warn when a nearest colour is needed.
 - XLSX row, column and cell shifts move form and ActiveX controls, update links and editable ranges, and preserve saved views. Sheet edits can rewrite UTF-16 XML.
 - In RTF, use `/ole[N]` to inspect embedded and linked objects, extract packaged files by their stored names and remove objects with their previews.
+- In DOCX, keep unchanged words beside note and comment marks, shorten ranges when removing a paragraph, accept tracked deletions with bookmarks or VML shapes, and insert runs beside embedded equations.
 - In DOCX, wrap a run or a text match in an inline content control, insert content beside a run without skipping a wrapper, and replace paragraph text while keeping inline equations.
 - In PPT, insert, remove and resize rows and columns and merge or split cells in grouped tables. Changing the whole table’s height now scales its rows in PowerPoint.
 - In XLSB, row and column edits update connection parameters and keep nearby reserved records intact. Sheet edits follow array and shared formulas, and worksheet copies keep query outputs.
@@ -1084,6 +1086,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Open XLS workbooks, and charts embedded in DOC files, whose window is marked very hidden but not hidden, as Excel writes for embedded objects.
 - In XLSB, a new last cell of a row is no longer lost when a later edit removes or moves the next row.
 - PPTX slides inherit title and body formatting, empty text boxes retain formatting, and dumps identify omitted text frames. Batches remove linked slides and apply repeated formatting to merged cells faster.
 - ODP and ODS files with a byte order mark at the start of a part no longer fail when you add a slide with a title, add a comment, change layers or page layouts, or read the view settings of a workbook.

@@ -6,7 +6,7 @@ use super::super::{
     element::{path_with, refusal, structural_path},
     main_part::splice,
     nested::parent_node,
-    node::Node,
+    node::{Node, Value},
     spec::Kind,
     write::{Commit, WorkEdit},
 };
@@ -245,12 +245,12 @@ impl Docx {
         budget: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let paragraph = parent_node(self, anchor)?;
-        if anchor.kind != Kind::Run
+        if (anchor.kind != Kind::Run && !matches!(anchor.value, Value::Object(_)))
             || (parent.kind == Kind::Paragraph
                 && path_with(parent, None) != path_with(&paragraph, None))
         {
             return Err(refusal(
-                "choose a run in the paragraph that receives the new run",
+                "choose a run or embedded equation in the paragraph that receives the new run",
             ));
         }
         let position = Position::new(
@@ -261,15 +261,21 @@ impl Docx {
                 .ok_or_else(|| refusal("missing run address"))?
                 .ordinal as usize,
         );
-        let at = if matches!(node.placement(), Some(Placement::After(_))) {
-            RunAnchor::After(position)
-        } else {
-            RunAnchor::Before(position)
-        };
         let path = structural_path(&paragraph)?;
         let run = new_run(node.props(), self.covers_fill(node.props(), &paragraph)?)?;
         let mut ordinal = position;
         let commit = self.change_main(editor, budget, 1, |xml, _, source, _| {
+            let position = if let Value::Object(object) = &anchor.value {
+                source.equation_object_run(&path, position, &object.object)?
+                    .ok_or_else(|| refusal("the embedded equation has no separate run. Choose a neighbouring run as the anchor"))?
+            } else {
+                position
+            };
+            let at = if matches!(node.placement(), Some(Placement::After(_))) {
+                RunAnchor::After(position)
+            } else {
+                RunAnchor::Before(position)
+            };
             let (offset, inserted) = match at {
                 RunAnchor::Before(run) if parent.kind == Kind::Paragraph => {
                     source.before_paragraph_run(&path, run)

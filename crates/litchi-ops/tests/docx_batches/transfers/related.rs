@@ -320,3 +320,35 @@ fn a_comment_picture_survives_an_equal_set_and_is_released_by_replacement() {
     );
     assert_eq!(main_document_xml(&file), main_document_xml(&changed));
 }
+
+#[test]
+fn embedded_equations_anchor_runs_at_the_selected_edge() {
+    for bytes in [
+        include_bytes!(
+            "../../../../../test-data/libreoffice-core/sw/qa/core/data/ooxml/pass/fdo78906.docx"
+        )
+        .as_slice(),
+        include_bytes!(
+            "../../../../../test-data/libreoffice-core/sw/qa/extras/ooxmlexport/data/mathtype.docx"
+        )
+        .as_slice(),
+    ] {
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let result = check(
+            &file,
+            r#"[
+            {"command":"add","parent":"/body/p[1]","type":"run","after":"/body/p[1]/equation[1]","props":{"text":"AFTER"}},
+            {"command":"add","parent":"/body/p[1]","type":"run","before":"/body/p[1]/equation[1]","props":{"text":"BEFORE"}}
+        ]"#,
+        );
+        let xml = main_document_xml(&result);
+        assert!(xml.find("BEFORE").unwrap() < xml.find("<w:object").unwrap());
+        assert!(xml.find("AFTER").unwrap() > xml.find("</w:object>").unwrap());
+        let after = parts(&result);
+        for (name, data) in parts(&file) {
+            if name != "word/document.xml" {
+                assert_eq!(after[&name], data, "{name}");
+            }
+        }
+    }
+}

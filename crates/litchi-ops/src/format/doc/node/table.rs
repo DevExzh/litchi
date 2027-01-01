@@ -23,7 +23,7 @@ impl Node<'_> {
             .doc
             .reader()?
             .body_blocks()?
-            .table(Position::new(table))?)
+            .table(Position::new(table as usize))?)
     }
 
     /// Recover the owning table and coordinates without cloning its rows.
@@ -35,11 +35,13 @@ impl Node<'_> {
             .doc
             .reader()?
             .body_blocks()?
-            .table(Position::new(table))?
+            .table(Position::new(table as usize))?
         else {
             return Ok(None);
         };
-        Ok(u8::try_from(cell).ok().map(|col| (table, row, col)))
+        Ok(u8::try_from(cell)
+            .ok()
+            .map(|col| (table, row as usize, col)))
     }
 }
 

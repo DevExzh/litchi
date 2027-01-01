@@ -789,9 +789,18 @@ fn doc_enumerates_its_unprojected_element_gaps() {
     assert!(
         capabilities
             .gaps()
-            .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire("chart"))
+            .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire("sdt"))
     );
-    for kind in ["formfield", "ole", "picture", "revision", "watermark"] {
+    for kind in [
+        "formfield",
+        "ole",
+        "picture",
+        "revision",
+        "watermark",
+        "chart",
+        "series",
+        "axis",
+    ] {
         assert!(capabilities.elements().any(|e| e.data().canonical == kind));
         assert!(
             !capabilities

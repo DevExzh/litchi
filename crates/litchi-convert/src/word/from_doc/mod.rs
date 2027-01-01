@@ -7,6 +7,7 @@ pub(crate) use stories::BLIP_DECODES;
 pub(super) use stories::merge_text;
 mod styles;
 mod tables;
+mod watermark;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
@@ -29,6 +30,7 @@ use crate::word::model::{
 pub(super) fn read(
     package: &litchi_doc::Package,
     recorder: &mut Recorder<'_>,
+    resources: Option<&mut litchi_docx::compose::CompositionResources>,
 ) -> Result<(Document, Option<String>)> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
@@ -52,7 +54,13 @@ pub(super) fn read(
     reader.read_styles()?;
     reader.read_notes_and_comments()?;
     reader.read_body()?;
+    if resources.is_some() && !document.header_shape_positions().is_empty() {
+        reader.watermarks = watermark::Headers::read(&document, reader.recorder)?;
+    }
     reader.read_sections()?;
+    if let (Some(target), Some(headers)) = (resources, reader.watermarks.take()) {
+        *target = headers.output;
+    }
     reader.read_settings();
     if let Some(vba) = vba_payload(package)? {
         reader.model.vba_project = Some(vba);
@@ -260,6 +268,7 @@ struct Reader<'d, 'r, 'o> {
     /// For each header and footer kind, the section whose story the last
     /// converted section shows.
     header_sources: [Option<usize>; 6],
+    watermarks: Option<Box<watermark::Headers>>,
     marks: BTreeMap<u32, Vec<Mark>>,
     /// Comment marks at the end of a main-story paragraph. A missing
     /// destination gets a body paragraph when the main story is complete.
@@ -298,6 +307,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             comment_refs: HashMap::new(),
             note_ranges: Default::default(),
             header_sources: [None; 6],
+            watermarks: None,
             marks: BTreeMap::new(),
             comment_tails: BTreeMap::new(),
             images: HashMap::new(),

@@ -132,24 +132,7 @@ impl Rows {
 fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
     let c = &entry.chart;
     let s = &c.series[index];
-    let data = |kind: CacheKind| {
-        let linked = &d.linked[kind as usize];
-        if linked.is_empty() {
-            return None;
-        }
-        let mut text = String::new();
-        for (i, v) in linked.iter().enumerate() {
-            if i != 0 {
-                text.push(',');
-            }
-            match v {
-                chart::Value::Number(n) => text.push_str(&n.to_string()),
-                chart::Value::Text(t) => text.push_str(t),
-                chart::Value::Blank => (),
-            }
-        }
-        Some(Value::from(text))
-    };
+    let data = |kind| crate::format::xls_chart::points(d, kind);
     let group = c
         .groups
         .iter()
@@ -167,11 +150,7 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
     let known = |flags: u16| !d.inherited || flags & 1 == 0;
     let drawn = stroke.filter(|l| known(l.flags));
     let sized = marker.filter(|_| known(u16::from(d.marker_auto)));
-    let name = s.name.clone().or_else(|| match d.linked[0].first()? {
-        chart::Value::Text(v) => Some(v.clone()),
-        chart::Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    });
+    let name = crate::format::xls_chart::name(s, d);
     let shape = |i: usize, path: &str, attr: &[u8]| {
         if i == 0 && d.stale_line {
             return None;
