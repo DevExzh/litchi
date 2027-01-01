@@ -267,6 +267,34 @@ impl BodyEdits {
         Ok(())
     }
 
+    /// Give an empty paragraph that the edit before `at` leaves open the tag of
+    /// the paragraph whose text follows.
+    fn reopen(&mut self, body: Body<'_>, at: usize, tag: &str) -> Result<bool> {
+        let Some((range, held)) = self.reviews.last() else {
+            return Ok(false);
+        };
+        let text = std::str::from_utf8(held.bytes()).map_err(|_| unsupported())?;
+        let Some(start) = text.rfind('<').filter(|_| range.end == at) else {
+            return Ok(false);
+        };
+        let open = &text[start..];
+        if open.ends_with("/>")
+            || !open.ends_with('>')
+            || !matches!(
+                body.prefixes().resolve(xml::tag_name(open).as_bytes()),
+                Some((Ns::Text, b"p" | b"h"))
+            )
+        {
+            return Ok(false);
+        }
+        let value = format!("{}{tag}", &text[..start]);
+        let fragment = fragment(self, body, &value)?;
+        if let Some(edit) = self.reviews.last_mut() {
+            edit.1 = fragment;
+        }
+        Ok(true)
+    }
+
     #[inline(never)]
     pub(crate) fn review(
         &mut self,
@@ -507,7 +535,13 @@ impl BodyEdits {
                 }
                 continue;
             }
-            if reject == ranged {
+            // The same range holds the insertion below a rejected deletion.
+            // It keeps its marks, or disappears when rejecting all.
+            let layered = reject && ranged && change.inserted;
+            if layered && !all {
+                continue;
+            }
+            if reject == ranged && !layered {
                 let replacement = if kind == ChangeType::Deletion && *direct {
                     paragraph::accept_break(
                         self,
@@ -547,7 +581,7 @@ impl BodyEdits {
                     continue;
                 },
                 (kind, b"change-end") if kind != ChangeType::Deletion && *direct => {
-                    let (_, start, first) = open.take().ok_or_else(unsupported)?;
+                    let (_, mut start, first) = open.take().ok_or_else(unsupported)?;
                     let inner = &xml[start.end..span.start];
                     span.start = start.start;
                     if first.id() != parent.id() {
@@ -559,10 +593,43 @@ impl BodyEdits {
                             && (first.parent().map(|p| p.id()) == parent.parent().map(|p| p.id())
                                 || lists::siblings(first, parent))
                         {
-                            if xml::tag_name(first.start_tag()) != xml::tag_name(parent.start_tag())
+                            // Without text before the range the paragraph at its end
+                            // survives, including its style.
+                            let end = start.end + inner.len();
+                            let mut joined = "";
+                            let reopened = self.reopen(body, start.start, parent.start_tag())?;
+                            if !reopened && paragraph::blank_before(first, start.start)? {
+                                start.start = first.range().start;
+                                joined = parent.start_tag();
+                            } else if !reopened
+                                && xml::tag_name(first.start_tag())
+                                    != xml::tag_name(parent.start_tag())
                             {
                                 return Err(unsupported());
                             }
+                            // Pictures anchored to the surviving paragraph precede
+                            // its text, so the range covers them without owning them.
+                            // An empty paragraph or changes inside a picture leave
+                            // open what survives.
+                            let anchored = paragraph::anchored(parent, end)?;
+                            if !anchored.is_empty()
+                                && xml[span.end..parent.content_range().end]
+                                    .trim_ascii()
+                                    .is_empty()
+                                || anchored
+                                    .iter()
+                                    .any(|r| paragraph::has_changes(body, &xml[r.clone()]))
+                            {
+                                return Err(unsupported());
+                            }
+                            let mut at = start.start;
+                            for anchored in anchored {
+                                self.replace_revision(body, at..anchored.start, joined)?;
+                                joined = "";
+                                at = anchored.end;
+                            }
+                            self.replace_revision(body, at..span.end, joined)?;
+                            continue;
                         } else if paragraph(first)
                             && paragraph(parent)
                             && first.parent().is_some_and(|p| p.kind() == Kind::Cell)
@@ -596,7 +663,11 @@ impl BodyEdits {
                     } else {
                         let full = span == parent.content_range();
                         let reset = formatting::paragraph(self, parent, full)?;
-                        unformat(parent, inner, change.declaration, reset)?
+                        let restored = unformat(parent, inner, change.declaration, reset)?;
+                        if !reset && restored == inner && formatting::in_paragraph(parent) {
+                            return Err(unsupported());
+                        }
+                        restored
                     }
                 },
                 _ => return Err(unsupported()),

@@ -323,5 +323,7 @@ fn writer_can_store_a_deletion_as_a_live_range() {
     }
 }
 
+#[path = "revisions/joined.rs"]
+mod joined;
 #[path = "revisions/writer.rs"]
 mod writer;
