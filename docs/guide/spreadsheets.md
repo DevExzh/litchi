@@ -188,6 +188,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Use `query` with `sheet > *` to list worksheet contents, including conditional
+formats (`cf`) and validation rules (`dataValidation`). For example, to change
+the threshold of a single comparison rule and remove the first validation
+from the same sheet, run
+
+```sh
+litchi query grades.fods 'sheet > *'
+litchi set grades.fods '/Grades/cf[1]' --prop value=5
+litchi remove grades.fods '/Grades/dataValidation[1]'
+```
+
+Removing a conditional format removes all its rules. Removing a validation
+keeps any bindings on other sheets. Use Calc to change a multi-rule format
+or a validation shared by several sheets. A dump warns when it skips these
+worksheet features.
+
 Use `/namedrange[Rate]` for a unique name or `/namedrange[2]` for the
 second definition when two sheets use the same name. Add a `namedrange`
 under `/` with `name=Rate` and a range such as `ref=Data!$B$2` or a formula
