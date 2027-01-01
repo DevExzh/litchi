@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
 - In ODT and FODT, use `formfield` and `sdt` paths to read, fill, rename and remove Writer form fields and inline content controls.
 - In ODT and FODT, list, accept or reject tracked body changes individually, by author or type, or all at once. Listings warn about incomplete ranges and separate header or footer changes.
 - In DOCX and PPTX, list, extract, edit, remove and replay Office extended charts stored with fallback pictures. Edits warn when Office needs to refresh the picture.
@@ -18,6 +19,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In RTF, use `/ole[N]` to inspect embedded and linked objects, extract packaged files by their stored names and remove objects with their previews.
 - In DOCX, wrap a run or a text match in an inline content control, insert content beside a run without skipping a wrapper, and replace paragraph text while keeping inline equations.
 - In PPT, insert, remove and resize rows and columns and merge or split cells in grouped tables. Changing the whole table’s height now scales its rows in PowerPoint.
+- In XLSB, row and column edits update connection parameters and keep nearby reserved records intact. Sheet edits follow array and shared formulas, and worksheet copies keep query outputs.
 - In XLSB, copy a worksheet with `duplicateFrom`, rename sheets alongside UTF-16 XML and drawing text links, and remove chart sheets beside shared or array formulas.
 - In XLSB workbooks with VBA, insert blank worksheets or remove worksheets without code names. Sheet removal updates table references and connection parameters. Broken parameter links no longer block later removals, and an unresolved `OFFSET` no longer leaves other formula results stale.
 - In ODP and FODP, replacing shape text keeps list levels and numbering. Character formatting applies across nested spans and to empty text boxes.
@@ -1080,6 +1082,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- In XLSB, a new last cell of a row is no longer lost when a later edit removes or moves the next row.
 - PPTX slides inherit title and body formatting, empty text boxes retain formatting, and dumps identify omitted text frames. Batches remove linked slides and apply repeated formatting to merged cells faster.
 - ODP and ODS files with a byte order mark at the start of a part no longer fail when you add a slide with a title, add a comment, change layers or page layouts, or read the view settings of a workbook.
 - Edit ODT, ODS and ODP files that contain versioned embedded documents. Writer charts now report `column` for upright columns and `bar` for horizontal bars.

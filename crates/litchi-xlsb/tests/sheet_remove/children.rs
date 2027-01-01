@@ -524,23 +524,74 @@ fn a_surviving_extended_validation_tracks_a_deleted_sheet_without_changing_its_r
 }
 
 #[test]
-fn refusal_identifies_the_worksheet_and_formula_kind() {
-    let source =
-        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
-    let p = Package::from_bytes(source).unwrap();
-    let mut edit = p.edit().unwrap();
-    let err = edit.remove_sheet(1usize).unwrap_err().to_string();
-    assert!(err.contains("array formula on /sheet[1]"), "{err}");
-    assert!(edit.commit().unwrap().patch().is_noop());
+fn group_definitions_keep_their_local_name_and_follow_renumbering() {
+    use litchi_core::sheet::WorkbookTrait as _;
+    use litchi_xlsb::formula::{Group, GroupKind, ParsedFormula, Range};
+    let mut builder = super::Builder::new();
+    builder.add_worksheet(super::builder::Worksheet::new("Drop"));
+    let mut keep = super::builder::Worksheet::new("Keep");
+    for (col, kind) in [(0, GroupKind::Shared), (1, GroupKind::Array)] {
+        keep.set_formula_group_binary(Group {
+            kind,
+            range: Range::new(0, 2, col, col).unwrap(),
+            formula: ParsedFormula {
+                rgce: vec![0x43, 2, 0, 0, 0],
+                rgcb: vec![],
+            },
+            always_calculate: false,
+            unused_flags: 0,
+        })
+        .unwrap();
+    }
+    builder.add_worksheet(keep);
+    for name in ["Unused", "Amount"] {
+        builder.add_named_range(
+            super::NamedRange::new(name.into(), Some(0)).with_formula(vec![0x1e, 42, 0]),
+        );
+    }
+    let book = builder.build().unwrap();
+    let mut edit = book.edit().unwrap();
+    edit.remove_sheet("Drop").unwrap();
+    let commit = edit.commit().unwrap();
+    let after = commit.package();
+    assert_eq!(
+        super::named_range_scopes(after),
+        [("Amount".to_string(), u32::MAX)]
+    );
+    let sheet = after.workbook().unwrap().worksheet_by_index(0).unwrap();
+    for row in 0..3 {
+        for col in 0..2 {
+            let cell = sheet.get_cell(row, col).unwrap();
+            assert_eq!(cell.is_shared_formula(), col == 0);
+            assert_eq!(
+                cell.formula_definition_bytes(),
+                Some(&[0x43, 1, 0, 0, 0][..])
+            );
+        }
+    }
+    let undo = after.apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), book.to_bytes().unwrap());
 }
 
 #[test]
 fn multiple_blocking_formulas_report_the_same_worksheet_on_reopen() {
     use litchi_xlsb::builder::{Builder, Worksheet};
+    use litchi_xlsb::formula::{Group, GroupKind, ParsedFormula, Range};
     let mut builder = Builder::new();
     for id in 1..=3 {
         let mut sheet = Worksheet::new(format!("Source{id}"));
-        sheet.set_shared_formula(0, 0, 1, 0, "1").unwrap();
+        sheet
+            .set_formula_group_binary(Group {
+                kind: GroupKind::Shared,
+                range: Range::new(0, 1, 0, 0).unwrap(),
+                formula: ParsedFormula {
+                    rgce: vec![0x3a, 99, 0, 0, 0, 0, 0, 0, 0],
+                    rgcb: Vec::new(),
+                },
+                always_calculate: false,
+                unused_flags: 0,
+            })
+            .unwrap();
         builder.add_worksheet(sheet);
     }
     builder.add_worksheet(Worksheet::new("Drop"));
@@ -549,7 +600,8 @@ fn multiple_blocking_formulas_report_the_same_worksheet_on_reopen() {
         let book = Package::from_bytes(&bytes).unwrap();
         let mut edit = book.edit().unwrap();
         let message = edit.remove_sheet("Drop").unwrap_err().to_string();
-        assert!(message.contains("/sheet[1]"), "{message}");
+        assert!(message.contains("shared formula on /sheet[1]"), "{message}");
+        assert!(edit.commit().unwrap().patch().is_noop());
     }
 }
 

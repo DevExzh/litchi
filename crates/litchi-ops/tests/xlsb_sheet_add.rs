@@ -475,13 +475,44 @@ fn a_copy_refuses_the_wrong_source_and_names_the_callers_key() {
 
 #[test]
 fn warning_skips_only_the_copy_when_a_pivot_report_owns_the_data() {
-    use litchi_ops::batch::{Options, Unsupported};
-    use litchi_ops::{ItemResult, Key};
-    let warn = Options::new().unsupported(Unsupported::Warn);
     let source = open_owner(
         include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xlsb"),
         false,
     );
+    check_copy_warning(&source);
+}
+
+#[test]
+fn a_missing_query_connection_names_the_part_and_skips_only_the_copy() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    use litchi_xlsb::raw::Records;
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsb");
+    let mut package = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let path = "/xl/queryTables/queryTable1.bin";
+    let query = package.get_part_mut(&PackURI::new(path).unwrap()).unwrap();
+    let mut data = query.blob().to_vec();
+    let mut records = Records::new(&data, Default::default());
+    let begin = records
+        .by_ref()
+        .map(Result::unwrap)
+        .find(|r| r.kind().get() == 0x01bf)
+        .unwrap();
+    let id = records.offset() - begin.len() + 6;
+    data[id] = 99;
+    query.set_blob(data);
+    let bytes = PackageWriter::to_bytes(&package).unwrap();
+    let book = open_owner(&bytes, false);
+    let error = book.apply(copy(1)).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.message().contains(path), "{error}");
+    assert_eq!(book.to_bytes().unwrap(), bytes);
+    check_copy_warning(&book);
+}
+
+fn check_copy_warning(source: &File) {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{ItemResult, Key};
+    let warn = Options::new().unsupported(Unsupported::Warn);
     let key = "DuPlicateFrom";
     for props in [
         Props::new()
@@ -533,4 +564,54 @@ fn copying_an_unlocked_excel_sheet_retains_validations_and_notes() {
     assert_eq!(new.data_validations(), old.data_validations());
     assert!(!new.comments().is_empty());
     assert_eq!(new.comments(), old.comments());
+}
+
+#[test]
+fn copies_keep_a_private_query_output_and_the_workbook_connection() {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_xlsb::raw::Records;
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsb");
+    let book = open_owner(bytes, false);
+    let connections = PackURI::new("/xl/connections.bin").unwrap();
+    let original = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    for index in [1, 2] {
+        let src = PackURI::new(format!("/xl/queryTables/queryTable{index}.bin")).unwrap();
+        let prior = original.get_part(&src).unwrap().blob();
+        let saved = book.apply(copy(index)).unwrap().file().to_bytes().unwrap();
+        let opc = OpcPackage::from_bytes(&saved, Default::default()).unwrap();
+        assert_eq!(
+            opc.get_part(&connections).unwrap().blob(),
+            original.get_part(&connections).unwrap().blob()
+        );
+        assert_eq!(opc.get_part(&src).unwrap().blob(), prior);
+        let mut new_queries = opc.iter_parts().filter(|p| {
+            p.content_type() == "application/vnd.ms-excel.queryTable"
+                && original.part_metadata(p.partname()).is_none()
+        });
+        let output = new_queries.next().unwrap().partname().clone();
+        assert!(new_queries.next().is_none());
+        let added = opc.get_part(&output).unwrap().blob();
+        let offset = Records::new(prior, Default::default())
+            .map(Result::unwrap)
+            .find(|r| r.kind().get() == 0x01bf)
+            .unwrap()
+            .offset();
+        assert_ne!(&added[..offset], &prior[..offset]);
+        assert_eq!(&added[offset..], &prior[offset..]);
+        let after = open_owner(&saved, true);
+        let removed = after.remove("/Budget").unwrap().to_bytes().unwrap();
+        let left = OpcPackage::from_bytes(&removed, Default::default()).unwrap();
+        assert!(left.part_metadata(&output).is_none());
+        assert_eq!(left.get_part(&src).unwrap().blob(), prior);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = book.batch([copy(index)], mode).unwrap();
+            assert_eq!(edit.file().to_bytes().unwrap(), saved);
+            let undo = edit.patch().inverse().apply(edit.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), bytes);
+            create(FileFormat::Xlsb)
+                .unwrap()
+                .batch(after.dump().unwrap().items(), mode)
+                .unwrap();
+        }
+    }
 }
