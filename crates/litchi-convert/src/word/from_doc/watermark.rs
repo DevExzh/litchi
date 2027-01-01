@@ -59,7 +59,7 @@ impl Reader<'_, '_, '_> {
             if pic.drawing_shape_id() != Some(m.anchor().spa.shape_id) {
                 return Ok(false);
             }
-            let Some((image, _)) = self.image_index(pic, location)? else {
+            let Some(image) = self.image_index(pic, location)? else {
                 return Ok(true);
             };
             Some(image)
