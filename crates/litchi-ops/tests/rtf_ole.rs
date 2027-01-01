@@ -390,3 +390,18 @@ fn embedded_workbook_and_preview_follow_their_paragraph() {
         }
     }
 }
+
+#[test]
+fn adjacent_empty_paragraphs_do_not_share_an_object() {
+    let mut input = br"{\rtf1\ansi\pard ".to_vec();
+    input.extend([0xe9; 100]);
+    input.extend_from_slice(format!(r"\par\pard {PACKAGE}\par\pard next\par}}").as_bytes());
+    let f = open_bytes(input).unwrap();
+    for (i, count) in [(1, 1), (2, 2), (3, 1)] {
+        let mut copy = BatchItem::new("add");
+        copy.parent = Some("/body".into());
+        copy.from = Some(format!("/body/p[{i}]").into());
+        let g = f.apply(copy).unwrap();
+        assert_eq!(g.file().query("ole").unwrap().count(), count);
+    }
+}

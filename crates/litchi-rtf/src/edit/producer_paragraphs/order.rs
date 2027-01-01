@@ -201,31 +201,37 @@ pub(super) struct Copies {
 }
 
 impl Copies {
-    fn paragraph(&mut self, source: &Package, i: usize) -> Result<(), Error> {
+    fn paragraph(
+        &mut self,
+        source: &Package,
+        bytes: &[u8],
+        segment: &Range<usize>,
+    ) -> Result<(), Error> {
         use crate::model::provenance::object::Location;
         if source.objects().is_empty() {
             return Ok(());
         }
-        let range = source
-            .body()
-            .paragraphs()
-            .nth(i)
-            .ok_or_else(boundary)?
-            .text_range();
+        // The splice uses transport bytes. The parser's ranges use the
+        // Latin-1 view, where each high byte occupies two UTF-8 bytes.
+        let width = |s: &[u8]| s.len() + s.iter().filter(|b| !b.is_ascii()).count();
+        let start = width(part(bytes, 0..segment.start)?);
+        let end = start + width(part(bytes, segment.clone())?);
         for entry in &source.raw().text_provenance().objects {
+            // Only body objects add entries to the native object and
+            // picture collections. A story keeps its own destinations.
             if let Location::Body {
                 index,
                 opaque,
                 markers,
             } = entry.location
+                && start <= entry.range.start
+                && entry.range.end <= end
             {
                 let object = source.objects().get(index).ok_or_else(boundary)?;
-                if (range.start..=range.end).contains(&object.position) {
-                    self.opaque += opaque as isize;
-                    self.markers += markers;
-                    self.objects += 1;
-                    self.pictures += object.result_picture_indices.len();
-                }
+                self.opaque += opaque as isize;
+                self.markers += markers;
+                self.objects += 1;
+                self.pictures += object.result_picture_indices.len();
             }
         }
         Ok(())
@@ -288,8 +294,8 @@ impl Edit {
                             .iter()
                             .filter(|p| item.range.contains(p))
                             .count() as isize;
-                        if let Kind::Paragraph(n) = item.kind {
-                            copied.paragraph(source, n)?;
+                        if matches!(item.kind, Kind::Paragraph(_)) {
+                            copied.paragraph(&anchors, &bytes, &item.range)?;
                         }
                         Some(item)
                     },

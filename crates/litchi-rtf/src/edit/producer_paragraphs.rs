@@ -208,6 +208,7 @@ fn cut_paragraphs(
             let anchors = if !provenance.deleted_body_fields.is_empty()
                 || !provenance.deleted_table_marks.is_empty()
                 || !provenance.row_marks.is_empty()
+                || (mode == Cut::Body && !source.objects().is_empty())
                 || (!source.tables().is_empty()
                     && (mode == Cut::Body
                         || provenance
@@ -1405,17 +1406,11 @@ pub(super) fn commit_properties(
             }
         })
         .collect();
-    if let Err(error) = verify_with_copies(
-        &source,
-        &snapshot,
-        &order,
-        None,
-        &order::Copies {
-            opaque: copied_unknown,
-            ..Default::default()
-        },
-        false,
-    ) {
+    let copies = order::Copies {
+        opaque: copied_unknown,
+        ..Default::default()
+    };
+    if let Err(error) = verify_with_copies(&source, &snapshot, &order, None, &copies, false) {
         return appearance::list_indent_override(&source, position, &expected, changes)
             .ok_or(error);
     }
@@ -3379,14 +3374,8 @@ fn verify(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
 ) -> Result<(), Error> {
-    verify_with_copies(
-        source,
-        candidate,
-        order,
-        removed,
-        &order::Copies::default(),
-        false,
-    )
+    let copies = order::Copies::default();
+    verify_with_copies(source, candidate, order, removed, &copies, false)
 }
 
 /// Account for complete copied destinations and their previews.
