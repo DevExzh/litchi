@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In DOCX, keep unchanged words beside note and comment marks, shorten ranges when removing a paragraph, accept tracked deletions with bookmarks or VML shapes, and insert runs beside embedded equations.
 - XLS formulas keep undefined names, row and column edits support frozen and split panes, and cell fonts and fills use free palette entries or warn when a nearest colour is needed.
 - XLSX row, column and cell shifts move form and ActiveX controls, update links and editable ranges, and preserve saved views. Sheet edits can rewrite UTF-16 XML.
 - In RTF, use `/ole[N]` to inspect embedded and linked objects, extract packaged files by their stored names and remove objects with their previews.
