@@ -288,6 +288,26 @@ fn encoding_finding_is_specific_to_formula_sheets() {
     }
 }
 
+// Authored XML must be UTF-8. Supply legacy bytes at package ingress.
+fn encoded_workbook(base: &Package, sheet: &str, xml: &[u8]) -> Vec<u8> {
+    use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
+    let seed = base.to_bytes().unwrap();
+    let input = ArchiveReader::new(&seed, Default::default()).unwrap();
+    let mut output = StreamingArchiveWriter::new(Default::default());
+    for name in input.file_names() {
+        if name == sheet {
+            output.write_stored(name, xml).unwrap();
+        } else if name == "xl/worksheets/sheet1.xml" {
+            output.write_stored(name, br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="3"><c r="A3"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
+        } else {
+            output
+                .write_stored(name, &input.read(name).unwrap())
+                .unwrap();
+        }
+    }
+    output.finish_to_bytes().unwrap()
+}
+
 #[test]
 fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
     use crate::{Address, SourceBackedWorkbook, Value, cell_values::SheetChange};
@@ -301,9 +321,8 @@ fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
         let base = with_cell(
             r#"><f>Sheet1!A3</f><v>5</v></c><c r="B1" t="inlineStr"><is><t>marker</t></is>"#,
         );
-        let mut opc = base.inner.package.clone();
         let uri = &base.inner.sheets[1].part_uri;
-        let part = opc.get_part_mut(uri).unwrap();
+        let part = base.opc().get_part(uri).unwrap();
         let signature = if encoding == "iso-8859-1" {
             "\u{feff}"
         } else {
@@ -318,8 +337,8 @@ fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
         xml.extend_from_slice(prefix.as_bytes());
         xml.extend_from_slice(encoded);
         xml.extend_from_slice(suffix.as_bytes());
-        part.set_blob(xml.clone());
-        let book = Package::from_opc(opc).unwrap();
+        let bytes = encoded_workbook(&base, "xl/worksheets/sheet2.xml", &xml);
+        let book = Package::from_bytes(&bytes).unwrap();
         let mut unrelated = book.edit().unwrap();
         unrelated
             .sheet(0usize)
@@ -339,12 +358,32 @@ fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
                     crate::Defect::Worksheet(crate::WorksheetDefect::UnsupportedEncoding)
                 ))
         );
-        let bytes = book.to_bytes().unwrap();
+        let mut edit = book.edit().unwrap();
+        edit.sheet(0usize).unwrap().unwrap().set("A3", 6).unwrap();
+        let changed = edit.commit().unwrap();
+        let undone = changed.package().apply(&changed.patch().inverse()).unwrap();
+        assert_eq!(undone.package().to_bytes().unwrap(), bytes);
         let input = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
         let sheet = input.sheet("Sheet2").unwrap().unwrap();
         assert!(
             matches!(sheet.cell("B1").unwrap().stored(), Some(Cell::Value(Value::Text(t))) if t.as_str()==expected)
         );
+        let first = encoded_workbook(&Package::new().unwrap(), "xl/worksheets/sheet1.xml", &xml);
+        let original = SourceBackedWorkbook::from_reader(first.as_slice()).unwrap();
+        let mut single = original.edit_sheet_values("Sheet1").unwrap();
+        single.set(Address::from_a1("B1").unwrap(), 9).unwrap();
+        let one = single.commit().unwrap();
+        let saved = one.package().to_bytes().unwrap();
+        let changed = Package::from_bytes(&saved).unwrap();
+        assert!(matches!(
+            changed.sheet(0usize).unwrap().unwrap().cell("B1").unwrap().stored(),
+            Some(Cell::Value(Value::Number(n))) if n.as_str() == "9"
+        ));
+        let undo = one
+            .package()
+            .apply_sheet_values(&one.patch().inverse())
+            .unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), first);
         let batch = input
             .edit_cell_values_batch([SheetChange::set(
                 "Sheet1",
@@ -353,6 +392,11 @@ fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
             )])
             .unwrap();
         let change = batch.commit().unwrap();
+        let undo = change
+            .package()
+            .apply_cell_values(&change.patch().inverse())
+            .unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), bytes);
         let result = Package::from_bytes(&change.package().to_bytes().unwrap()).unwrap();
         let sheet = result.sheet(1usize).unwrap().unwrap();
         assert!(
