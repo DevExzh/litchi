@@ -3293,8 +3293,8 @@ mod tests {
         // set two and the GovDocs1 special-character and table-layout set
         // two, the anchored-text and advisory edit fixtures five, the
         // picture and revision edit and open paragraph ends one each,
-        // Writer underline one, Word defaults two, tables one and watermarks four.
-        assert_eq!(files.len(), 110);
+        // Writer underline one, Word defaults two, tables and objects one each, watermarks four.
+        assert_eq!(files.len(), 111);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");
@@ -3315,9 +3315,9 @@ mod tests {
         // Sixteen native documents, the equation corpus, the GovDocs1 edit
         // fixture, the GovDocs1 fast-saved Word 97 fixture, the generated
         // edit fixture, the fixture with open paragraph ends and the Writer
-        // underline, Word defaults, table and watermark fixtures are plaintext.
+        // underline, Word defaults, table, object and watermark fixtures are plaintext.
         // Password-protected and older inputs are refused before this check.
-        assert_eq!(compared, 84);
+        assert_eq!(compared, 85);
     }
 
     /// Crafted DOP mutations: every `DopBase` lock, the password hash, their
