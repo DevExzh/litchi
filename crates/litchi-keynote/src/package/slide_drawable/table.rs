@@ -304,8 +304,54 @@ pub(super) fn add_table(
     )?;
     workspace.insert(&info_member, clone).map_err(lift)?;
     inserted.push((info, request.template));
-    super::author::attach(workspace, request.slide, info).map_err(lift)?;
-    reference(workspace, request.slide, info)?;
+    attach(workspace, request.slide, info, owner, geometry, &uuid)?;
+    // Registry: UUIDs for the clones of registered objects, and every new
+    // cross-member reference.
+    for (clone, source) in &inserted {
+        let member = workspace.component_of(*clone).ok_or(Error::InvalidSource)?;
+        let component = workspace
+            .registry
+            .component_for_member(&member)
+            .ok_or(Error::Refused(
+                crate::slide::drawable::Refusal::Unsupported {
+                    reason: Unsupported::RegistryShape,
+                },
+            ))?;
+        let (identifier, source_uuid) = (component.identifier, component.uuid_of(*source));
+        if let Some(source_uuid) = source_uuid {
+            let uuid = workspace
+                .clone_uuid(Some(source_uuid), *clone)
+                .map_err(lift)?;
+            workspace
+                .registry
+                .component_mut(identifier)
+                .ok_or(Error::InvalidSource)?
+                .add_object_uuid(*clone, uuid);
+        }
+        let targets = workspace
+            .require(*clone)
+            .map_err(lift)?
+            .archive_info
+            .message_infos[0]
+            .object_references
+            .clone();
+        for target in targets {
+            reference(workspace, *clone, target)?;
+        }
+    }
+    Ok(info)
+}
+
+fn attach(
+    workspace: &mut Workspace<'_>,
+    slide: u64,
+    info: u64,
+    owner: u64,
+    geometry: OwnerGeometry,
+    uuid: &TableUuid,
+) -> Result<(), Error> {
+    super::author::attach(workspace, slide, info).map_err(lift)?;
+    reference(workspace, slide, info)?;
 
     // The table's own formula owner, when the deck has an engine.
     if let Some((engine_id, engine_index)) = engine(workspace)? {
@@ -362,41 +408,7 @@ pub(super) fn add_table(
         reference(workspace, owner, info)?;
     }
 
-    // Registry: UUIDs for the clones of registered objects, and every new
-    // cross-member reference.
-    for (clone, source) in &inserted {
-        let member = workspace.component_of(*clone).ok_or(Error::InvalidSource)?;
-        let component = workspace
-            .registry
-            .component_for_member(&member)
-            .ok_or(Error::Refused(
-                crate::slide::drawable::Refusal::Unsupported {
-                    reason: Unsupported::RegistryShape,
-                },
-            ))?;
-        let (identifier, source_uuid) = (component.identifier, component.uuid_of(*source));
-        if let Some(source_uuid) = source_uuid {
-            let uuid = workspace
-                .clone_uuid(Some(source_uuid), *clone)
-                .map_err(lift)?;
-            workspace
-                .registry
-                .component_mut(identifier)
-                .ok_or(Error::InvalidSource)?
-                .add_object_uuid(*clone, uuid);
-        }
-        let targets = workspace
-            .require(*clone)
-            .map_err(lift)?
-            .archive_info
-            .message_infos[0]
-            .object_references
-            .clone();
-        for target in targets {
-            reference(workspace, *clone, target)?;
-        }
-    }
-    Ok(info)
+    Ok(())
 }
 
 /// The references a clone declares: its template's declared references,
