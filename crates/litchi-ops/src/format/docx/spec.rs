@@ -2245,7 +2245,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Removing one end of a range breaks the range, so close or remove the range first.",
+                reason: "Before removing a paragraph, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {

@@ -429,6 +429,12 @@ impl Docx {
             Ok(commit) => return Ok(commit),
             Err(editor) => editor,
         };
+        if let [node] = &nodes[..]
+            && node.kind == Kind::Paragraph
+            && let Some(cut) = cut::Cut::prepare(self, &editor, node, None, None, snapshot_budget)?
+        {
+            return cut.remove(snapshot_budget);
+        }
         let selections = match admit_remove(&nodes) {
             Ok(selections) => selections,
             // Anything beyond direct-body paragraphs and runs takes the

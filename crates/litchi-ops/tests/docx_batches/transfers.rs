@@ -14,6 +14,8 @@ mod boxes;
 mod ranges;
 #[path = "transfers/related.rs"]
 mod related;
+#[path = "transfers/removals.rs"]
+mod removals;
 #[path = "transfers/stories.rs"]
 mod stories;
 #[path = "transfers/whole.rs"]
