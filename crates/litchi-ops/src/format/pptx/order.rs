@@ -7,16 +7,13 @@
 
 use super::node::{Item, TreeItem};
 use super::structure::{bound, error};
-use super::write::{
-    Commit, Proof, native_snapshot_budget, opened_edit_options, source_edit_options,
-};
+use super::write::{Commit, native_snapshot_budget, opened_edit_options, source_edit_options};
 use super::{Editable, Nav, Pptx};
 use crate::path::PathArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::{Code, Placement, Result};
 use litchi_core::{FileFormat, Position};
 use litchi_pptx::table::Axis;
-use std::sync::Arc;
 
 /// One selected slide position is the bounded action charge for a slide-order
 /// operation.  The native patch's retained bytes are accounted separately by
@@ -30,19 +27,6 @@ enum Order {
 }
 
 impl Pptx {
-    // Admit the owner without promoting a source-backed presentation.  The
-    // native source transaction retains the positional source and returns its
-    // own exact-source proof.
-    fn admit_order_owner(&self) -> Result<()> {
-        if self.signature() == super::Signature::Signed {
-            return Err(super::signature::refusal(FileFormat::Pptx));
-        }
-        if !self.0.retain_source {
-            return Err(super::source_not_retained());
-        }
-        Ok(())
-    }
-
     /// Move one slide, row or column to a final sibling position.
     pub(crate) fn move_to<'p, 'q>(
         &self,
@@ -73,7 +57,7 @@ impl Pptx {
         placement: Placement<'q>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        self.admit_order_owner()?;
+        self.admit_structural_owner()?;
         let nav = Nav::new(self);
         let selected = crate::path::resolve::get(&nav, &path)?;
         if let Some((table, axis, from)) = line(selected.item()) {
@@ -124,7 +108,7 @@ impl Pptx {
         right: PathArg<'q>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        self.admit_order_owner()?;
+        self.admit_structural_owner()?;
         let nav = Nav::new(self);
         let left = slide_position(crate::path::resolve::get(&nav, &left)?.item())?;
         let right = slide_position(crate::path::resolve::get(&nav, &right)?.item())?;
@@ -143,7 +127,7 @@ impl Pptx {
         let (from, to) = (Position::new(from), Position::new(to));
         let source = self.editable()?;
         let native_limit = native_snapshot_budget(limits);
-        let (target, proof, changed) = match &source {
+        match &source {
             Editable::Source(package) => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
@@ -152,9 +136,7 @@ impl Pptx {
                     Order::Move => edit.move_slide(from, to),
                     Order::Swap => edit.swap_slides(from, to),
                 }?;
-                let (target, patch) = edit.commit()?.into_parts();
-                let changed = !patch.is_noop();
-                (Editable::Source(target), Proof::Source(patch), changed)
+                self.commit_source_edit(source, edit, 1)
             },
             Editable::Eager(package) => {
                 let mut edit = package
@@ -164,24 +146,9 @@ impl Pptx {
                     Order::Move => edit.move_slide(from, to),
                     Order::Swap => edit.swap_slides(from, to),
                 }?;
-                let (target, patch) = edit.commit()?.into_parts();
-                let changed = !patch.is_noop();
-                (
-                    Editable::Eager(Arc::new(target)),
-                    Proof::Eager(patch),
-                    changed,
-                )
+                self.commit_native(source, edit)
             },
-        };
-        let after = if !changed {
-            self.clone()
-        } else {
-            match &target {
-                Editable::Source(package) => self.adopt_source(package.clone())?,
-                Editable::Eager(package) => self.adopt_eager(Arc::clone(package)),
-            }
-        };
-        Ok(Commit::new(after, source, target, proof, 1))
+        }
     }
 }
 
@@ -238,27 +205,14 @@ fn move_destination(
         Placement::Start => Ok(0),
         Placement::End => Ok(last),
         Placement::Position(position) => Ok(position.get()),
-        Placement::Before(path) => {
+        Placement::Before(path) | Placement::After(path) => {
             let anchor = sibling(crate::path::resolve::get(nav, path)?.item())?;
-            if from == anchor {
-                Ok(from)
-            } else if from < anchor {
-                Ok(anchor - 1)
-            } else {
-                Ok(anchor)
+            if anchor == from {
+                return Ok(from);
             }
-        },
-        Placement::After(path) => {
-            let anchor = sibling(crate::path::resolve::get(nav, path)?.item())?;
-            if from == anchor {
-                Ok(from)
-            } else if from < anchor {
-                Ok(anchor)
-            } else {
-                anchor
-                    .checked_add(1)
-                    .ok_or_else(|| error(Code::OutOfRange, "slide position overflow"))
-            }
+            // Removing an earlier sibling shifts the anchor back one slot.
+            let position = anchor - usize::from(from < anchor);
+            Ok(position + usize::from(matches!(placement, Placement::After(_))))
         },
         Placement::Into(path, position) => {
             let parent = crate::path::resolve::get(nav, path)?;
