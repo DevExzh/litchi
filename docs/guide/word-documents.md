@@ -149,7 +149,15 @@ body, table cells, headers, footers, notes and text boxes. For example,
 `litchi move report.docx '/body/p[2]' --to '/header[1]'` moves the second
 body paragraph to the end of the first header. Use
 `litchi swap report.docx '/header[1]/p[1]' '/footer[1]/p[1]'` to exchange
-the first paragraphs. Turn off Track Changes before moving between stories.
+the first paragraphs. Within the body, you can also swap two tables or
+exchange a table with a paragraph outside it. Within the main story,
+comments and note references travel with the selected content.
+
+With Track Changes on, move a direct paragraph of text or a whole table
+between stories, or swap two such paragraphs or two tables. Litchi records
+the deletion and insertion separately. Set `action=accept` or
+`action=reject` on `/revision` to review all changes in the document.
+Turn off tracking before transferring a drawing or a content control.
 
 Pictures and hyperlinks travel with the block. To find links in a header,
 use `litchi query report.docx 'header hyperlink'`. A hyperlink query
@@ -158,8 +166,11 @@ searches the main story.
 
 When you move a note's first paragraph, its number stays in the note.
 Keep comment ranges and footnote and endnote references in the main story.
-Word drops comments pasted into headers or text boxes. Use an inline
+Word drops comments pasted into headers, notes or text boxes. Use an inline
 picture to move a drawing into a note or text box.
+
+Replacing the text of a header, footer, note or comment removes pictures
+in the replaced runs. A picture used elsewhere stays in the document.
 
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
@@ -168,8 +179,11 @@ paragraph and make it bold, use
 `litchi move report.docx '/body/p[1]/r[1]' --to '/body/p[2]' --before '/body/p[2]/r[1]' --prop bold=true`.
 A batch uses `to`, `before` or `after`, and `props`. A failed move leaves
 the element and its properties unchanged, even in a best-effort batch.
-A move cannot be tracked. To track a run's text replacement, move the run
+A run move cannot be tracked. To track a run's text replacement, move it
 first and use a separate `set` so the insertion and deletion stay together.
+For a tracked transfer between stories, omit `--prop` and turn on Track
+Changes before the move. If a table follows the last body paragraph,
+insert before that paragraph so the new break can be reviewed.
 
 In a DOCX, `swap` exchanges two paragraphs or two runs, including those
 in table cells and rich text content controls. For example, swapping
