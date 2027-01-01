@@ -5078,6 +5078,7 @@ SheetProps = TypedDict(
     {
         "autoFilter": str,
         "direction": Literal["ltr", "rtl"],
+        "duplicateFrom": int,
         "fitToPage": str,
         "footer": str,
         "freeze": str,

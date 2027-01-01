@@ -116,11 +116,44 @@ pub(super) fn follow(
     places: &[Option<u16>],
     limits: Limits,
 ) -> Result<Option<Vec<u8>>> {
+    rewrite(data, limits, Change::Columns { id, places })
+}
+
+enum Change<'a> {
+    Columns { id: u32, places: &'a [Option<u16>] },
+    Removed(&'a std::collections::HashSet<u32>),
+}
+
+/// Excel retains the XTI, column numbers and result class of a deleted
+/// table operand. The invalid flag and table ID change in place.
+pub(crate) fn invalidate_tables(
+    data: &[u8],
+    ids: &std::collections::HashSet<u32>,
+    limits: Limits,
+) -> Result<Option<Vec<u8>>> {
+    rewrite(data, limits, Change::Removed(ids))
+}
+
+fn rewrite(data: &[u8], limits: Limits, change: Change<'_>) -> Result<Option<Vec<u8>>> {
     let mut out: Option<Vec<u8>> = None;
     let mut records = Records::new(data, limits);
     while let Some(record) = records.next() {
         let record = record?;
         let payload = record.payload();
+        if matches!(change, Change::Removed(_))
+            && !matches!(
+                record.kind(),
+                kind::NAME
+                    | kind::FMLA_NUM
+                    | kind::FMLA_BOOL
+                    | kind::FMLA_STRING
+                    | kind::FMLA_ERROR
+                    | kind::LIST_CC_FMLA
+                    | kind::LIST_TR_FMLA
+            )
+        {
+            continue;
+        }
         let base = records.offset() - payload.len();
         let found = formulas(record.kind(), payload, limits)
             .map_err(|_error| refused("a formula cannot be read"))?;
@@ -145,9 +178,22 @@ pub(super) fn follow(
                 let Token::TableReference(reference) = token else {
                     continue;
                 };
-                if reference.invalid || reference.list_index != Some(id) {
+                let Some(table_id) = reference.list_index else {
                     continue;
-                }
+                };
+                let places = match change {
+                    Change::Removed(ids) => {
+                        if ids.contains(&table_id) {
+                            let at = base + tokens.start + span.start;
+                            let bytes = out.get_or_insert_with(|| data.to_vec());
+                            bytes[at + 5] |= 0x10;
+                            bytes[at + 6..at + 10].copy_from_slice(&u32::MAX.to_le_bytes());
+                        }
+                        continue;
+                    },
+                    Change::Columns { id, places } if id == table_id => places,
+                    Change::Columns { .. } => continue,
+                };
                 let (first, last) = match reference.columns {
                     Some(TableColumns::One(column)) => (column, column),
                     Some(TableColumns::Range { first, last }) => (first, last),
