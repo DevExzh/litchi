@@ -639,9 +639,6 @@ impl<'a> Planner<'a> {
         if selected.text == text {
             return Ok(());
         }
-        if selected.text().contains(['\n', '\t']) {
-            story::inline::control_notices(selected.text(), text, &mut self.removed_inline);
-        }
         if selected.kind == RunKind::Link {
             self.link_edit(selected)?.replacement = Some(text);
             return Ok(());

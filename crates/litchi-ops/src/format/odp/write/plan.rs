@@ -373,7 +373,6 @@ fn plan_node(
                     .expect("resolved run")
                     .paragraphs()[*paragraph];
                 let field = p.computed_field(*run);
-                plan.separate |= p.runs()[*run].text().contains(['\n', '\t']);
                 // A literal takes the field's position before any formatting.
                 let actions = if field {
                     &mut plan.cell_text

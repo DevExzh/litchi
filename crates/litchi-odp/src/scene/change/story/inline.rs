@@ -5,25 +5,11 @@ use crate::scene::{
     scan::{Inline, InlineKind},
 };
 
-// The projection emits these two ASCII controls only for explicit
+// The projection emits tabs and line breaks only for explicit
 // elements. Count bytes without constructing Unicode pattern searchers.
 #[inline(never)]
 fn count(text: &str, control: u8) -> usize {
     text.bytes().filter(|&b| b == control).count()
-}
-
-pub(in crate::scene::change) fn control_notices(old: &str, new: &str, out: &mut Vec<&'static str>) {
-    for (ch, message) in [
-        (b'\t', "Text replacement removed an ODP tab (text:tab)."),
-        (
-            b'\n',
-            "Text replacement removed an ODP line break (text:line-break).",
-        ),
-    ] {
-        if count(old, ch) > count(new, ch) && !out.contains(&message) {
-            out.push(message);
-        }
-    }
 }
 
 impl Inline {
@@ -98,13 +84,6 @@ impl Paragraph {
     #[inline(never)]
     pub fn check_inline(&self, text: Option<&str>, notices: &mut Vec<&'static str>) -> bool {
         let edits = text.map(|t| self.differences(t)).unwrap_or_default();
-        if text.is_none() {
-            control_notices(&self.text, "", notices);
-        } else {
-            for (r, _) in &edits {
-                control_notices(&self.text[r.clone()], "", notices);
-            }
-        }
         let mut rest = edits.as_slice();
         for object in &self.objects {
             while rest
@@ -334,7 +313,6 @@ impl Planner<'_> {
                         self.splice_inline(p, line, &[])?;
                     }
                 } else {
-                    control_notices(p.text(), "", &mut self.removed_inline);
                     for object in &p.objects {
                         self.removed(object)?;
                     }
@@ -384,7 +362,6 @@ impl Planner<'_> {
             if prev > r.start || old.get(r.clone()).is_none() {
                 return Err(invalid("invalid ODP text selection"));
             }
-            control_notices(&old[r.clone()], "", &mut self.removed_inline);
             prev = r.end;
         }
         let prefix = self.inline_prefix(&p.start_tag)?;
@@ -403,13 +380,24 @@ impl Planner<'_> {
                                 || x.display.is_empty()
                                     && x.display.start == old.len()
                                     && !t.is_empty())
-                    }))
+                    })
+                    // Removing the word between two spaces joins them.
+                    || !x.display.is_empty()
+                        && edits
+                            .binary_search_by_key(&x.display.start, |(r, _)| r.end)
+                            .is_ok_and(|i| {
+                                let (r, t) = &edits[i];
+                                t.is_empty() && old[..r.start].ends_with([' ', '\t', '\n'])
+                            }))
         };
         let mut objects = p.objects.iter().peekable();
         let mut changes = edits.iter().peekable();
         let pieces = &self.scene.inline;
         let mut i = pieces.partition_point(|x| x.source.start < p.content.start);
         let mut after = p.content.start;
+        // Where the last rewritten text ended. Spaces folded into it would
+        // show after the new text, so their pieces are rewritten as well.
+        let mut rewritten = None;
         loop {
             let piece = pieces.get(i).filter(|x| x.source.start < p.content.end);
             let object = objects
@@ -428,6 +416,7 @@ impl Planner<'_> {
                         object.source.start..object.source.start,
                         s,
                     )?;
+                    rewritten = Some(range.start);
                     changes.next();
                 }
                 let touched = changes
@@ -458,6 +447,12 @@ impl Planner<'_> {
                         if !piece.display.is_empty() {
                             write(&mut self.edits, prefix, pos..pos, " ")?;
                         }
+                    } else if !touched
+                        && object.kind == InlineKind::Link
+                        && rewritten.is_some_and(|end| piece.folds_into(end, old))
+                    {
+                        let text = &old[piece.display.clone()];
+                        write(&mut self.edits, prefix, piece.source.clone(), text)?;
                     }
                     i += 1;
                 }
@@ -475,7 +470,10 @@ impl Planner<'_> {
             after = source.end;
             let mut at = display.start;
             let mut replacement = String::new();
-            let mut modified = anchor || piece.is_some_and(edge);
+            let mut modified = anchor
+                || piece.is_some_and(|x| {
+                    edge(x) || rewritten.is_some_and(|end| x.folds_into(end, old))
+                });
             while let Some((r, value)) = changes.peek().copied() {
                 if r.start >= display.end {
                     break;
@@ -494,6 +492,7 @@ impl Planner<'_> {
             if modified {
                 replacement.push_str(&old[at..display.end]);
                 write(&mut self.edits, prefix, source, &replacement)?;
+                rewritten = Some(display.end);
             }
         }
         for (r, s) in changes {

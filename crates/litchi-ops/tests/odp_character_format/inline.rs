@@ -90,13 +90,13 @@ fn surrounding_text_keeps_fields_links_notes_and_controls() {
 }
 
 #[test]
-fn a_covered_object_is_removed_and_named_on_the_right_item() {
+fn a_covered_object_is_named_on_the_right_item_and_a_control_goes_silently() {
     for (object, display, warning) in [
-        (FIELD, "1", "text:page-number"),
-        (LINK, "Site", "hyperlink"),
-        (NOTE, "", "note"),
-        ("<text:tab/>", "\t", "tab"),
-        ("<text:line-break/>", "\n", "line break"),
+        (FIELD, "1", Some("text:page-number")),
+        (LINK, "Site", Some("hyperlink")),
+        (NOTE, "", Some("note")),
+        ("<text:tab/>", "\t", None),
+        ("<text:line-break/>", "\n", None),
     ] {
         let body = format!("<text:p>ab{object}cd</text:p><text:p>other</text:p>");
         for file in presentations("lr-tb", &body) {
@@ -109,8 +109,9 @@ fn a_covered_object_is_removed_and_named_on_the_right_item() {
                 let result = file.apply(&edit).unwrap();
                 assert_eq!(text(result.file(), P), "aXd");
                 assert!(!markup(result.file()).contains(object));
-                assert_eq!(result.value().warnings.len(), 1, "{object}");
-                assert!(result.value().warnings[0].message().contains(warning));
+                let warnings = &result.value().warnings;
+                assert_eq!(warnings.len(), usize::from(warning.is_some()), "{object}");
+                assert!(warning.is_none_or(|name| warnings[0].message().contains(name)));
                 let prior = item(
                     "/slide[1]/shape[1]/p[2]",
                     Props::from_wire([("text", "new")]),
@@ -119,7 +120,7 @@ fn a_covered_object_is_removed_and_named_on_the_right_item() {
                     let batch = file.batch(&[prior.clone(), edit.clone()], mode).unwrap();
                     assert_eq!(text(batch.file(), P), "aXd");
                     assert!(
-                        matches!(&batch.value()[1],ItemResult::Applied(a) if a.warnings.len()==1 && a.warnings[0].item()==Some(1))
+                        matches!(&batch.value()[1],ItemResult::Applied(a) if a.warnings.len()==usize::from(warning.is_some()) && a.warnings.iter().all(|w| w.item()==Some(1)))
                     );
                     assert_eq!(
                         batch
@@ -179,17 +180,19 @@ fn replacing_the_copy_keeps_the_original_and_applies_the_overrides() {
 }
 
 #[test]
-fn a_run_replacement_reports_the_control_or_computed_field_it_covers() {
+fn a_run_replacement_reports_only_a_computed_field() {
     for (body, warning) in [
-        (FIELD, "text:page-number"),
-        ("a<text:tab/>b", "tab"),
-        ("c<text:line-break/>d", "line break"),
+        (FIELD, Some("text:page-number")),
+        ("a<text:tab/>b", None),
+        ("c<text:line-break/>d", None),
     ] {
         for file in presentations("lr-tb", &format!("<text:p>{body}</text:p>")) {
             let edit = item(super::FIRST, Props::from_wire([("text", "new")]));
             let saved = file.apply(&edit).unwrap();
             assert_eq!(text(saved.file(), P), "new");
-            assert!(saved.value().warnings[0].message().contains(warning));
+            let warnings = &saved.value().warnings;
+            assert_eq!(warnings.len(), usize::from(warning.is_some()));
+            assert!(warning.is_none_or(|name| warnings[0].message().contains(name)));
             assert_eq!(
                 saved
                     .patch()
@@ -250,6 +253,15 @@ fn collapsed_spaces_follow_the_new_text_edges() {
         (link, "Site!"),
         (format!("A {NOTE} B"), " B"),
         (format!("A {NOTE}"), "A!"),
+        (format!("A {NOTE} B"), "A!B"),
+        (format!("A x B {FIELD}"), "A  B 1"),
+        (format!("A {NOTE} B"), "AZ B"),
+        (format!("A {NOTE} {NOTE}<text:tab/>"), "A!\t"),
+        (format!("A<text:line-break/> {NOTE} B"), "ACB"),
+        (
+            format!("A {NOTE}<text:a xlink:href=\"u\"> B</text:a>"),
+            "AB",
+        ),
     ] {
         for file in presentations("lr-tb", &format!("<text:p>{body}</text:p>")) {
             let saved = file.set(P, props! {Key::wire("text")=>value}).unwrap();
