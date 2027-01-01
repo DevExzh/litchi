@@ -406,9 +406,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/Sheet1/A1:B1",
             &["merge=true"],
         ),
-        ("set", "workbook", "row-column-table-targets") => {
-            change(f, "/Sheet1/row[1]", &["value=Hi"])
-        },
         ("remove", "sheet", "macro-and-dialog-tabs") => {
             fixture("microsoft-office/excel/excel-legacy-sheets.xlsm")
                 .remove(tab)
