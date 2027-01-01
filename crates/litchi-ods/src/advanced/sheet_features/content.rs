@@ -3,6 +3,25 @@
 use super::{Archive, Result, Splice, XmlSourcePart, publication, splice_part};
 use litchi_odf_common::package::{MAX_CONTENT_REPLACEMENT_BYTES, replace_content_xml_spliced};
 
+/// Remove an empty catalog with its last rule only if the wrapper owns
+/// nothing else. A comment, extension or other rule belongs to the catalog.
+pub(super) fn rule_removal(
+    xml: &str,
+    spans: &[super::Span],
+    rule: usize,
+) -> std::ops::Range<usize> {
+    let child = &spans[rule];
+    if let Some(parent) = child.parent.map(|i| &spans[i])
+        && xml[parent.tag_end..child.start].trim_ascii().is_empty()
+        && xml[child.end..parent.close_start].trim_ascii().is_empty()
+        && super::tag_parts(&xml[parent.start..parent.tag_end])
+            .is_ok_and(|(_, attrs, _)| attrs.iter().all(|(k, _)| k.starts_with("xmlns:")))
+    {
+        return parent.start..parent.end;
+    }
+    child.start..child.end
+}
+
 pub(crate) fn splice_sheet(source: &[u8], mut edits: Vec<Splice>, limit: usize) -> Result<Vec<u8>> {
     super::sort_edits(&mut edits);
     if let Some(bytes) = preserve(source, &edits, limit) {

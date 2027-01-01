@@ -1,5 +1,6 @@
 //! Paragraph and run placement within a text story.
 mod lists;
+mod replacement;
 
 use super::{
     Fragment, Planner, Range, Result, StartTag, StoryRef, encode, invalid, missing,

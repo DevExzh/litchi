@@ -26,6 +26,16 @@ fn continuations(paragraphs: &[Paragraph], out: &mut HashSet<usize>) {
 }
 
 impl<'a> Planner<'a> {
+    pub(super) fn wrapper_end(&self, start: usize) -> Result<usize> {
+        let mut reader = Reader::from_str(&self.xml[start..]);
+        if let Event::Start(tag) = reader.read_event().map_err(|e| invalid(e.to_string()))? {
+            reader
+                .read_to_end(tag.name())
+                .map_err(|e| invalid(e.to_string()))?;
+        }
+        Ok(start + reader.buffer_position() as usize)
+    }
+
     pub(super) fn transfer_paragraph(
         &mut self,
         from: &TextPosition,
@@ -110,15 +120,7 @@ impl<'a> Planner<'a> {
             let last = &old[end - 1];
             stop = last.range.end;
             if let Some(w) = last.wrappers.first() {
-                let mut reader = Reader::from_str(&self.xml[w.start_tag.start..]);
-                if let Event::Start(tag) =
-                    reader.read_event().map_err(|e| invalid(e.to_string()))?
-                {
-                    reader
-                        .read_to_end(tag.name())
-                        .map_err(|e| invalid(e.to_string()))?;
-                    stop = w.start_tag.start + reader.buffer_position() as usize;
-                }
+                stop = self.wrapper_end(w.start_tag.start)?;
             }
         }
         let mut out = String::new();

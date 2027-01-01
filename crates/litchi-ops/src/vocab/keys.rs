@@ -648,7 +648,7 @@ pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 /// `dueDate` (string, read only): modernComment in pptx.
 pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
 
-/// `duplicateFrom` (int): slide in ppt.
+/// `duplicateFrom` (int): sheet, slide in ppt, xlsb.
 pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
 /// `duration` (int): animation in pptx.
@@ -12760,6 +12760,10 @@ pub mod sheet {
     /// `direction` (enum), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
+
+    /// `duplicateFrom` (int), scoped to the `sheet` element.
+    /// Declared by xlsb.
+    pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
     /// `evenFooter` (string), scoped to the `sheet` element.
     /// Declared by xls.

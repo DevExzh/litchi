@@ -534,14 +534,12 @@ mod odp {
             "/slide[1]/shape[1]/paragraph[1]",
             "/slide[1]/shape[2]",
             "/slide[1]/shape[2]/paragraph[1]",
+            "/slide[1]/shape[2]/paragraph[1]/run[1]",
         ] {
             let error = refused(&file, path, "New");
-            assert_eq!(error.code(), Code::UnsupportedCapability, "{path}: {error}");
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{path}: {error}");
+            assert_eq!(error.property_wire(), Some("text"));
         }
-        // A run-level refusal names the blocked key for warning mode.
-        let error = refused(&file, "/slide[1]/shape[2]/paragraph[1]/run[1]", "New");
-        assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property_wire(), Some("text"));
         // Spans are formatting of the text: replaced.
         let changed = file
             .set(
