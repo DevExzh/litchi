@@ -14,7 +14,11 @@ pub(crate) struct Source {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Location {
-    Body(usize),
+    Body {
+        index: usize,
+        opaque: usize,
+        markers: usize,
+    },
     Story(Box<Story>),
 }
 
@@ -73,7 +77,7 @@ impl Package {
     #[must_use]
     pub fn ole_object(&self, index: usize) -> Option<&EmbeddedObject<'_>> {
         match &self.raw().text_provenance().objects.get(index)?.location {
-            Location::Body(i) => self.objects().get(*i),
+            Location::Body { index, .. } => self.objects().get(*index),
             Location::Story(story) => story
                 .object
                 .get_or_init(|| Parser::read_story_object(self, story).ok().map(Box::new))

@@ -337,3 +337,56 @@ fn object_locations_exclude_metadata_and_preserve_sibling_text() {
         br"{\rtf1\ansi Body\par}"
     );
 }
+
+#[test]
+fn embedded_workbook_and_preview_follow_their_paragraph() {
+    let plain = format!(r"{{\rtf1\ansi\pard First\par\pard A{PACKAGE}B\par\pard Last\par}}");
+    for (source, path, original) in [(WORD, "/body/p[7]", 2), (plain.as_bytes(), "/body/p[2]", 1)] {
+        let f = open_bytes(source).unwrap();
+        let mut copy = BatchItem::new("add");
+        copy.parent = Some("/body".into());
+        copy.from = Some(path.into());
+        let mut mov = BatchItem::new("move");
+        mov.path = Some(path.into());
+        mov.index = Some(0);
+        let mut swap = BatchItem::new("swap");
+        swap.path = Some(path.into());
+        swap.path2 = Some("/body/p[1]".into());
+        let marker = if original == 2 {
+            "WORD_VISUAL_OBJECTS_007"
+        } else {
+            "First"
+        };
+        for (cmd, added) in [(copy, 1), (mov, 0), (swap, 0)] {
+            let one = f.apply(&cmd).unwrap();
+            let bytes = one.file().to_bytes().unwrap();
+            let raw = std::str::from_utf8(&bytes).unwrap();
+            let at = raw.find(r"\object").unwrap();
+            if added == 0 {
+                assert!(at < raw.find(marker).unwrap());
+            } else {
+                let end = raw.rfind(r"\object").unwrap();
+                assert!(raw[at..].starts_with(&raw[end..end + 100]));
+                let a = prop(one.file(), "/ole[1]", "fileSize");
+                assert_eq!(
+                    prop(one.file(), &format!("/ole[{}]", original + 1), "fileSize"),
+                    a
+                );
+            }
+            assert_eq!(one.file().query("ole").unwrap().count(), original + added);
+            assert_eq!(
+                one.patch()
+                    .inverse()
+                    .apply(&open_bytes(bytes.clone()).unwrap())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = f.batch([&cmd], mode).unwrap();
+                assert_eq!(result.file().to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}

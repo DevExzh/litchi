@@ -189,6 +189,49 @@ fn slot(items: &[Piece], n: Position, allow_end: bool) -> Result<usize, Error> {
     }
 }
 
+/// Exact collection growth for a byte-for-byte block copy. The outer
+/// segment scanner skips destinations, so count an object's own opaque
+/// controls and preview pictures from the original parse.
+#[derive(Default)]
+pub(super) struct Copies {
+    pub opaque: isize,
+    pub markers: usize,
+    pub objects: usize,
+    pub pictures: usize,
+}
+
+impl Copies {
+    fn paragraph(&mut self, source: &Package, i: usize) -> Result<(), Error> {
+        use crate::model::provenance::object::Location;
+        if source.objects().is_empty() {
+            return Ok(());
+        }
+        let range = source
+            .body()
+            .paragraphs()
+            .nth(i)
+            .ok_or_else(boundary)?
+            .text_range();
+        for entry in &source.raw().text_provenance().objects {
+            if let Location::Body {
+                index,
+                opaque,
+                markers,
+            } = entry.location
+            {
+                let object = source.objects().get(index).ok_or_else(boundary)?;
+                if (range.start..=range.end).contains(&object.position) {
+                    self.opaque += opaque as isize;
+                    self.markers += markers;
+                    self.objects += 1;
+                    self.pictures += object.result_picture_indices.len();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Edit {
     /// Splice a whole block at a zero-based position among paragraphs and
     /// tables. A move's destination counts the siblings after detaching it.
@@ -224,7 +267,7 @@ impl Edit {
         let start = items.first().ok_or_else(boundary)?.range.start;
         let end = items.last().ok_or_else(boundary)?.range.end;
         let mut inserted = Vec::new();
-        let mut copied = 0;
+        let mut copied = Copies::default();
         let item = match change {
             BodyChange::Table(table, position) => {
                 table.write_table(&self, &mut inserted, position.alignment, position.indent)?;
@@ -240,11 +283,14 @@ impl Edit {
                     BodyChange::Copy(_) => {
                         let item = items.get(i).ok_or_else(boundary)?.clone();
                         self.admit_replacement(item.range.len())?;
-                        copied = cut
+                        copied.opaque = cut
                             .unknown
                             .iter()
                             .filter(|p| item.range.contains(p))
                             .count() as isize;
+                        if let Kind::Paragraph(n) = item.kind {
+                            copied.paragraph(source, n)?;
+                        }
                         Some(item)
                     },
                     BodyChange::Swap(_) => {
@@ -334,7 +380,7 @@ impl Edit {
             if i != next.tables().len() {
                 return Err(boundary());
             }
-            super::verify_with_copies(source, &next, &paragraphs, None, copied, true)?;
+            super::verify_with_copies(source, &next, &paragraphs, None, &copied, true)?;
             edit::run_fields::verify_revisions(source, &next)?;
             Ok(next)
         };

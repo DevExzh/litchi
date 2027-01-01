@@ -1866,6 +1866,10 @@ an external reference. Tracked insertions appear in the list. Rejecting a
 deletion restores the object and its preview. Accepting a deletion or
 rejecting an insertion removes both.
 
+Move or swap a body paragraph to take its embedded objects with it.
+To copy the paragraph with its objects and their previews, use
+`litchi add report.rtf /body --from '/body/p[7]'`.
+
 ```sh
 litchi query report.rtf ole
 litchi get report.rtf 'ole[linked=false]' --save attachments

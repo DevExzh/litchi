@@ -19,13 +19,22 @@ impl Parser<'_> {
         true
     }
 
-    pub(in super::super) fn body_object(&mut self, start: usize, index: usize) {
+    pub(in super::super) fn body_object(
+        &mut self,
+        start: usize,
+        index: usize,
+        before: (usize, usize),
+    ) {
         if self.object_slot()
             && let Some(range) = self.token_bytes(&(start..self.pos))
         {
             self.text_provenance.objects.push(Source {
                 range,
-                location: Location::Body(index),
+                location: Location::Body {
+                    index,
+                    opaque: self.opaque_nodes.len() - before.0,
+                    markers: self.unknown_syntax_markers - before.1,
+                },
             });
         }
     }
