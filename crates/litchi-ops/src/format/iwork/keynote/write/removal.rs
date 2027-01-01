@@ -28,7 +28,7 @@ pub(super) fn table(
                 format!("cannot remove {} because {error}", node.path()),
             )
             .with_format(FileFormat::Keynote)
-            .with_suggestion("check references to this table in Keynote before removing it")
+            .with_suggestion("in Keynote, check the references to this table and the animations that start automatically after its own")
         })?;
     let (package, patch) = commit.into_parts();
     push(chain, package, Patch::TableRemoval(patch));

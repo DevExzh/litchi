@@ -35,6 +35,9 @@ pub struct Admission {
     max_references: usize,
 }
 
+/// `TSK.AnnotationAuthorArchive`.
+const ANNOTATION_AUTHOR: u32 = 212;
+
 impl Census {
     /// Admit the bounded allocations needed by a source census.
     ///
@@ -188,6 +191,15 @@ impl Census {
             .map_or(&[][..], |archive| archive.objects.as_slice());
         for object in registry {
             protected.push(object.archive_info.identifier.ok_or(Fault::Invalid)?);
+        }
+        // The author list names its authors only in its payload, and the
+        // host keeps an author whose last comment is gone.
+        for component in working.source().catalog().iter() {
+            for object in &component.archive().objects {
+                if object.messages.iter().any(|m| m.type_ == ANNOTATION_AUTHOR) {
+                    protected.push(object.archive_info.identifier.ok_or(Fault::Invalid)?);
+                }
+            }
         }
         self.expand_private(roots, &protected)
     }
