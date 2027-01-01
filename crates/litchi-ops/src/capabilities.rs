@@ -2158,11 +2158,11 @@ static XLSX_WRITE_GAPS: [GapSpec; 6] = [
         subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Sheet,
-            context: "non-worksheet-tabs",
+            context: "macro-and-dialog-tabs",
         },
         code: Code::UnsupportedType,
-        follow_up: "XLSX non-worksheet tab removal",
-        reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
+        follow_up: "XLSX macro and dialog sheet removal",
+        reason: "Use Excel to remove macro and dialog sheets.",
     },
 ];
 
@@ -2640,6 +2640,8 @@ impl Element {
     /// Additional element semantics shared by the capability and schema exports.
     pub(crate) fn note(&self) -> Option<&'static str> {
         match self.kind() {
+            #[cfg(feature = "rtf")]
+            ElementKind::PermStart if self.adapter == Adapter::Rtf => None,
             ElementKind::BookmarkEnd | ElementKind::PermStart | ElementKind::PermEnd => Some(
                 "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
             ),

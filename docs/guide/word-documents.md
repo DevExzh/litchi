@@ -267,11 +267,15 @@ When a picture, field, numbered note or bookmark lies between runs, setting
 paragraph text fills each visible run up to its original character count.
 The last visible run takes the rest. Replacing `EastWest` with `BlueGreen`
 keeps a picture after the fourth character, between `Blue` and `Green`.
-For a custom note mark, edit the runs on each side separately. When the
-run boundaries at a bookmark are unclear, the bookmark markers remain
-but the text they enclose can change.
+When a custom note mark appears in paragraph text, keep it in its
+original run. For example, replace `$Title` with `$Summary` to keep a
+leading `$` reference. To change the length of the text before the mark,
+edit that run separately. When the run boundaries at a bookmark are
+unclear, the bookmark markers remain but the text they enclose can change.
 
-Body edits preserve the transport of compressed RTF documents.
+You can remove an inline picture beside tracked text without accepting or
+rejecting the changes. Body edits preserve the transport of compressed
+RTF documents.
 A final paragraph can end with a formatted group instead of a paragraph
 mark. When you remove a paragraph with unknown commands, the editor
 keeps the commands in scope so the next paragraph retains its formatting.
@@ -281,8 +285,9 @@ takes the first visible group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
-To limit find and replace to one outer cell, pass the exact path of the cell,
-one of its paragraphs or one of its runs. Removing the last paragraph clears its text and keeps the cell mark.
+You can limit find and replace to a table, row or cell, including one
+inside another cell. In an outer cell you can also target a paragraph
+or run. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh
 litchi query report.rtf 'tc > p > r[bold=true]'
@@ -309,9 +314,11 @@ outside the merge to add visible text.
 
 Query `tc > tbl > tr > tc` for inner cells. Set their text and formatting
 by continuing the outer cell path, for example
-`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. Use Word to change the
-structure of a row containing an inner table. A dump keeps paragraph
-breaks in outer cell text and warns about omitted formatting and inner tables.
+`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. A search in that cell can
+span runs, but the inner paragraphs and runs have no separate paths.
+Use Word to change the structure of a row containing an inner table.
+A dump keeps paragraph breaks in outer cell text and warns about omitted
+formatting and inner tables.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
@@ -1087,6 +1094,29 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## Embedded objects in ODT
+
+Use `/body/chart[N]` for a packaged chart and `/body/ole[N]` for another
+embedded file, including a spreadsheet. Each path counts frames of its kind
+in body order, starting at one. Formula objects keep their `equation` paths.
+
+```console
+litchi query report.odt chart
+litchi get report.odt '/body/ole[1]'
+litchi get report.odt '/body/chart[1]' --save graph.odc
+litchi remove report.odt '/body/chart[1]' --out revised.odt
+```
+
+Both kinds report the frame name and dimensions when present. Charts also
+report the ODF chart type, title, legend position, axis titles, series
+count and alternative text when available. Other objects report their
+content type and, for a single file, its size in bytes.
+
+Extraction saves the embedded file or assembles a standalone OpenDocument
+package from its directory. Removing a frame keeps resources still in use
+elsewhere. Linked and inline objects are outside these two selections.
+A dump cannot recreate the live object. Extract it separately before replay.
+
 ## ODT and FODT document defaults
 
 Use `/` to set the default paragraph and character formatting. A paragraph
@@ -1157,10 +1187,20 @@ references, missing cells and unsupported expressions such as OpenFormula
 under `formula`.
 
 Changing an input clears dependent stored results and their displayed text
-until Writer recalculates them. Moving, adding or deleting cells, columns
-or rows can change which cells a formula reads. Litchi clears affected
-results and leaves the addresses in the formula unchanged. Review those
-references in Writer after changing the grid.
+until Writer recalculates them. When you insert, remove or move a row,
+column or cell, references follow the surviving cells, including references
+from other tables. For example, inserting a column before A changes
+`<A1>+1` to `<B1>+1` and preserves the result. Writer counts columns
+`A` through `Z`, then `a` through `z`, then `AA`.
+
+A copied row uses relative row references within its own table. References
+to other tables stay fixed. Litchi clears results when the inputs may
+have changed. A new blank inside a range counts as zero, so a sum can
+stay the same while an average changes.
+
+Writer marks a deleted address with `?`. Renaming a table also breaks
+links that use its old name. For example, `<Prices.B2>` becomes
+`<Prices.?>`. Set the new formula and its result together to repair a link.
 
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
@@ -1352,9 +1392,29 @@ bitmap requires an unshared image of the same format and encoded length.
 Edit an embedded object through its owner. Its preview cannot be edited as
 an independent picture.
 
+## DOC watermarks
+
+Use `/watermark` or `query watermark` to read the first named WordArt or
+picture watermark in header order. Editing or removing it applies to all
+header copies. Use an opaque RGB fill, a font name of up to 31 UTF-16 code
+units and a rotation in degrees. Width, height, opacity and font
+size are read-only when present.
+
+```sh
+litchi get report.doc /watermark
+litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
+litchi remove report.doc /watermark
+```
+
+A picture watermark supports rotation and removal. Use Word to insert a
+new watermark. A DOC dump skips header drawings, including watermarks.
+
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find an object in a paragraph.
+Use `query ole` or `view annotated` to find objects in paragraphs and text
+boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
+its paragraphs, starting at one. You can save an object from a text box
+with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
 when available. `display` distinguishes an icon from a content preview.
@@ -1369,9 +1429,11 @@ litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
 Extraction never follows links. Removing an inline body object deletes
-its field and preview. Shared storage stays until the last reference is
-removed. A dump warns about omitted objects. Save attachments separately
-before replaying the document.
+its field and preview, including in a table cell such as
+`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
+removed. If a tracked change overlaps the object, accept or reject that
+change before removing the object. A dump warns about omitted objects.
+Save attachments separately before replaying the document.
 
 ## DOCX pictures
 
@@ -1666,6 +1728,33 @@ Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
 
+## Tracked changes in RTF documents
+
+Use `query revision` to list tracked runs in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes.
+`get /revision[1]` shows the first change, including deleted text and
+the author and local date and time when available. The `type` is
+`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+
+Set `action=accept` or `action=reject` on one path or on `/revision`
+to review all runs. Selecting either end of a named move reviews both
+ends. Rejecting a character formatting change restores the saved
+properties. Discarding a tracked table row removes the row. Review
+overlapping changes and rows of inner tables in Word. Changes inside
+fields, links, equations and text boxes and changes of paragraph
+formatting are not listed and stay tracked. Reviewing `/revision` or a
+filter warns how many of these changes stay and where they are. Run the
+query again after editing because the remaining changes are renumbered.
+
+```sh
+litchi query draft.rtf revision
+litchi set draft.rtf '/revision[@author=Ada][@type=del]' --prop action=reject
+```
+
+Use `query permStart` to read the text covered by each editing permission
+and its `id` when present. These ranges are read-only. Dumps omit
+permissions and revision marks with a warning.
+
 ## Bookmarks in RTF documents
 
 Add a bookmark under a body paragraph. With just a name it marks a
@@ -1724,10 +1813,27 @@ A dump warns about mixed formatting, extra field switches and tracked
 changes. It omits hidden and deleted text and skips links where a drawing
 and a deletion cannot be separated.
 
-Changing the displayed label leaves hidden text in the link intact.
-DOCX, DOC and ODT conversions keep the text and its visibility.
-Markdown includes the full cached label as plain text, so hidden
-characters can appear in the exported Markdown.
+Changing the displayed label leaves hidden text and tracked deletions
+in the link intact. Markdown can include hidden characters in the cached
+label. It leaves out deleted text.
+
+## Tracked changes in RTF documents
+
+Ordinary reads show the current text, including in field results, table
+cells, headers, footers, notes, comments and text boxes. Saving an RTF file
+preserves its change history. A dump omits deleted fields and their link
+addresses. It warns when it skips a text box.
+
+DOC and DOCX conversions can keep deleted text as revisions. When a field
+was deleted, rejecting the deletion can restore its saved text. Keep the
+original RTF to recover the field instruction, its pictures or objects, or
+a deleted note or comment. A word marked both inserted and deleted stays
+out of the text on either review decision.
+
+Conversions use the current text of text boxes. They can lose character
+formatting and insertion marks in field results and secondary stories.
+Binary DOC also omits deletion history in headers, footers, notes and
+comments.
 
 ## Headers and footers in RTF documents
 

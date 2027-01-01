@@ -628,6 +628,7 @@ impl<'a> Parser<'a> {
         }
         // Finalize any remaining table
         self.finalize_table()?;
+        self.detach_cell_marks();
         self.finalize_bookmarks()?;
         self.finalize_custom_xml_tags()?;
         self.finalize_smart_tags()?;

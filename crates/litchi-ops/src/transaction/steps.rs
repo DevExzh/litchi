@@ -265,9 +265,9 @@ impl super::Edit {
 
 #[cfg(feature = "rtf")]
 impl super::Edit {
-    pub(crate) fn bookmark_warning(&self) -> Option<&crate::Error> {
+    pub(crate) fn edit_warning(&self) -> Option<&crate::Error> {
         match &self.steps.last.as_ref()?.after {
-            File::Rtf(file) => file.bookmark_warning(),
+            File::Rtf(file) => file.edit_warning(),
             #[allow(unreachable_patterns)]
             _ => None,
         }

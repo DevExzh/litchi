@@ -372,6 +372,7 @@ struct Source<'s> {
     tokens: Vec<Token<'s>>,
     spans: Vec<Range<usize>>,
     groups: Vec<Group>,
+    fields: Vec<usize>,
 }
 
 impl<'s> Source<'s> {
@@ -382,6 +383,8 @@ impl<'s> Source<'s> {
         let bytes = input.as_bytes();
         let mut stack: Vec<usize> = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
+        let ends = &package.model().text_provenance().field_ends;
+        let mut fields = Vec::with_capacity(ends.len());
         for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
             match token {
                 Token::OpenBrace => {
@@ -396,9 +399,17 @@ impl<'s> Source<'s> {
                     stack.push(groups.len() - 1);
                 },
                 Token::CloseBrace => {
-                    if let Some(group) = stack.pop().and_then(|open| groups.get_mut(open)) {
+                    if let Some(id) = stack.pop()
+                        && let Some(group) = groups.get_mut(id)
+                    {
                         group.range.end = span.end;
                         group.close = index;
+                        // A deleted cache or nested instruction can have the
+                        // same text as a live field. Only the parser knows
+                        // which of these groups became fields.
+                        if ends.get(fields.len()) == Some(&index) && group.word == b"field" {
+                            fields.push(id);
+                        }
                     }
                 },
                 Token::Control(_) => {
@@ -423,7 +434,12 @@ impl<'s> Source<'s> {
             tokens,
             spans,
             groups,
+            fields,
         })
+    }
+
+    fn field(&self, index: usize) -> Option<&Group> {
+        self.groups.get(*self.fields.get(index)?)
     }
 
     fn bytes(&self) -> &'s [u8] {
@@ -521,31 +537,22 @@ struct Splice {
     bytes: String,
 }
 
-/// The source groups of the fields, in the order the native model lists
-/// the fields: the `k`th field whose instruction reads as `I` is the `k`th
-/// source `\field` group whose `\fldinst` reads as `I`.
+/// Only replace an instruction whose complete text is represented.
 fn field_group<'a>(
     source: &'a Source<'_>,
     package: &Package,
     field: usize,
 ) -> Result<&'a Group, Error> {
-    let fields = package.fields();
-    let target = normalized(
-        &fields
-            .get(field)
-            .ok_or(Error::DestinationOutOfRange("field"))?
-            .instruction,
-    );
-    let occurrence = fields
-        .iter()
-        .take(field)
-        .filter(|held| normalized(&held.instruction) == target)
-        .count();
+    let target = package
+        .fields()
+        .get(field)
+        .ok_or(Error::DestinationOutOfRange("field"))?;
     source
-        .groups_named(b"field")
-        .filter_map(|group| source.child_named(group, b"fldinst"))
-        .filter(|instruction| normalized(&source.group_text(instruction)) == target)
-        .nth(occurrence)
+        .field(field)
+        .and_then(|g| source.child_named(g, b"fldinst"))
+        .filter(|instruction| {
+            normalized(&source.group_text(instruction)) == normalized(&target.instruction)
+        })
         .ok_or(Error::unsupported_source(
             "the RTF field's \\fldinst group is not found in the source",
         ))

@@ -49,11 +49,31 @@ impl crate::model::provenance::TextProvenance {
         let (Some(shape), Some(fallback)) = (pictures.get(first), pictures.get(second)) else {
             return;
         };
-        let preferred = readable(shape) || !readable(fallback);
+        let preferred = if self.placements.is_some() {
+            prefer_for_conversion(shape, fallback)
+        } else {
+            readable(shape) || !readable(fallback)
+        };
         self.picture_selection.resize(first, None);
         self.picture_selection
             .extend([Some(preferred), Some(!preferred)]);
     }
+}
+
+// All three Word targets can embed the bitmap directly. Prefer it to
+// rasterizing a Macintosh PICT, which can fail or be disabled by policy.
+pub(crate) fn prefer_for_conversion(
+    shape: &crate::Picture<'_>,
+    fallback: &crate::Picture<'_>,
+) -> bool {
+    use crate::{ImageType, picture::detect_image_type};
+    let needs_conversion = shape.image_type == ImageType::Pict
+        && detect_image_type(shape.data()) == ImageType::Unknown
+        && matches!(
+            detect_image_type(fallback.data()),
+            ImageType::Png | ImageType::Jpeg
+        );
+    (!needs_conversion && readable(shape)) || !readable(fallback)
 }
 
 // A blip type can survive a lost or truncated payload. Check the framing
