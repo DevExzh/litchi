@@ -4148,6 +4148,10 @@ pub mod column {
     /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
+    /// `type` (enum), scoped to the `column` element.
+    /// Declared by xlsx.
+    pub const TYPE: PropKey<tokens::column::Type> = PropKey::new("type");
+
     /// `typeName` (string, read only), scoped to the `column` element.
     /// Declared by odb.
     pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
@@ -10809,6 +10813,10 @@ pub mod row {
     /// `tableSource` (string, read only), scoped to the `row` element.
     /// Declared by xlsx.
     pub const TABLE_SOURCE: PropKey<Text> = PropKey::new("tableSource");
+
+    /// `type` (enum), scoped to the `row` element.
+    /// Declared by xlsx.
+    pub const CELL_TYPE: PropKey<tokens::row::Type> = PropKey::new("type");
 
     /// `value` (scalar), scoped to the `row` element.
     /// Declared by xlsx.
