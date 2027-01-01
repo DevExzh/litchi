@@ -269,7 +269,7 @@ fn rewrite(
 /// Replace the nullable strings that [MS-XLSB] 2.4.100 and 2.4.101 put right
 /// after the fixed part of a record. `None` when they are already equal.
 #[inline(never)]
-fn relabel(
+pub(crate) fn relabel(
     source: &[u8],
     prefix: usize,
     texts: &[&Option<String>],

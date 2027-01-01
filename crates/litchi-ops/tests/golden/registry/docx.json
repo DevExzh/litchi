@@ -5284,6 +5284,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "find": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

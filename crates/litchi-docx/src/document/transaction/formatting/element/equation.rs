@@ -20,6 +20,7 @@
 //! per prefix, so a scan costs the paragraph's size, not its size times
 //! the bindings in scope.
 
+use crate::document::RunAnchor;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -789,6 +790,20 @@ impl Edit {
         at: Option<Position>,
         math: &OfficeMath,
     ) -> Result<Position> {
+        self.insert_anchored_equation(paragraph, at.into(), math)
+    }
+
+    /// As [`Self::insert_equation_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_equation_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_equation(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
+        math: &OfficeMath,
+    ) -> Result<Position> {
         self.ensure_unmanaged("insert_equation_at")?;
         if paragraph.steps().last().map(|step| step.local()) != Some(b"p".as_slice()) {
             return Err(not_found());
@@ -813,14 +828,7 @@ impl Edit {
             return Err(refusal(Refusal::ComplexContent));
         }
         let layout = element_children(&base, b"p", &inherited)?;
-        let runs = layout.count(b"r");
-        let child = match at {
-            None => layout.children.len(),
-            Some(position) if position.get() == runs => layout.children.len(),
-            Some(position) => layout
-                .index_of(b"r", position)
-                .ok_or_else(|| refusal(Refusal::RunNotFound))?,
-        };
+        let child = layout.inline_child(at)?;
         let offset = layout
             .insertion_offset(child)
             .ok_or_else(|| refusal(Refusal::RunNotFound))?;
