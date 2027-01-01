@@ -133,6 +133,7 @@ fn disjoint_rows_use_the_original_selection_and_one_expansion_budget() {
         })
         .unwrap_err();
     assert_eq!(error.code(), Code::LimitExceeded);
+    assert!(error.suggestion().unwrap().contains("C2:C5000"));
     for props in [
         ["value=x", "formula=A1"],
         ["formula=A1", "value=x"],
@@ -217,5 +218,158 @@ fn numeric_input_and_autofit_use_the_resulting_column_format() {
         }
         let again = filled.set(COL_D, Props::from_cli(&args).unwrap()).unwrap();
         assert_eq!(filled.to_bytes().unwrap(), again.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn typed_fills_match_ranges_and_restore_the_workbook() {
+    let bytes = include_bytes!("../../../../test-data/poi/test-data/spreadsheet/chart_sheet.xlsx");
+    for (source, row, column) in [
+        (open_owner(bytes, false), "A3:E3", "D1:D2"),
+        (open_owner(&fixture(), true), "A3:B3", "D1:D3"),
+    ] {
+        for (target, range) in [(ROW3, row), (COL_D, column)] {
+            let end = range.split_once(':').unwrap().1;
+            for (kind, value) in [
+                ("number", "3.5"),
+                ("str", "007"),
+                ("date", "2024-03-05"),
+                ("bool", "false"),
+                ("error", "#N/A"),
+                ("richtext", "label"),
+            ] {
+                let mut item = set(target, "VaLuE", value);
+                item.props.as_mut().unwrap().push(Key::wire("TyPe"), kind);
+                let reference = source
+                    .set(
+                        &format!("/Sheet1/{range}"),
+                        item.props.as_ref().unwrap().clone(),
+                    )
+                    .unwrap();
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let commit = source.batch(std::slice::from_ref(&item), mode).unwrap();
+                    let after = commit.file();
+                    let path = format!("/Sheet1/{end}");
+                    assert_eq!(text(after, &path), text(&reference, &path), "{kind}");
+                    for key in ["type", "numberformat"] {
+                        assert_eq!(
+                            format_property(after, &path, key),
+                            format_property(&reference, &path, key),
+                            "{kind} {key}"
+                        );
+                    }
+                    let repeat = after
+                        .set(target, Props::from_wire([("type", kind), ("value", value)]))
+                        .unwrap();
+                    assert_eq!(
+                        repeat.to_bytes().unwrap(),
+                        after.to_bytes().unwrap(),
+                        "{kind}"
+                    );
+                    assert_eq!(
+                        commit
+                            .patch()
+                            .inverse()
+                            .apply(after)
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        source.to_bytes().unwrap()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn types_convert_each_stored_value_and_dates_respect_the_final_format() {
+    let start = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/B1", wire_entries(["value=0"]))
+        .unwrap()
+        .set("/Sheet1/B3", wire_entries(["value=1"]))
+        .unwrap();
+    let converted = start.set(COL_B, wire_entries(["type=boolean"])).unwrap();
+    assert_eq!(text(&converted, "/Sheet1/B1"), "FALSE");
+    assert_eq!(text(&converted, "/Sheet1/B2"), "(empty)");
+    assert_eq!(text(&converted, "/Sheet1/B3"), "TRUE");
+    let args = [
+        "value=2024-03-05",
+        "type=date",
+        "width=15",
+        "numberformat=yyyy",
+    ];
+    for props in [args, [args[3], args[2], args[1], args[0]]] {
+        let dates = converted.set(COL_B, wire_entries(props)).unwrap();
+        for at in ["B1", "B2", "B3"] {
+            assert_eq!(
+                format_property(&dates, &format!("/Sheet1/{at}"), "numberformat").unwrap(),
+                "yyyy"
+            );
+        }
+    }
+    for pair in [
+        ["type=number", "type=string"],
+        ["type=string", "formula=A1"],
+        ["formula=A1", "type=string"],
+    ] {
+        assert!(start.set(COL_B, wire_entries(pair)).is_err());
+    }
+}
+
+#[test]
+fn type_warning_keeps_value_and_layout_but_bad_boolean_is_an_error() {
+    let source = open_owner(&fixture(), false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let iso = "2024-03-05T12:30:00+03:00";
+        let mut item = set(ROW3, "TyPe", "date");
+        item.props = Some(Props::from_wire([
+            ("value", iso),
+            ("TyPe", "date"),
+            ("height", "24"),
+        ]));
+        let commit = source.batch_with(&[item], &options).unwrap();
+        let ItemResult::Applied(applied) = &commit.value()[0] else {
+            panic!("expected typed fill warning")
+        };
+        assert_eq!(applied.warnings[0].property_wire(), Some("TyPe"));
+        assert_eq!(text(commit.file(), "/Sheet1/B3"), iso);
+        assert_eq!(
+            format_property(commit.file(), ROW3, "height").unwrap(),
+            "24pt"
+        );
+    }
+    for props in [
+        Props::from_wire([("TyPe", "bool"), ("value", "maybe"), ("height", "10")]),
+        Props::from_wire([("TyPe", "bool"), ("height", "10")]),
+    ] {
+        let error = source.set(ROW3, props).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("TyPe"));
+    }
+}
+
+#[test]
+fn explicit_string_conversion_removes_rich_runs() {
+    let source = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/B3", wire_entries(["type=richtext", "value=label"]))
+        .unwrap();
+    let rich = |file: &File| format_property(file, "/Sheet1/B3", "richtext").is_some();
+    assert!(rich(&source));
+    for path in [ROW3, COL_B] {
+        assert!(rich(
+            &source.set(path, wire_entries(["value=label"])).unwrap()
+        ));
+        assert!(!rich(
+            &source.set(path, wire_entries(["type=string"])).unwrap()
+        ));
+        assert!(!rich(
+            &source
+                .set(path, wire_entries(["type=string", "value=label"]))
+                .unwrap()
+        ));
     }
 }
