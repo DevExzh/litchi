@@ -154,6 +154,10 @@ impl Palette {
         &self.colors
     }
 
+    pub(crate) fn replace(&mut self, index: u16, color: Color) {
+        self.colors[usize::from(index - FIRST_PALETTE_INDEX)] = color;
+    }
+
     /// The nearest palette entry by squared RGB distance, preferring the
     /// first occurrence of any repeated color.
     pub(crate) fn nearest(&self, c: Color) -> (u8, Color) {

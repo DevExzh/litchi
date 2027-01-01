@@ -1811,11 +1811,17 @@ impl Edit {
         at: Option<Position>,
         new_run: &NewRun,
     ) -> Result<Position> {
+        self.insert_anchored_run_at(owner, at.into(), new_run)
+    }
+
+    fn insert_anchored_run_at(
+        &mut self,
+        owner: &ElementPath,
+        at: super::RunAnchor,
+        new_run: &NewRun,
+    ) -> Result<Position> {
         if let Some(paragraph) = owner.body_paragraph() {
-            return match at {
-                Some(run) => self.insert_run(paragraph, run, new_run),
-                None => self.append_run(paragraph, new_run),
-            };
+            return self.insert_anchored_run(paragraph, at, new_run);
         }
         self.ensure_unmanaged("insert_run_at")?;
         let conformance = self.projected.conformance;
@@ -1836,7 +1842,7 @@ impl Edit {
     pub(crate) fn insert_picture_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: super::RunAnchor,
         relationship: &str,
         picture: &PictureMarkup<'_>,
     ) -> Result<Position> {
@@ -1875,7 +1881,9 @@ impl Edit {
         })?;
         let located = locate(&self.projected, paragraph.steps())?;
         let bytes = self.element_bytes(located)?;
-        let spans = crate::chart::inline::chart_spans(&bytes).map_err(Error::Document)?;
+        let spans =
+            crate::chart::inline::active_charts(self.projected.xml_bytes(), located.start, &bytes)
+                .map_err(Error::Document)?;
         spans
             .iter()
             .position(|span| span.chart.relationship_id() == relationship)
@@ -1920,7 +1928,9 @@ impl Edit {
         }
         let located = locate(&self.projected, paragraph.steps())?;
         let before = self.element_bytes(located)?;
-        let spans = crate::chart::inline::chart_spans(&before).map_err(Error::Document)?;
+        let spans =
+            crate::chart::inline::active_charts(self.projected.xml_bytes(), located.start, &before)
+                .map_err(Error::Document)?;
         let span = spans
             .get(ordinal.get())
             .ok_or_else(|| refusal(Refusal::RunNotFound))?;
@@ -1931,25 +1941,33 @@ impl Edit {
                     .extent
                     .clone()
                     .ok_or_else(|| invalid("the chart drawing has no extent"))?;
-                let tag = String::from_utf8_lossy(&before[range.clone()]).into_owned();
-                let prefix = tag
-                    .strip_prefix('<')
-                    .and_then(|rest| rest.split_whitespace().next())
-                    .unwrap_or("wp:extent")
-                    .trim_end_matches("/>")
-                    .to_owned();
-                let replacement = format!(r#"<{prefix} cx="{width}" cy="{height}"/>"#);
-                if tag == replacement {
+                if (width, height) == (span.chart.width_emu(), span.chart.height_emu()) {
                     return Ok(false);
                 }
-                after.splice(range, replacement.bytes());
-                // A floating frame's own transform, when it has one, follows.
+                let tag = crate::picture_spans::with_attribute(
+                    &before[range.clone()],
+                    "cx",
+                    &width.to_string(),
+                )
+                .and_then(|tag| {
+                    crate::picture_spans::with_attribute(&tag, "cy", &height.to_string())
+                })
+                .ok_or_else(|| invalid("the chart drawing has an invalid extent"))?;
+                after.splice(range, tag);
             },
             None => {
-                let range = span
-                    .sole_run
-                    .clone()
-                    .unwrap_or_else(|| span.drawing.clone());
+                let mut range = span.drawing.clone();
+                if span.chart.is_extended() && crate::chart::inline::has_alternate_chart(&before) {
+                    let raw = located.start + range.start..located.start + range.end;
+                    let block = litchi_drawingml::chart::chartex::frame::removal(
+                        self.projected.xml_bytes(),
+                        raw,
+                    )
+                    .filter(|block| block.start >= located.start && block.end <= located.end)
+                    .ok_or_else(|| refusal(Refusal::DrawingAlternateContent))?;
+                    range = block.start - located.start..block.end - located.start;
+                }
+                let range = span.sole_run.clone().unwrap_or(range);
                 after.drain(range);
             },
         }
@@ -1973,7 +1991,12 @@ impl Edit {
         }
         let located = locate(&self.projected, paragraph.steps())?;
         let before = self.element_bytes(located)?;
-        let spans = crate::picture_spans::picture_spans(&before).map_err(Error::Document)?;
+        let spans = crate::chart::inline::active_pictures(
+            self.projected.xml_bytes(),
+            located.start,
+            &before,
+        )
+        .map_err(Error::Document)?;
         let span = spans
             .get(ordinal.get())
             .ok_or_else(|| refusal(Refusal::RunNotFound))?;
@@ -2120,7 +2143,7 @@ impl Edit {
     pub(crate) fn insert_hyperlink_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: super::RunAnchor,
         relationship: Option<&str>,
         anchor: Option<&str>,
         new_run: &NewRun,

@@ -69,12 +69,15 @@ impl Snapshot {
         };
         match kind {
             "picture" => {
-                for p in crate::picture_spans::picture_spans(bytes)? {
+                for p in
+                    crate::chart::inline::active_pictures(self.xml_bytes(), range.start, bytes)?
+                {
                     record(p.sole_run);
                 }
             },
             "chart" => {
-                for c in crate::chart::inline::chart_spans(bytes)? {
+                for c in crate::chart::inline::active_charts(self.xml_bytes(), range.start, bytes)?
+                {
                     record(c.sole_run);
                 }
             },
@@ -118,6 +121,107 @@ impl Snapshot {
         let range = self.element_range(path)?;
         self.check_field_boundary(step.position(), range.start)?;
         Ok(range)
+    }
+
+    /// Resolve a whole block leaving this story and check whether a
+    /// paragraph must remain to keep a cell, control or story usable.
+    ///
+    /// # Errors
+    /// Refuses partial ranges, section breaks or an invalid block.
+    #[doc(hidden)]
+    pub fn cut_slot(
+        &self,
+        path: &ElementPath,
+        table: bool,
+    ) -> Result<(Range<usize>, [bool; 2], usize)> {
+        let (parent, step) = path.split_last().ok_or_else(not_found)?;
+        let range = self.copy_range(path)?;
+        paragraph_dependencies(
+            &self.xml_bytes()[range.clone()],
+            &bindings_at(self.xml_bytes(), range.start)?,
+        )
+        .refuse(Removal::Move)
+        .map_err(refused(step.position()))?;
+        let (children, _) = container_children(self, &parent)?;
+        let child = children
+            .index_of(step.local(), step.position())
+            .ok_or_else(not_found)?;
+        let before = children.children[..child].iter().rev().find_map(|c| {
+            c.2.as_deref()
+                .filter(|k| matches!(*k, b"p" | b"tbl" | b"sdt" | b"customXml"))
+        });
+        let after = children.children[child + 1..].iter().find_map(|c| {
+            c.2.as_deref()
+                .filter(|k| matches!(*k, b"p" | b"tbl" | b"sdt" | b"customXml"))
+        });
+        let last_in_cell =
+            after.is_none() && super::cell_end::closes_cell(self, &parent, child + 1)?;
+        let keep = before.is_none() && after.is_none()
+            || last_in_cell && before != Some(b"p")
+            || before == Some(b"tbl") && after == Some(b"tbl");
+        let edges = if table {
+            [
+                before == Some(b"tbl"),
+                after == Some(b"tbl") || last_in_cell,
+            ]
+        } else {
+            [keep, false]
+        };
+        Ok((range, edges, child))
+    }
+
+    /// Position of the number run in a standalone replacement paragraph.
+    ///
+    /// # Errors
+    /// Refuses a paragraph without a direct insertion point.
+    #[doc(hidden)]
+    pub fn note_label_offset(paragraph: &[u8]) -> Result<usize> {
+        let p = super::element_children(paragraph, b"p", &[])?;
+        Ok(match p.children.first() {
+            Some((_, end, Some(k))) if k == b"pPr" => *end,
+            Some((start, ..)) => *start,
+            None => p.close_start,
+        })
+    }
+
+    /// The number at the start of a note stays when its text is cut.
+    /// Return the range of its run relative to the paragraph.
+    ///
+    /// # Errors
+    /// Refuses a number sharing its run with editable content.
+    #[doc(hidden)]
+    pub fn note_label(&self, path: &ElementPath) -> Result<Option<Range<usize>>> {
+        let span = self.element_range(path)?;
+        let xml = self.xml_bytes();
+        let labels: &[&[u8]] = &[b"footnoteRef", b"endnoteRef"];
+        if !crate::part_scan::holds_any(&xml[span.clone()], labels)? {
+            return Ok(None);
+        }
+        let (paragraph, _) = container_children(self, path)?;
+        let Some((start, end, Some(name))) = paragraph
+            .children
+            .iter()
+            .find(|c| c.2.as_deref() != Some(b"pPr"))
+        else {
+            return Err(super::refusal(Refusal::ComplexContent));
+        };
+        if name != b"r" {
+            return Err(super::refusal(Refusal::ComplexContent));
+        }
+        let run = super::element_children(&xml[*start..*end], b"r", &bindings_at(xml, *start)?)?;
+        let mut children = run
+            .children
+            .iter()
+            .filter(|c| c.2.as_deref() != Some(b"rPr"));
+        if !children
+            .next()
+            .and_then(|c| c.2.as_deref())
+            .is_some_and(|k| labels.contains(&k))
+            || children.next().is_some()
+        {
+            return Err(super::refusal(Refusal::ComplexContent));
+        }
+        Ok(Some(start - span.start..end - span.start))
     }
 
     /// Resolve the insertion offset, sibling ordinal and table separators
@@ -263,6 +367,67 @@ impl Snapshot {
         Ok(())
     }
 
+    /// Check that all matched runs are consecutive direct children of one
+    /// paragraph. Count the preceding controls at that same insertion point.
+    ///
+    /// # Errors
+    /// Refuses fields and non-text children that a new control could hide.
+    #[doc(hidden)]
+    pub fn inline_control_position(
+        &self,
+        paragraph: &ElementPath,
+        runs: &[(Range<usize>, Vec<u8>)],
+    ) -> Result<Position> {
+        let Some(&ElementStep::Paragraph(position)) = paragraph.steps().last() else {
+            return Err(not_found());
+        };
+        let first = runs.first().ok_or_else(not_found)?.0.start;
+        self.check_field_boundary(position, first)?;
+        let xml = self.xml_bytes();
+        let p = self.element_range(paragraph)?;
+        let scope = bindings_at(xml, p.start)?;
+        if scope.iter().any(|(name, uri)| {
+            name.as_deref() == Some(b"w") && uri != self.word_namespace().as_bytes()
+        }) {
+            return Err(refused(position)(Refusal::NamespaceBinding));
+        }
+        let layout = super::element_children(&xml[p.clone()], b"p", &scope)?;
+        let index = layout
+            .children
+            .partition_point(|child| p.start + child.0 < first);
+        for (offset, (range, _)) in runs.iter().enumerate() {
+            let Some((start, end, Some(local))) = layout.children.get(index + offset) else {
+                return Err(refused(position)(Refusal::ComplexContent));
+            };
+            if local != b"r" || *range != (p.start + start..p.start + end) {
+                return Err(refused(position)(Refusal::ComplexContent));
+            }
+            let run = &xml[range.clone()];
+            let contents = super::element_children(run, b"r", &scope)?;
+            for (i, (_, _, name)) in contents.children.iter().enumerate() {
+                match name.as_deref() {
+                    Some(b"rPr") if i == 0 => {
+                        if run.windows(9).any(|s| s == b"rPrChange") {
+                            return Err(refused(position)(Refusal::TrackedChange));
+                        }
+                    },
+                    Some(b"t") => {},
+                    _ => return Err(refused(position)(Refusal::ComplexContent)),
+                }
+            }
+        }
+        let count = if layout.count_before(b"customXml", index) > 0 {
+            crate::document::blocks::BlockIndex::controls_before(
+                &xml[p.clone()],
+                &scope,
+                first - p.start,
+            )?
+        } else {
+            layout.count_before(b"sdt", index)
+        };
+        Ok(Position::new(count))
+    }
+
     /// Resolve a hyperlink insertion to a direct child slot and its paragraph
     /// run ordinal. A wrapper counts as one child and retains all its runs.
     ///
@@ -393,6 +558,37 @@ impl Snapshot {
 }
 
 impl<P: Clone> crate::document::Edit<P> {
+    /// Insert at a direct body run boundary, keeping intervening wrappers
+    /// on the far side of an `After` anchor.
+    ///
+    /// # Errors
+    /// Returns the position, field and formatting errors of [`Self::insert_run`].
+    #[doc(hidden)]
+    pub fn insert_anchored_run(
+        &mut self,
+        paragraph: Position,
+        anchor: RunAnchor,
+        run: &NewRun,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_anchored_run(paragraph, anchor, run)
+    }
+
+    /// Insert a run on either side of a direct run of a nested paragraph.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_run_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_run_at(
+        &mut self,
+        paragraph: &ElementPath,
+        anchor: RunAnchor,
+        run: &NewRun,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_anchored_run_at(paragraph, anchor, run)
+    }
+
     /// Insert a run at a hyperlink child boundary, returning its position
     /// among the paragraph's addressable runs.
     ///

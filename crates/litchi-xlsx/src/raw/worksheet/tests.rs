@@ -2307,6 +2307,25 @@ mod streaming_selected_tests {
         let split_xml =
             worksheet(r#"<sheetData><row r="1"><c r="A1"><v>11</v></c></row></sheetData>"#);
         for chunk_size in [1, 2, 7] {
+            for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+                let xml = "\u{feff}<?xml"
+                    .encode_utf16()
+                    .flat_map(encode)
+                    .collect::<Vec<_>>();
+                for offset in [0, 2] {
+                    let mut input = ChunkedInput::new(&xml[offset..], chunk_size);
+                    assert!(matches!(
+                        scan(
+                            &mut input,
+                            &Capabilities::default(),
+                            &StreamLimits::default(),
+                            address("A1")
+                        )
+                        .unwrap(),
+                        ScanOutcome::NotEligible(_)
+                    ));
+                }
+            }
             let mut input = ChunkedInput::new(split_xml.as_bytes(), chunk_size);
             match scan(
                 &mut input,

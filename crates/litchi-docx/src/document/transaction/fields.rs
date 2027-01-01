@@ -18,6 +18,7 @@
 //! All updates of one call are spliced into the document once and recorded
 //! as exact element operations, so the patch replays and inverts exactly.
 
+use crate::document::RunAnchor;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -1792,6 +1793,21 @@ impl Edit {
         &mut self,
         paragraph: &ElementPath,
         at: Option<Position>,
+        name: &str,
+        text: Option<&str>,
+    ) -> Result<i64> {
+        self.insert_anchored_bookmark(paragraph, at.into(), name, text)
+    }
+
+    /// As [`Self::insert_bookmark_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_bookmark_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_bookmark(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
         name: &str,
         text: Option<&str>,
     ) -> Result<i64> {

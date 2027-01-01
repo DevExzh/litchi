@@ -280,11 +280,11 @@ pub(super) fn observations(directory: Option<&Path>) -> Result<Vec<u8>> {
     mixed_formula_values(&mut out, directory)?;
     numeric_selectors(&mut out, directory)?;
     let blank = Package::new();
-    let large = blank
-        .edit_table_lifecycle(0usize)?
-        .add("More", 260, 5)?
-        .commit()?
-        .into_package();
+    // Keep the original sparse source for the byte-level comparisons.
+    // Newly added tables include an empty second tile.
+    let large = Package::from_bytes(include_bytes!(
+        "../../../../test-data/iwork/synthetic/numbers/sparse-table.numbers"
+    ))?;
     for pair in 0..150 {
         let index = pair % 2;
         let source = if index == 0 { &blank } else { &large };

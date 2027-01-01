@@ -282,10 +282,22 @@ fn a_range_shortcut_does_not_discard_conditions_and_errors_retain_the_spelling()
         read(&book, FILTER, "criteria1")
     );
     assert!(hidden(&changed).is_empty());
-    let e = book
+    let styled = book
         .set(
             "/Sheet1/B2:B5",
             Props::from_wire([("FiLL", "#ABCDEF"), ("font.bold", "true")]),
+        )
+        .unwrap();
+    assert_eq!(hidden(&styled), [4]);
+    for row in 2..=5 {
+        let path = format!("/Sheet1/B{row}");
+        assert_eq!(read(&styled, &path, "fill"), "#ABCDEF");
+        assert_eq!(read(&styled, &path, "font.bold"), "true");
+    }
+    let e = book
+        .set(
+            "/Sheet1/B2:B5",
+            Props::from_wire([("FiLL", "#ABCDEF80"), ("font.bold", "true")]),
         )
         .unwrap_err();
     assert_eq!(e.code(), Code::UnsupportedProperty);

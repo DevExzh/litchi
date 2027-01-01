@@ -495,3 +495,22 @@ fn root_child_order_matrix_is_stable() {
         .collect();
     assert!(same, "observed rows:\n{observed}");
 }
+
+#[test]
+fn filters_of_custom_views_are_not_the_worksheet_filter() {
+    const VIEWS: &str = r#"<customSheetViews><customSheetView guid="{72CA4CEF-6019-4D73-BF95-3D40C34601D3}"><autoFilter ref="A1:C9"/></customSheetView><customSheetView guid="{78D1E2DF-4D29-4F36-8EC1-927B8B991427}"><autoFilter ref="A1:C8"/></customSheetView></customSheetViews>"#;
+    let sheet = |filter: &str| {
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{filter}{VIEWS}</worksheet>"#
+        )
+    };
+    let plain = sheet("");
+    assert!(parse_auto_filter(plain.as_bytes()).unwrap().is_none());
+    let filtered = sheet(r#"<autoFilter ref="A1:C12"/>"#);
+    let filter = parse_auto_filter(filtered.as_bytes()).unwrap();
+    assert!(filter.is_some());
+    assert_eq!(
+        super::package::replace_auto_filter(filtered.as_bytes(), None).unwrap(),
+        plain.as_bytes()
+    );
+}

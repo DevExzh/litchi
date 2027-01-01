@@ -28,9 +28,95 @@ pub(super) fn hidden_appearance(key: &str) -> Error {
         .with_format(FileFormat::Ppt).with_property_wire(key)
 }
 
-fn target(node: &Node<'_>) -> Result<super::NativeTarget> {
-    node.native_shape_target()
-        .ok_or_else(|| unsupported_target("select a top-level PPT table"))
+// Older frame-only resizes left the native row minimums in child space.
+// PowerPoint uses those minimums even if the slide anchor is already right.
+pub(super) fn stale_row(node: &Node<'_>) -> Result<Option<litchi_ppt::slide_order::DrawingChange>> {
+    use litchi_ppt::odraw::{
+        Limits, RecordKind,
+        prop::{Id, Props},
+    };
+    let Some(target) = node.native_shape_target() else {
+        return Ok(None);
+    };
+    let table = table(node)?;
+    let reader = node.file().reader()?;
+    let Some(page) = reader.slide_at(target.slide().get())? else {
+        return Ok(None);
+    };
+    let Some(art) = page.officeart_drawing()? else {
+        return Ok(None);
+    };
+    let Some(shape) = art.shapes().iter().find(|s| s.id() == table.id()) else {
+        return Ok(None);
+    };
+    if shape
+        .group_bounds()
+        .is_none_or(|b| b.bottom.checked_sub(b.top) == Some(table.height()))
+    {
+        return Ok(None);
+    }
+    let Some(opt) = shape
+        .meta()
+        .find(RecordKind::TertiaryOpt)
+        .map_err(litchi_ppt::Error::from)?
+    else {
+        return Ok(None);
+    };
+    if opt.instance() != 2 {
+        return Ok(None);
+    }
+    let props = Props::parse_with_duplicate_ids(&opt, Limits::default())
+        .map_err(litchi_ppt::Error::from)?;
+    if let Some(rows) = props.get_array(Id::GroupTableRowProperties)
+        && rows.element_size() == 4
+        && usize::from(rows.element_count()) == table.rows()
+    {
+        for (i, (value, expected)) in rows.elements().zip(table.row_heights()).enumerate() {
+            if value != expected.to_le_bytes() {
+                return Ok(Some(litchi_ppt::slide_order::DrawingChange::ResizeRow(
+                    Position::new(i),
+                    expected,
+                )));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn local_size(node: &Node<'_>, row: bool, n: i32) -> Result<i32> {
+    let scale = super::super::elements::band_scale(node, row)
+        .ok_or_else(|| unsupported_target("repair the missing group bounds in PowerPoint"))?;
+    let local = (f64::from(n) / scale).round();
+    if !(1.0..=f64::from(i32::MAX)).contains(&local) {
+        return Err(super::invalid_geometry(
+            "the size is outside the group coordinate range",
+        ));
+    }
+    Ok(local as i32)
+}
+
+/// The source-order path includes every group, so sibling tables with
+/// the same kind-specific ordinal have distinct selection identities.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Address {
+    pub root: super::NativeTarget,
+    path: std::sync::Arc<[usize]>,
+}
+
+impl Address {
+    pub(super) fn members(&self) -> &[usize] {
+        &self.path[1..]
+    }
+}
+
+pub(super) fn target(node: &Node<'_>) -> Result<Address> {
+    let item = node
+        .shape_item()
+        .ok_or_else(|| unsupported_target("select a native PPT table"))?;
+    Ok(Address {
+        root: super::NativeTarget::new(Position::new(item.slide), Position::new(item.path[0])),
+        path: item.path.clone(),
+    })
 }
 
 fn publish(
@@ -43,11 +129,12 @@ fn publish(
     super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     super::bound(
         LimitKind::StagedBytes,
-        size_of_val(&target) + size_of_val(&change),
+        size_of_val(&target.root) + size_of_val(&change),
         limits.max_staged_bytes(),
     )?;
-    let native =
-        super::stage_structural(file, 1, limits, |edit| edit.change_table(target, change))?;
+    let native = super::stage_structural(file, 1, limits, |edit| {
+        edit.change_table_at(target.root, target.members(), change, None, &[])
+    })?;
     file.check_source_for_write()?;
     super::finish_commit(file, native, limits)
 }
@@ -94,7 +181,7 @@ pub(super) fn insert(
             let sibling = crate::path::resolve::get(&super::Nav::new(file), path)?;
             let Some(Element::Row { row, .. }) = sibling
                 .element_item()
-                .filter(|_| sibling.native_shape_target() == Some(target))
+                .filter(|_| self::target(&sibling).is_ok_and(|s| s == target))
             else {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -115,7 +202,7 @@ pub(super) fn insert(
         },
     };
     super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-    let base = size_of_val(&target) + size_of::<TableChange>();
+    let base = size_of_val(&target.root) + size_of::<TableChange>();
     let authored = super::authored_charge(node.props(), 1, limits)?;
     let mut staged = base.saturating_add(authored);
     let mut size = None;
@@ -201,13 +288,10 @@ pub(super) fn insert(
         .with_format(FileFormat::Ppt)
         .with_property_wire(key));
     }
+    let size = size.map(|n| local_size(parent, row, n)).transpose()?;
     let native = super::stage_structural(file, 1, limits, |edit| {
-        if row {
-            let seeds = texts.iter().map(String::as_str).collect::<Vec<_>>();
-            edit.insert_table_row(target, at, size, &seeds)
-        } else {
-            edit.insert_table_column(target, at, size, texts.first().map_or("", String::as_str))
-        }
+        let seeds = texts.iter().map(String::as_str).collect::<Vec<_>>();
+        edit.change_table_at(target.root, target.members(), change, size, &seeds)
     })?;
     let path = crate::path::Path::from_steps(
         parent

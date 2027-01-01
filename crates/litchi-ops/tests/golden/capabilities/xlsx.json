@@ -2246,6 +2246,20 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "value": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "formula": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2340,6 +2354,20 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "value": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "formula": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2645,7 +2673,7 @@
     {
       "format": "xlsx",
       "element": "chart",
-      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Waterfall, boxWhisker, histogram and pareto support axis titles, font, visibility, value bounds, units, gridlines and number format. Funnel has only a category axis.",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Waterfall, boxWhisker, histogram and pareto support axis titles, font, visibility, value bounds, units, gridlines and number format. Funnel has only a category axis. Office extended charts support literal title and legend position edits. In DOCX and PPTX, chart nodes include Office compatibility frames and expose the chart XML for extraction.",
       "parent": "sheet",
       "operations": {
         "add": true,
@@ -6728,15 +6756,6 @@
       "code": "unsupported_capability",
       "followUp": "XLSX dependency-aware and compatibility-aware merge edits",
       "reason": "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "row-column-table-targets",
-      "code": "unsupported_property",
-      "followUp": "XLSX row/column payload and table write admission",
-      "reason": "Row and column layout targets cannot accept cell values, so set the values on a cell range."
     },
     {
       "subject": "operation",

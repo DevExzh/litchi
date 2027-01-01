@@ -30,6 +30,10 @@ Deleting a populated line removes its cells. A formula that loses its
 entire input gets a `#REF!` reference. Select a line outside an array
 formula or what-if table to avoid splitting its results.
 
+Insert or remove a line within an XLS frozen heading to resize it.
+At least one line stays frozen. To unfreeze the sheet, set `freeze=none`.
+Split panes keep their screen positions.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
@@ -52,9 +56,17 @@ omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
 cells. Excel recalculates them on open with automatic calculation enabled.
 In manual mode, recalculate the workbook in Excel.
 
+To set XLS cell colors, use `font.color=#123456` or `fill=#332255`.
+Litchi uses a free entry in the workbook's 56-color palette when needed.
+If all entries are in use, the command warns which nearest color it used.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
+
+In XLS, a formula such as `FutureTax+1` keeps the name even if it has
+no definition. Excel evaluates the missing name as `#NAME?`. Set
+`ref=5` on `/namedrange[FutureTax]` to define it for all formulas using it.
 
 In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
 classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`
@@ -188,6 +200,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Use `query` with `sheet > *` to list worksheet contents, including conditional
+formats (`cf`) and validation rules (`dataValidation`). For example, to change
+the threshold of a single comparison rule and remove the first validation
+from the same sheet, run
+
+```sh
+litchi query grades.fods 'sheet > *'
+litchi set grades.fods '/Grades/cf[1]' --prop value=5
+litchi remove grades.fods '/Grades/dataValidation[1]'
+```
+
+Removing a conditional format removes all its rules. Removing a validation
+keeps any bindings on other sheets. Use Calc to change a multi-rule format
+or a validation shared by several sheets. A dump warns when it skips these
+worksheet features.
+
 Use `/namedrange[Rate]` for a unique name or `/namedrange[2]` for the
 second definition when two sheets use the same name. Add a `namedrange`
 under `/` with `name=Rate` and a range such as `ref=Data!$B$2` or a formula
@@ -205,11 +233,20 @@ its other style properties. Examples of `numberformat` include `#,##0.000`,
 Changing the code keeps the display text stored by the last application.
 
 In a packaged ODS workbook, set a sheet's `name` to update references in
-formulas, named ranges, validations and linked chart series, including
+formulas, named ranges, validations, form bindings and linked chart series, including
 charts on other sheets. Moving a sheet keeps these references. You can copy
 a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
+
+When you insert, copy, move or remove sheets, recorded cell changes stay
+with the original sheet. Resolve the changes before deleting their sheet
+or splitting a tracked range. Copy the cells separately if the sheet owns
+a form control. Detach any script whose target cannot be updated.
+
+Calc can store values and formulas in the cells under a merge. ODS keeps
+these contents hidden until you unmerge the range. Excel can discard them
+when it saves the file, so unmerge before saving in Excel to retain them.
 
 Inserting a blank row or column inside a merged range extends the merge.
 Deleting the row or column containing the top-left cell removes that cell
@@ -426,6 +463,8 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+When legacy change tracking is on, add, rename or move sheets in Excel so
+it can record the changes in the workbook’s revision history.
 
 Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
 delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
@@ -460,6 +499,13 @@ fn main() -> litchi::Result<()> {
 The formula in B1 becomes `A3*10`. References to deleted cells become
 `#REF!` and ranges shrink when an entire edge is removed. If an array
 formula or table would be split, the command leaves the workbook unchanged.
+
+Inserting or deleting rows and columns and shifting cells moves form and
+ActiveX controls according to their placement settings. Linked cells and
+list ranges follow the cells they refer to. Deleting the linked cell leaves
+a `#REF!` link. On an unprotected sheet, editable ranges shrink with the
+grid and disappear when their last cell is deleted. Saved custom views
+keep their original selections and page breaks.
 
 ## Sorting XLSX rows
 
@@ -503,6 +549,25 @@ addresses.
 The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
 again after editing the data. Set `sort=none` or pass an empty `sort`
 value to clear the saved setting without rearranging the rows.
+
+## Filling XLSX rows and columns
+
+Set `value` or `formula` on a row or column to fill the span used by the
+worksheet, including gaps. For example, if the stored cells run from B2
+through E8, `/Sheet1/row[3]` fills B3:E3 and `/Sheet1/col[F]` fills F2:F8.
+Stored blank cells count. An empty sheet starts with just column A for
+a row fill or row 1 for a column fill.
+
+Enter a formula as it should appear in the first selected cell on each
+sheet. With the same bounds, `formula=B2*$A$1` on column F writes
+`B2*$A$1` in F2 and `B8*$A$1` in F8. Read the results on the individual
+cells. You can set layout properties such as `width` or `height` in the
+same command. For a different span, or to write dates, true/false values or
+numbers as text with `type`, select an explicit cell range.
+
+The fill replaces headings and hidden cells in the span too. It is refused
+without any change if it would write into the covered part of a merged
+range, a part of an array formula or a protected or validated cell.
 
 ## XLSX cell formats
 
@@ -569,6 +634,20 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
 ## Editing sheets and formulas in XLSB
 
+To copy a worksheet within an XLSB workbook, use
+`litchi add book.xlsb / --type sheet --prop duplicateFrom=2 --prop name=Budget`.
+The number counts tabs from one, including chart sheets, before the new
+sheet is inserted. The source must be a worksheet. The copy goes at the
+end unless you give an insertion position.
+
+The copy keeps cells, formatting, formulas, local names, merges, validation
+rules, notes, drawings and charts. A workbook name that refers only to the
+source sheet becomes a local name on the copy unless a local definition
+already takes precedence. Ordinary tables receive new names and
+IDs. Use Excel to copy a worksheet with a VBA code name, linked tables,
+pivot reports or embedded objects. Turn off shared-workbook revision
+tracking before changing the tab order.
+
 For an array in C4:C7, select `/Sheet1/C4:C7` or a larger range containing
 all four cells. Use `clear=true` to keep cell formats or `remove` to delete
 the selected cells. An ordinary `formula` or `value` replaces the group
@@ -589,8 +668,9 @@ into individual formulas. Keep an array together and keep a what-if table
 with its headings. Change the table’s inputs before deleting their cells.
 When a worksheet table moves as a whole, references in calculated columns
 and totals follow the moved cells.
-If a row contains an unrecognized cell record, you can still remove cells
-in other rows when shared strings do not need to be renumbered.
+If a row contains an unrecognized cell record, you can still replace an
+existing ordinary number in the row or remove cells in other rows when
+shared strings do not need to be renumbered.
 
 Removing a defined name or clearing a print area updates references in
 calculated columns and totals. If a formula could refer to a name whose
@@ -603,8 +683,11 @@ keeps the chain. Adding, moving, swapping or removing a sheet discards it.
 A dump writes the cells individually and warns about array ranges and
 what-if tables that it cannot recreate.
 
-Moving or swapping sheets preserves VBA modules. To add or remove a sheet
-in a workbook with VBA, use Excel so it can update the sheet modules.
+Renaming, moving and swapping worksheets preserve their VBA code names.
+You can insert a blank worksheet or remove a worksheet without a code name
+while keeping the VBA project intact. To remove a worksheet with a VBA
+code name, use Excel so it can update the corresponding module. A dump
+warns that it leaves out the VBA project.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
@@ -620,8 +703,13 @@ a table backed by a query. Both standalone queries and table queries go
 with their sheet. Excel import connections go with the last query that
 uses them. Power Query connections and connections used by other tables
 or XML maps stay in the workbook.
-Use Excel for connections with cell parameters and tables that other
-formulas still use.
+Cell parameters in connections follow the referenced sheet. If the sheet
+is removed, a direct cell parameter keeps a deleted sheet reference.
+References to a removed table in cells, defined names and calculated
+columns become `#REF!`. Excel recalculates the results on opening.
+Remove cell parameters in Excel before deleting a Power Query's last output.
+Use Excel for complex parameter formulas and worksheet rules that refer
+to a removed table.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an

@@ -144,6 +144,23 @@ within the main story to give the copy its own annotations. Use Word for
 partial comments, notes with embedded objects, permission ranges, tracked changes, complex fields,
 section breaks and data-bound controls.
 
+In DOCX, move a paragraph, table or editable block control between the
+body, table cells, headers, footers, notes and text boxes. For example,
+`litchi move report.docx '/body/p[2]' --to '/header[1]'` moves the second
+body paragraph to the end of the first header. Use
+`litchi swap report.docx '/header[1]/p[1]' '/footer[1]/p[1]'` to exchange
+the first paragraphs. Turn off Track Changes before moving between stories.
+
+Pictures and hyperlinks travel with the block. To find links in a header,
+use `litchi query report.docx 'header hyperlink'`. A hyperlink query
+includes links in headers, footers and notes. A plain `p` query still
+searches the main story.
+
+When you move a note's first paragraph, its number stays in the note.
+Keep comment ranges and footnote and endnote references in the main story.
+Word drops comments pasted into headers or text boxes. Use an inline
+picture to move a drawing into a note or text box.
+
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
 parent. For example, to move the first run to the start of the second
@@ -179,10 +196,18 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
+In a DOCX body paragraph, replacing plain text around an inline equation
+keeps the equation in place. To preserve a field result or a content
+control's displayed value, set the surrounding runs separately. With
+`--unsupported warn`, a blocked paragraph text change leaves those runs
+alone and other supported properties still apply.
+
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. Adding a run immediately before or after a run
 in a tracked insertion keeps it in that insertion, with the same author.
-Rejecting the insertion removes the added run too.
+Rejecting the insertion removes the added run too. When the anchor is a
+direct run, `--after` puts the new run, field, picture, link or inline equation
+before any control, revision or range marker that follows it.
 
 When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
@@ -1108,9 +1133,12 @@ litchi remove report.odt '/body/chart[1]' --out revised.odt
 ```
 
 Both kinds report the frame name and dimensions when present. Charts also
-report the ODF chart type, title, legend position, axis titles, series
-count and alternative text when available. Other objects report their
-content type and, for a single file, its size in bytes.
+report the chart type, title, legend position, axis titles, series
+count and alternative text when available. For Writer charts, `chartType`
+reports `column` for upright columns and `bar` for horizontal bars.
+Other objects report their content type and, for a single file, its size
+in bytes. Editing the surrounding text preserves the embedded files
+and their individual document versions.
 
 Extraction saves the embedded file or assembles a standalone OpenDocument
 package from its directory. Removing a frame keeps resources still in use
@@ -1440,7 +1468,10 @@ new watermark. A DOC dump skips header drawings, including watermarks.
 
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find an object in a paragraph.
+Use `query ole` or `view annotated` to find objects in paragraphs and text
+boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
+its paragraphs, starting at one. You can save an object from a text box
+with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
 when available. `display` distinguishes an icon from a content preview.
@@ -1457,8 +1488,9 @@ litchi remove report.doc '/body/p[7]/ole[1]'
 Extraction never follows links. Removing an inline body object deletes
 its field and preview, including in a table cell such as
 `/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
-removed. A dump warns about omitted objects. Save attachments separately
-before replaying the document.
+removed. If a tracked change overlaps the object, accept or reject that
+change before removing the object. A dump warns about omitted objects.
+Save attachments separately before replaying the document.
 
 ## DOCX pictures
 
@@ -1671,7 +1703,25 @@ with `font.latin`, `font.ea` (East Asian) and `font.cs` (complex script).
 Likewise, `bold.cs`, `italic.cs` and `size.cs` override `bold`, `italic` and
 `size` for complex scripts. The specific setting wins in either order.
 
-## DOCX block content controls
+## DOCX content controls
+
+Use `add` with `--type sdt` on a paragraph to append a control. To wrap
+existing text, use a run path or give a paragraph and a unique, case-sensitive
+`find` value. A match can span adjacent text runs. Their formatting stays
+with the text. Select plain runs outside field results, links, revision
+wrappers and other controls.
+
+```sh
+litchi add report.docx '/body/p[1]' --type sdt --prop type=text --prop text=Draft
+litchi add report.docx '/body/p[2]/r[1]' --type sdt --prop type=date --prop format=yyyy-MM-dd
+litchi add report.docx '/body/p[3]' --type sdt --prop type=dropdown --prop find=Blue --prop items=Blue,Red
+litchi add report.docx '/body/p[4]' --type sdt --prop type=checkbox --prop find=Approved --prop checked=true
+```
+
+A checkbox keeps the selected label and puts the box before it. If the
+selection already contains a single ☒ or ☐, the control uses that symbol
+and sets it to the requested state. Read the resulting inline control at
+`/body/p[N]/sdt[M]`. The runs outside it keep their order.
 
 Read `/body/sdt[N]` to inspect the displayed text, control type, lock,
 placeholder state and, where applicable, choices, stored selection, date
@@ -1755,21 +1805,27 @@ you set it. Dumps warn when a value cannot be replayed.
 
 ## Tracked changes in RTF documents
 
-Use `query revision` to list tracked runs in source order across body
-paragraphs, table cells, headers, footers, footnotes and endnotes.
+Use `query revision` to list changes in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes. This
+includes hyperlink labels, field results, text boxes and equations.
 `get /revision[1]` shows the first change, including deleted text and
 the author and local date and time when available. The `type` is
-`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+`ins`, `del`, `moveFrom`, `moveTo` or `format`. A paragraph formatting
+change or row end can have empty `text`.
 
 Set `action=accept` or `action=reject` on one path or on `/revision`
-to review all runs. Selecting either end of a named move reviews both
-ends. Rejecting a character formatting change restores the saved
-properties. Discarding a tracked table row removes the row. Review
-overlapping changes and rows of inner tables in Word. Changes inside
-fields, links, equations and text boxes and changes of paragraph
-formatting are not listed and stay tracked. Reviewing `/revision` or a
-filter warns how many of these changes stay and where they are. Run the
-query again after editing because the remaining changes are renumbered.
+to review all changes. Selecting either end of a named move reviews
+both ends. Rejecting a formatting change restores the saved character
+or paragraph properties. Discarding a tracked label keeps the link.
+When the field itself is tracked, discarding it removes its result too.
+Discarding a tracked row removes the row, including in inner tables
+and tables with merged cells.
+
+Review overlapping changes or incomplete saved formatting in Word.
+A bulk or filtered review leaves such changes in links, fields, text
+boxes, equations and paragraph formatting as they are. It warns about
+them and about unlisted changes that remain, such as cell revisions. Run the query again after editing because the
+remaining changes are renumbered.
 
 ```sh
 litchi query draft.rtf revision
@@ -1811,6 +1867,23 @@ the label uses a named font or the document has a stylesheet, theme or
 language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
+
+## Embedded and linked objects in RTF documents
+
+Use `/ole[N]` to address objects in source order across the body, table cells,
+headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
+application and `linked` for an external reference.
+
+```sh
+litchi query report.rtf ole
+litchi get report.rtf 'ole[linked=false]' --save attachments
+litchi remove report.rtf '/ole[1]'
+```
+
+Extraction keeps a packaged file's name when available and never follows a
+link. `fileSize` reports the size of the packaged file or a known native
+data stream in bytes. Removing an object also removes its cached
+preview. Dumps warn when they omit objects.
 
 ## Hyperlinks in RTF documents
 
