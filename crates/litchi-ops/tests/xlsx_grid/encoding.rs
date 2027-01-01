@@ -15,7 +15,7 @@ fn utf16_hyperlinks_use_the_sheet_relationships_and_replay() {
         .to_bytes()
         .unwrap();
     for (encoding, encode, mark) in [
-        ("UTF-16LE", u16::to_le_bytes as fn(u16) -> [u8; 2], true),
+        ("UTF-16LE", u16::to_le_bytes, true),
         ("UTF-16BE", u16::to_be_bytes, false),
     ] {
         let mut input = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
