@@ -272,11 +272,7 @@ impl ChartValue {
         let summary = match cached {
             Some(summary) => summary,
             None => {
-                let result = match docx.owner() {
-                    DocxOwner::Eager(package) => package.chart_xml(id).map_err(Error::from),
-                    DocxOwner::Source(package) => package.chart_xml(id).map_err(Error::from),
-                };
-                let xml = docx.owner().finish(result)?;
+                let xml = docx.chart_xml(id)?;
                 let summary = xml
                     .map(|xml| Summary::read(&xml).map(Arc::new))
                     .transpose()?;
@@ -554,12 +550,16 @@ impl Node<'_> {
         }
     }
 
+    pub(crate) fn chart_xml(&self) -> Result<Option<Vec<u8>>> {
+        let Value::Chart(chart) = &self.value else {
+            return Ok(None);
+        };
+        self.docx.chart_xml(chart.chart.relationship_id())
+    }
+
     fn dump_chart(&self, frame: &InlineChart) -> Option<shared::dump::Embedded> {
         let id = frame.relationship_id();
-        let xml = match self.docx.owner() {
-            DocxOwner::Eager(p) => p.chart_xml(id).ok()??,
-            DocxOwner::Source(p) => p.chart_xml(id).ok()??,
-        };
+        let xml = self.docx.chart_xml(id).ok()??;
         let mut props = Props::new();
         for (key, text) in [("name", frame.name()), ("alt", frame.description())] {
             if !text.is_empty() {
@@ -579,6 +579,14 @@ impl Node<'_> {
 }
 
 impl Docx {
+    fn chart_xml(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let result = match self.owner() {
+            DocxOwner::Eager(p) => p.chart_xml(id),
+            DocxOwner::Source(p) => p.chart_xml(id),
+        };
+        self.owner().finish(result.map_err(Error::from))
+    }
+
     fn chart_has_theme(&self) -> Result<bool> {
         Ok(match self.owner() {
             DocxOwner::Eager(p) => shared::has_theme(p.opc_package()),
@@ -784,12 +792,13 @@ impl Docx {
         let WorkEdit::Eager(eager) = &mut work else {
             return Err(refusal("charts need the owning package editor"));
         };
+        let mut changed = false;
         if size.0.is_some() || size.1.is_some() {
             let extent = (
                 size.0.unwrap_or(chart.chart.width_emu()),
                 size.1.unwrap_or(chart.chart.height_emu()),
             );
-            eager
+            changed = eager
                 .set_chart_extent_at(&paragraph, ordinal, extent)
                 .map_err(Error::from)?;
         }
@@ -831,9 +840,12 @@ impl Docx {
                 },
                 _ => None,
             };
-            eager
+            changed |= eager
                 .set_chart(id, edited.xml, workbook)
                 .map_err(Error::from)?;
+        }
+        if changed && chart.chart.is_extended() {
+            shared::defaults::preview(&eager.element_xml(&paragraph)?, id, FileFormat::Docx);
         }
         work.commit(self)
     }

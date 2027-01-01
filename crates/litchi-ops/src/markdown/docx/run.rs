@@ -148,6 +148,17 @@ pub(super) fn project_run<'p>(
                     push_text(&mut pieces, &text);
                 },
                 RunChild::Unmodeled => {
+                    if let Some(image) = chart_preview(child.xml_bytes(), package) {
+                        has_object = true;
+                        pieces.push(RunPiece::Image(Box::new(
+                            if package.images.export.is_some() {
+                                resolved_image(&image, package)
+                            } else {
+                                package_image(&image, package)?
+                            },
+                        )));
+                        continue;
+                    }
                     if let Some(text) = child.shape_text()? {
                         needs_pieces = true;
                         if text.is_empty() {
@@ -253,6 +264,39 @@ fn run_child(xml: &[u8]) -> RunChild {
         }),
         _ => RunChild::Unmodeled,
     }
+}
+
+/// The picture Office stores beside a waterfall, treemap or similar chart.
+/// The visible document holds the chart only, so look in the original part.
+fn chart_preview(
+    drawing: &[u8],
+    package: &PackageContext<'_, '_>,
+) -> Option<litchi_docx::image::InlineImage> {
+    use quick_xml::events::Event;
+    memchr::memmem::find(drawing, b"/chartex")?;
+    let mut reader = quick_xml::Reader::from_reader(drawing);
+    let id = loop {
+        match reader.read_event().ok()? {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == b"chart" => {
+                let id = tag
+                    .attributes()
+                    .flatten()
+                    .find(|a| a.key.local_name().as_ref() == b"id")?;
+                break std::str::from_utf8(&id.value).ok()?.to_owned();
+            },
+            Event::Eof => return None,
+            _ => {},
+        }
+    };
+    let part = package.opc.main_document_part().ok()?;
+    let found = litchi_drawingml::chart::chartex::frame::preview(part.blob(), &id)?;
+    Some(litchi_docx::image::InlineImage::new(
+        found.relationship,
+        0,
+        0,
+        found.description,
+        found.name,
+    ))
 }
 
 /// The qualified name of the element `xml` starts with.
