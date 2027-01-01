@@ -332,6 +332,7 @@ fn classify<'s, 'f, N: Navigate<'f>>(
     };
     let select = if !path.raw
         && (N::FORMAT == litchi_core::FileFormat::Docx
+            || N::FORMAT == litchi_core::FileFormat::Odt && rule.name == "revision"
             || N::FORMAT == litchi_core::FileFormat::Rtf
                 && matches!(rule.name, "revision" | "permStart"))
     {

@@ -3920,6 +3920,7 @@ fn removal_candidate(
         workbook,
         &modeled_parts,
         &dropped_tables,
+        &removed,
         charts_only,
         &mut names,
     )?;
@@ -3941,9 +3942,8 @@ fn removal_candidate(
         let snapshot = workbook.cell_values(ordinal.get())?;
         for cell in snapshot.cells() {
             if let Some(formula) = cell.formula() {
-                if charts_only
-                    && formula.tokens().first() == Some(&crate::formula::ptg_types::PTG_EXP)
-                {
+                // PtgExp only points to a local definition, checked once above.
+                if formula.tokens().first() == Some(&crate::formula::ptg_types::PTG_EXP) {
                     continue;
                 }
                 let tokens = Parser::with_extra(
@@ -4297,6 +4297,7 @@ fn reject_surviving_binary_sheet_dependencies(
     workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     dropped_tables: &HashSet<u32>,
+    removed: &[bool],
     charts_only: bool,
     names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
@@ -4335,13 +4336,22 @@ fn reject_surviving_binary_sheet_dependencies(
                     )?;
                 },
                 kind::ARR_FMLA | kind::SHR_FMLA => {
-                    let what = if record.kind() == kind::ARR_FMLA {
-                        "array formula"
-                    } else {
-                        "shared formula"
-                    };
-                    blocked.record(part.partname(), what);
-                    break;
+                    if let Err(error) =
+                        children::check_template(workbook, &record, removed, dropped_tables, names)
+                    {
+                        // Unresolved sheet indexes need the owning tab. Keep
+                        // the specific reason for other formula failures.
+                        if !matches!(error, Error::InvalidFormula(_)) {
+                            return Err(error);
+                        }
+                        let what = if record.kind() == kind::ARR_FMLA {
+                            "array formula"
+                        } else {
+                            "shared formula"
+                        };
+                        blocked.record(part.partname(), what);
+                        break;
+                    }
                 },
                 kind::FRT_BEGIN | kind::AC_BEGIN => {
                     return Err(Error::refused(
