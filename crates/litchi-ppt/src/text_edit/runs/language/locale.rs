@@ -15,14 +15,14 @@ impl TextLanguage {
             .map(|&(id, _)| Self(id))
     }
 
-    pub(super) fn tag(id: u16) -> Option<&'static str> {
+    pub(crate) fn tag(id: u16) -> Option<&'static str> {
         LANGUAGES
             .binary_search_by_key(&id, |&(lcid, _)| lcid)
             .ok()
             .map(|i| LANGUAGES[i].1)
     }
 
-    pub(super) const fn id(self) -> u16 {
+    pub(crate) const fn id(self) -> u16 {
         self.0
     }
 }

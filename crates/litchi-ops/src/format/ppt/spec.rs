@@ -1287,7 +1287,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "tc",
             &["cell", "tc"],
             &[Kind::Row],
-            &[],
+            &[Kind::Paragraph],
             &[],
             &["/slide[N]/table[N]/tr[N]/tc[N]"],
             CELL_PROPS,
@@ -1345,10 +1345,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             Kind::Paragraph,
             "paragraph",
             &["p", "paragraph"],
-            &[Kind::Shape, Kind::Placeholder],
+            &[Kind::Shape, Kind::Placeholder, Kind::Cell],
             &[Kind::Run, Kind::LineBreak],
             &[],
-            &["/slide[N]/shape[N]/paragraph[N]"],
+            &[
+                "/slide[N]/shape[N]/paragraph[N]",
+                "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
+                "/slide[N]/group[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
+            ],
             PARAGRAPH_PROPS,
         ),
         element(
@@ -1358,7 +1362,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             &[Kind::Hyperlink],
             &[],
-            &["/slide[N]/shape[N]/paragraph[N]/run[N]"],
+            &[
+                "/slide[N]/shape[N]/paragraph[N]/run[N]",
+                "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]/run[N]",
+                "/slide[N]/group[N]/table[N]/tr[N]/tc[N]/paragraph[N]/run[N]",
+            ],
             RUN_PROPS,
         ),
         element(
@@ -2032,8 +2040,13 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
     entries
 }
 
-pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(slide_write_entries(), []);
+pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 1> = {
+    let entries = slide_write_entries();
+    crate::registry::Table::new(
+        entries,
+        [crate::registry::Alias::of(&entries, "master", "masterId")],
+    )
+};
 pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
 
 /// Setter key of the text-only notes and paragraph registries.

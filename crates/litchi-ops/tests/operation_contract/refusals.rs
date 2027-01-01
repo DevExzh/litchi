@@ -181,15 +181,10 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             .map(drop),
         ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "slide-duplication") => insert(
-            &fixture("poi/test-data/slideshow/WithComments.ppt"),
+            &fixture("govdocs1/ppt/123307.ppt"),
             "/",
             element,
             &["duplicateFrom=1", "title=Copy"],
-        ),
-        ("set", "layout-inheritance") => change(
-            &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
-            s,
-            &["masterId=2147483678"],
         ),
         ("set", "shared-text-ruler") => {
             let a = add(
