@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In DOCX, swap tables with comments or note references and track paragraph and table transfers between stories. Replacing story text releases unused pictures, and mixed note queries skip unrelated blocks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
 - In ODT and FODT, use `formfield` and `sdt` paths to read, fill, rename and remove Writer form fields and inline content controls.
