@@ -316,3 +316,39 @@ fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
         assert_eq!(prop(&split, last, "fill").as_deref(), Some("#0000FF"));
     }
 }
+
+#[test]
+fn split_from_a_covered_cell_preserves_every_cells_text() {
+    use litchi_ops::BatchMode;
+    let corner = "/slide[1]/table[1]/tr[2]/tc[2]";
+    let source = marked([ANCHOR, r#"hMerge="1""#, r#"vMerge="1""#, BOTH]);
+    let original = source.to_bytes().unwrap();
+    for keys in [
+        [("colspan", "1"), ("rowspan", "1")],
+        [("rowspan", "1"), ("colspan", "1")],
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(corner.into());
+        item.props = Some(Props::from_wire(keys));
+        let split = source.apply(&item).unwrap();
+        let bytes = split.file().to_bytes().unwrap();
+        assert_eq!(text(split.file(), FIRST), "a1");
+        assert_eq!(text(split.file(), corner), "b2");
+        assert_eq!(prop(split.file(), FIRST, "rowspan"), None);
+        assert_eq!(prop(split.file(), FIRST, "colspan"), None);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = source.batch([item.clone(), item.clone()], mode).unwrap();
+            assert!(batch.file().to_bytes().unwrap() == bytes);
+            assert!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == original
+            );
+        }
+    }
+}

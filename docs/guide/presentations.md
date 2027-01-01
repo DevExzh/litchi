@@ -1302,8 +1302,8 @@ To merge a rectangle, set `colspan` (also `gridSpan`) and `rowspan` on its
 top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
 The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
-the first. Setting one span preserves the other. Set both spans to 1 to
-split the rectangle. PowerPoint displays the top-left cell. Formatting a
+the first. Setting one span preserves the other. Set both spans to 1 on any
+cell in the rectangle to split it. PowerPoint displays the top-left cell. Formatting a
 covered cell changes that visible cell. Reads also show the visible format
 except for borders, which describe each physical edge. To replace the
 visible text, address the top-left cell directly. Each covered cell
