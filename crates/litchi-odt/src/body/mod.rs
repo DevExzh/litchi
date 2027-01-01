@@ -32,6 +32,8 @@
 //! # }
 //! ```
 
+#[doc(hidden)]
+pub use edit::controls;
 mod edit;
 mod fields;
 mod index;
@@ -44,6 +46,7 @@ mod names;
 mod numbering;
 pub mod parts;
 mod properties;
+mod revisions;
 mod size;
 mod text;
 pub(crate) mod xml;
@@ -217,7 +220,11 @@ pub struct Tree {
     rebound_prefixes: std::sync::OnceLock<bool>,
     comments: std::sync::OnceLock<Box<edit::comment::Index>>,
     comment_runs: edit::comment::RunIndex,
+    controls: Vec<controls::Source>,
+    control_values: std::sync::OnceLock<Vec<controls::Control>>,
     comment_ends: Vec<(u32, Range<u32>)>,
+    revisions: Option<Box<revisions::Index>>,
+    story_changes: bool,
     indexes: Vec<Range<u32>>,
     contents: Vec<u32>,
     links: std::sync::OnceLock<links::Bindings>,

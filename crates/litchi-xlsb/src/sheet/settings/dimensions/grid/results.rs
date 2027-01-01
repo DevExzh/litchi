@@ -13,6 +13,7 @@ mod what_if;
 use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
 use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
 use crate::cell_values::CellError;
+use crate::cell_values::scalar_sst::is_unsupported_cell_family;
 use crate::formula::{BinaryOperator, Parser, TableColumns, TableRowType, Token, ptg_types};
 use crate::package::formula::SupportingLink;
 use crate::sheet::settings::table::references::formulas;
@@ -72,11 +73,6 @@ pub(super) struct Effects {
 }
 
 impl Shift<'_> {
-    #[cold]
-    pub(super) fn unknown_result(&self, cell: ResultCell) -> Error {
-        result_error(&self.context.worksheet_names, self.former(cell), false)
-    }
-
     /// Where a cell was before the edit.
     fn former(&self, (sheet, mut row, mut column): ResultCell) -> ResultCell {
         let line = if self.rows { &mut row } else { &mut column };
@@ -138,26 +134,31 @@ impl Shift<'_> {
                 break;
             }
         }
-        let marked = &mut effects.marked;
-        self.collect(edit.staged.blob(book)?, usize::MAX, &mut graph, marked)?;
+        self.collect(edit.staged.blob(book)?, usize::MAX, &mut graph, effects)?;
         for (uri, sheet) in sheets {
-            self.collect(edit.staged.blob(uri)?, *sheet, &mut graph, marked)?;
+            self.collect(edit.staged.blob(uri)?, *sheet, &mut graph, effects)?;
         }
         graph.spread(effects);
         let mut pending = Effects::default();
         for node in &graph.nodes {
-            if node.dirty {
-                match node.target {
-                    Target::Group(cell) => return Err(self.unknown_result(cell)),
-                    Target::Table((s, r, c)) => {
-                        pending.cells.insert(pack(s, r, c));
-                    },
-                    _ => {},
-                }
+            if node.dirty
+                && let Target::Block((s, r, c)) = node.target
+            {
+                pending.cells.insert(pack(s, r, c));
             }
         }
         if !pending.cells.is_empty() {
-            edit.discard_tables(pending, effects)?;
+            edit.discard_blocks(pending, effects)?;
+        }
+        if graph.opaque && !effects.cells.is_empty() {
+            // The values of reserved cell records are unknown here, so a
+            // calculation would read them as empty cells. Leave every
+            // affected formula to Excel.
+            edit.outdated = self.outdated(Effects {
+                cells: std::mem::take(&mut effects.cells),
+                ..Effects::default()
+            });
+            edit.write_results(None)?;
         }
         Ok(())
     }
@@ -167,12 +168,14 @@ impl Shift<'_> {
         data: &[u8],
         sheet: usize,
         graph: &mut Graph,
-        marked: &mut BTreeSet<u64>,
+        effects: &mut Effects,
     ) -> Result<()> {
         /// Bit fAlwaysCalc of GrbitFmla, [MS-XLSB] 2.5.97.3.
         const ALWAYS_CALC: u8 = 2;
         let mut row = 0;
         let mut names = 0;
+        let mut column = 0;
+        let mut shared = std::collections::HashMap::new();
         for record in Records::new(data, self.limits) {
             let r = record?;
             let (k, p) = (r.kind(), r.payload());
@@ -185,7 +188,7 @@ impl Shift<'_> {
                 kind::TABLE => {
                     let table = graph.what_if(sheet, p, self.limits)?;
                     let (r, c) = table.outputs.top_left();
-                    graph.reads_areas(Target::Table((sheet, r, c)), table.inputs);
+                    graph.reads_areas(Target::Block((sheet, r, c)), table.inputs);
                     continue;
                 },
                 kind::NAME => {
@@ -193,26 +196,53 @@ impl Shift<'_> {
                     names += 1;
                     Target::Name(names - 1)
                 },
-                kind::SHR_FMLA | kind::ARR_FMLA => Target::Group((sheet, get(p, 0)?, get(p, 8)?)),
+                // The preceding formula owns the definition, even if a
+                // shared range has a hole at its top left.
+                kind::SHR_FMLA => Target::Cell((sheet, row, column)),
+                kind::ARR_FMLA => Target::Block((sheet, row, column)),
                 kind::FMLA_NUM | kind::FMLA_STRING | kind::FMLA_BOOL | kind::FMLA_ERROR => {
-                    let column = get(p, 0)?;
+                    column = get(p, 0)?;
                     let flags = flags_at(k, p)?.and_then(|at| p.get(at));
                     if flags.is_some_and(|flags| flags & ALWAYS_CALC != 0) {
-                        marked.insert(pack(sheet, row, column));
+                        effects.marked.insert(pack(sheet, row, column));
                     }
                     Target::Cell((sheet, row, column))
                 },
-                _ => continue,
+                k => {
+                    graph.opaque |= is_unsupported_cell_family(k);
+                    continue;
+                },
             };
             let (areas, used) = (graph.areas.len(), graph.names.len());
+            if matches!(target, Target::Block(_)) {
+                // Include the anchor so a changed definition alone also
+                // invalidates the group, even with no remaining inputs.
+                graph.areas.push((sheet, sheet, [row, row, column, column]));
+            }
             let (mut all, mut text) = (false, false);
             for [tokens, extra] in formulas(k, p, self.limits)? {
-                let body = &p[tokens];
-                if body.is_empty() || body[0] == ptg_types::PTG_EXP {
+                let (mut body, mut extra) = (&p[tokens], &p[extra]);
+                if body.is_empty() {
                     continue;
                 }
-                let parsed = Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)
-                    .parse_spanned()?;
+                // Resolve offsets at actual members. Treating a relative
+                // template as reading every cell erases unrelated caches.
+                if k == kind::SHR_FMLA {
+                    shared.insert((row, column), (body, extra));
+                } else if body[0] == ptg_types::PTG_EXP {
+                    let (r, c) = (get(body, 1)?, get(extra, 0)?);
+                    if effects.cells.contains(&pack(sheet, r, c)) {
+                        effects.cells.insert(pack(sheet, row, column));
+                        continue;
+                    }
+                    let Some(&definition) = shared.get(&(r, c)) else {
+                        continue;
+                    };
+                    (body, extra) = definition;
+                }
+                let parsed =
+                    Parser::with_base_cell_and_extra(body, extra, row, column, self.limits)
+                        .parse_spanned()?;
                 for (i, (token, _)) in parsed.iter().enumerate() {
                     all |= Self::stretches(&parsed[..=i])
                         || match self.named_sheet(&parsed[..=i]) {
@@ -338,8 +368,8 @@ impl Shift<'_> {
             | Token::PivotName(_) => return true,
             _ => return false,
         };
-        // An offset from the cell that uses the name or belongs to the group.
-        if relative && matches!(k, kind::NAME | kind::SHR_FMLA) {
+        // An offset from the cell that uses the name.
+        if relative && k == kind::NAME {
             return true;
         }
         let (a, b) = match sheet {
@@ -372,8 +402,7 @@ impl Shift<'_> {
 
 enum Target {
     Cell(ResultCell),
-    Group(ResultCell),
-    Table(ResultCell),
+    Block(ResultCell),
     Name(usize),
 }
 
@@ -396,6 +425,8 @@ struct Graph {
     bounds: Vec<Option<(usize, usize, [u32; 4])>>,
     // Name, table, date or visibility changes need not edit a stored cell.
     other_inputs: bool,
+    // A worksheet has cell records whose values are not decoded.
+    opaque: bool,
     // Keep visibility separate from value changes. SUM and SUBTOTAL
     // may read the same name but only one observes hidden rows.
     hidden_names: Vec<bool>,
@@ -470,7 +501,7 @@ impl Graph {
                     Target::Cell((s, r, c)) => {
                         cells.insert(pack(s, r, c));
                     },
-                    Target::Group(_) | Target::Table(_) => {},
+                    Target::Block(_) => {},
                 }
             }
             if !changed {
