@@ -3489,7 +3489,7 @@ pub mod chart {
     pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
 
     /// `chartType` (string), scoped to the `chart` element.
-    /// Declared by docx, odc, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odc, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
 
     /// `chartareafill` (string), scoped to the `chart` element.
