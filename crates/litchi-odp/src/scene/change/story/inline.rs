@@ -31,7 +31,7 @@ impl Inline {
     fn notice(&self) -> Option<&'static str> {
         Some(match self.kind {
             InlineKind::Link => "Text replacement removed an ODP hyperlink (text:a).",
-            InlineKind::Field => "Text replacement removed a computed ODP field.",
+            InlineKind::Field(i) => super::super::TEXT_FIELDS[usize::from(i)].1,
             InlineKind::Note => "Text replacement removed an ODP note (text:note).",
             InlineKind::Other => return None,
         })
@@ -76,7 +76,7 @@ impl Paragraph {
             .partition_point(|o| o.source.start < run.range.start);
         self.objects
             .get(i)
-            .filter(|o| o.kind == InlineKind::Field && o.source.end <= run.range.end)
+            .filter(|o| matches!(o.kind, InlineKind::Field(_)) && o.source.end <= run.range.end)
     }
 
     /// Whether a replacement needs the inline source index.
@@ -89,19 +89,14 @@ impl Paragraph {
     /// An unknown element cannot be removed as ordinary text.
     #[doc(hidden)]
     pub fn check_inline(&self, text: Option<&str>, notices: &mut Vec<&'static str>) -> bool {
-        control_notices(&self.text, text.unwrap_or_default(), notices);
-        let Some(text) = text else {
-            for o in &self.objects {
-                let Some(message) = o.notice() else {
-                    return false;
-                };
-                if !notices.contains(&message) {
-                    notices.push(message)
-                }
+        let edits = text.map(|t| self.differences(t)).unwrap_or_default();
+        if text.is_none() {
+            control_notices(&self.text, "", notices);
+        } else {
+            for (r, _) in &edits {
+                control_notices(&self.text[r.clone()], "", notices);
             }
-            return true;
-        };
-        let edits = self.differences(text);
+        }
         let mut rest = edits.as_slice();
         for object in &self.objects {
             while rest
@@ -110,7 +105,7 @@ impl Paragraph {
             {
                 rest = &rest[1..];
             }
-            if rest.first().is_some_and(|(r, _)| object.covered(r)) {
+            if text.is_none() || rest.first().is_some_and(|(r, _)| object.covered(r)) {
                 let Some(message) = object.notice() else {
                     return false;
                 };
@@ -371,17 +366,12 @@ impl Planner<'_> {
             matches.iter().cloned().map(|r| (r, text)).collect()
         };
         let old = p.text();
-        if matches.is_empty() {
-            control_notices(old, text, &mut self.removed_inline);
-        }
         let mut prev = 0;
         for (r, _) in &edits {
             if prev > r.start || old.get(r.clone()).is_none() {
                 return Err(invalid("invalid ODP text selection"));
             }
-            if !matches.is_empty() {
-                control_notices(&old[r.clone()], "", &mut self.removed_inline);
-            }
+            control_notices(&old[r.clone()], "", &mut self.removed_inline);
             prev = r.end;
         }
         let prefix = self.inline_prefix(&p.start_tag)?;

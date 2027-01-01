@@ -92,7 +92,7 @@ fn surrounding_text_keeps_fields_links_notes_and_controls() {
 #[test]
 fn a_covered_object_is_removed_and_named_on_the_right_item() {
     for (object, display, warning) in [
-        (FIELD, "1", "field"),
+        (FIELD, "1", "text:page-number"),
         (LINK, "Site", "hyperlink"),
         (NOTE, "", "note"),
         ("<text:tab/>", "\t", "tab"),
@@ -181,7 +181,7 @@ fn replacing_the_copy_keeps_the_original_and_applies_the_overrides() {
 #[test]
 fn a_run_replacement_reports_the_control_or_computed_field_it_covers() {
     for (body, warning) in [
-        (FIELD, "field"),
+        (FIELD, "text:page-number"),
         ("a<text:tab/>b", "tab"),
         ("c<text:line-break/>d", "line break"),
     ] {

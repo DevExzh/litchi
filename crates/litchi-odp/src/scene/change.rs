@@ -69,8 +69,15 @@ impl ObjectRef {
     }
 }
 
-/// The field elements [`Change::SetFieldText`] rewrites.
-pub(super) const TEXT_FIELDS: [&str; 16] = [
+// The scanner, field refresh and replacement notices share the field names.
+macro_rules! text_fields {
+    ($($name:literal),* $(,)?) => {
+        pub(super) static TEXT_FIELDS: &[(&str, &str)] = &[
+            $(($name, concat!("Text replacement removed the ODP field text:", $name, "."))),*
+        ];
+    };
+}
+text_fields!(
     "page-number",
     "page-count",
     "date",
@@ -87,7 +94,7 @@ pub(super) const TEXT_FIELDS: [&str; 16] = [
     "modification-date",
     "modification-time",
     "file-name",
-];
+);
 
 /// A story: an object's text, or one table cell's text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -726,7 +733,7 @@ impl<'a> Planner<'a> {
         };
         let name = StartTag::parse(&self.xml[element.start..tag_end])?.name;
         let local = name.rsplit(':').next().unwrap_or(name);
-        if !TEXT_FIELDS.contains(&local) {
+        if !TEXT_FIELDS.iter().any(|(name, _)| *name == local) {
             return Err(unsupported(
                 "this ODP field run holds no displayed text to refresh",
             ));
