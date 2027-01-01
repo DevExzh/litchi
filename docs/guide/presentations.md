@@ -774,6 +774,13 @@ keeps its text, author, initials, valid date and position. PowerPoint 2024
 ignores ODP comments and drops them on save. Check the dump warnings for
 omitted formatting, unsupported roles and content beyond replay limits.
 
+## Reading ODP charts
+
+Use `get` on a path such as `/slide[1]/chart[1]` or `query` for `chart`.
+For an embedded chart, `chartType` uses the same names as in ODT, including
+`column` for vertical bars, `bar` for horizontal bars, `pie` and `doughnut`.
+Each series keeps its own ODF class in `chartType`.
+
 ## Accessible text in ODP and FODP
 
 Set `title` and `description` on a shape, group, connector, chart or embedded
@@ -908,6 +915,11 @@ group itself can prevent replay of the group.
 
 To reorder existing drawings, set `zorder` on shapes and connectors or
 move a drawing before or after another drawing on the slide.
+
+Removing a drawing or slide from an ODP file also removes its embedded
+documents, preview images, pictures and media when the last reference goes
+away. A preview and its document can be shared independently. Resources
+stay in the file when their ownership is uncertain.
 
 ## Rotation and mirroring in ODP and FODP
 

@@ -196,9 +196,11 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
-In a DOCX body paragraph, replacing plain text around an inline equation
-keeps the equation in place. To preserve a field result or a content
-control's displayed value, set the surrounding runs separately. With
+When you replace text in a DOCX paragraph, unchanged words at either end
+stay on their side of an inline equation, picture, note or comment reference.
+For example, adding “and ” to “where¹ is a number” leaves the note after
+“where”. To preserve a field result or a content control's displayed value,
+set the surrounding runs separately. With
 `--unsupported warn`, a blocked paragraph text change leaves those runs
 alone and other supported properties still apply.
 
@@ -208,6 +210,9 @@ in a tracked insertion keeps it in that insertion, with the same author.
 Rejecting the insertion removes the added run too. When the anchor is a
 direct run, `--after` puts the new run, field, picture, link or inline equation
 before any control, revision or range marker that follows it.
+For a MathType or Equation Editor object in its own run, you can also
+anchor a new run with `--before '/body/p[1]/equation[1]'` or
+`--after '/body/p[1]/equation[1]'` when adding to `/body/p[1]`.
 
 When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
@@ -617,6 +622,12 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
+Removing a single paragraph from the main document, including a paragraph
+in a table cell or block control, shortens bookmarks and editing permissions
+to the surviving text. Removing the last paragraph in a range removes the range.
+A comment stays on the remaining text when you delete its start. Deleting
+the paragraph with the comment reference also deletes the comment.
+
 Removing a body paragraph, run, table or row also removes pictures,
 charts and embedded files that lose their last reference. Content that
 holds a footnote or endnote reference cannot be removed this way. Remove
@@ -626,8 +637,10 @@ keeping its paragraph, remove the picture directly, for example with
 `litchi remove draft.docx '/body/p[3]/picture[1]'`.
 
 While a deletion is pending, the package keeps its pictures and notes so
-you can reject it. Accepting the deletion removes pictures and notes that
-lose their last reference. Converting a DOCX to binary DOC keeps pending
+you can reject it. Accepting the deletion removes VML shapes and releases
+pictures, embedded objects and notes that lose their last reference.
+A bookmark that crosses the deletion still marks the surviving text.
+Converting a DOCX to binary DOC keeps pending
 deletions of text in the body and its tables as tracked deletions. Deleted
 table rows, pictures and notes, and deleted text in headers, footers, notes
 and comments, are left out with a warning. Review pending table edits before

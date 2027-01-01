@@ -226,7 +226,7 @@ pub(super) fn read_slide(
     })
 }
 
-fn read_item(
+pub(super) fn read_item(
     source: &impl Objects,
     identifier: u64,
     wire: WireLimits,

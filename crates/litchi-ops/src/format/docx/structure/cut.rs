@@ -33,9 +33,12 @@ pub(super) struct Boundary {
     before: Vec<u8>,
     after: Vec<u8>,
     temporary: usize,
+    // No paste follows a deletion. The reference owns the comment entry.
+    removed_comments: Option<Vec<u32>>,
 }
 
 enum Slot {
+    Drop,
     At(usize),
     Outside(usize, bool),
     Tail(usize, usize),
@@ -86,7 +89,9 @@ impl Cut {
             Some((_, anchor)) => source.paste_boundary(anchor)?,
             None => None,
         };
-        let mut boundaries = Default::default();
+        let mut boundaries = [Boundary::default(), Boundary::default()];
+        let removing = second.is_none() && placement.is_none();
+        boundaries[0].removed_comments = removing.then(Vec::new);
         let Some(after) = cut(
             &source,
             &paths[..1 + usize::from(second.is_some())],
@@ -100,7 +105,7 @@ impl Cut {
         doc.edit_policy()?;
         let prepared = doc.publish_parts(
             (source.shared_xml()?, after),
-            1,
+            usize::from(!removing),
             false,
             Vec::new(),
             budget,
@@ -117,6 +122,28 @@ impl Cut {
                 )
             }),
         }))
+    }
+
+    // The native deletion still checks sections, fields, locked controls
+    // and the final paragraph of a table cell.
+    pub(super) fn remove(self, budget: usize) -> Result<Commit> {
+        let file = self.prepared.file();
+        let editor = file.edit_with_snapshot_budget(budget)?;
+        let [boundary, _] = self.boundaries;
+        let comments = boundary.removed_comments.unwrap_or_default();
+        let mut edit = if comments.is_empty() {
+            WorkEdit::from(editor)?
+        } else {
+            WorkEdit::from(file.eager_editor(editor)?)?
+        };
+        if let WorkEdit::Eager(eager) = &mut edit {
+            for id in comments {
+                eager.remove_comment(id)?;
+            }
+        }
+        edit.remove_element_at(&self.paths[0])?;
+        let removed = edit.commit(file)?;
+        self.prepared.with_overrides(removed)
     }
 
     // The native move validates a complete pair inside its block. Move the
@@ -432,6 +459,7 @@ fn cut(
             }
         }
     }
+    let removed_comments = &mut boundaries[0].removed_comments;
     let mut moves = Vec::new();
     for (key, marks) in &marks {
         let [start, end, reference] = &marks.nodes;
@@ -442,7 +470,9 @@ fn cut(
         let (left, right) = (owner(start), owner(end));
         if left.is_some()
             && left == right
-            && (!key.starts_with("comment ") || owner(reference) == left)
+            && (!key.starts_with("comment ")
+                || (removed_comments.is_none() && owner(reference) == left)
+                || (removed_comments.is_some() && owner(reference).is_none()))
         {
             continue;
         }
@@ -467,13 +497,39 @@ fn cut(
                 && end.start >= s.start
                 && (end.start < s.end || end.start < edge.after)
         });
-        if left == right && whole.is_none() {
+        // A control can keep both external markers around its replacement
+        // paragraph. Only shorten ranges with an endpoint in the deletion.
+        if left == right && (whole.is_none() || removed_comments.is_some() && left.is_none()) {
+            continue;
+        }
+        let comment = key.starts_with("comment ");
+        let shorten = key.starts_with("bookmark ") || key.starts_with("permission ") || comment;
+        if removed_comments.is_some() && !shorten {
             continue;
         }
         if start.end > end.start || marks.column || marks.duplicate {
             return Err(fail());
         }
-        let comment = key.starts_with("comment ");
+        // Word deletes a comment with its reference, even when the
+        // beginning of the highlighted text survives the deletion. A comment
+        // whose reference stays keeps its text.
+        if let Some(ids) = removed_comments
+            && let Some(id) = key.strip_prefix("comment ")
+            && owner(reference).is_some()
+            && let Some(reference) = reference
+        {
+            ids.push(id.parse().map_err(|_| fail())?);
+            for marker in [start, end, reference] {
+                moves.push((marker.clone(), Slot::Drop, Vec::new()));
+            }
+            continue;
+        }
+        if removed_comments.is_some() && whole.is_some() {
+            for marker in [start, end] {
+                moves.push((marker.clone(), Slot::Drop, Vec::new()));
+            }
+            continue;
+        }
         let mut move_to = |r: &Range<usize>, destination: Slot| -> Result<()> {
             let k = if r == start {
                 0
@@ -522,11 +578,18 @@ fn cut(
                     .ok_or_else(fail)?;
                 move_to(run, Slot::At(edge.tail))?;
             }
+        } else if removed_comments.is_some() {
+            if left.is_some() {
+                move_to(start, Slot::At(edges[0].following.unwrap_or(spans[0].end)))?;
+            } else {
+                // The preceding paragraph mark is still part of the range.
+                move_to(end, Slot::At(spans[0].start))?;
+            }
         } else if comment && (reference.is_none() || owner(reference) != right) {
             return Err(fail());
         } else if comment && right.is_some() {
             move_to(start, Slot::At(end.start))?;
-        } else if key.starts_with("bookmark ") || key.starts_with("permission ") || comment {
+        } else if shorten {
             if !comment
                 && let Some(slot) = slot
                 && left.is_some()
@@ -577,6 +640,7 @@ fn cut(
         let (range, destination, data) = &mut moves[i];
         edits.push((range.clone(), Vec::new()));
         match *destination {
+            Slot::Drop => {},
             Slot::Outside(k, true) => boundaries[k].before.append(data),
             Slot::Outside(k, false) => boundaries[k].after.append(data),
             Slot::Tail(k, at) => {

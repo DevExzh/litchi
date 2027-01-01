@@ -4124,46 +4124,8 @@ impl Edit {
                 .into());
             };
             let paragraph_start = checked_start(plan.range, "base paragraph")?;
-            let total_characters = after.chars().count();
-            let mut characters = after.char_indices();
-            let mut character_cursor = 0usize;
-            let mut byte_cursor = 0usize;
-            for (index, slot) in plan.owner.slots.iter().enumerate() {
-                let remaining =
-                    total_characters
-                        .checked_sub(character_cursor)
-                        .ok_or_else(|| {
-                            crate::Error::InvalidFormat(
-                                "paragraph text slot cursor exceeded authored text".into(),
-                            )
-                        })?;
-                let count = if index + 1 == plan.owner.slots.len() {
-                    remaining
-                } else {
-                    slot.characters.min(remaining)
-                };
-                let value_start = byte_cursor;
-                for _ in 0..count {
-                    let (_, character) = characters.next().ok_or_else(|| {
-                        crate::Error::InvalidFormat(
-                            "paragraph text slot is outside authored text".into(),
-                        )
-                    })?;
-                    byte_cursor =
-                        byte_cursor
-                            .checked_add(character.len_utf8())
-                            .ok_or(Error::Limit {
-                                kind: crate::document::LimitKind::ReplacementTextBytes,
-                                maximum: MAX_REPLACEMENT_TEXT_BYTES,
-                                observed: usize::MAX,
-                            })?;
-                }
-                character_cursor = character_cursor.checked_add(count).ok_or(Error::Limit {
-                    kind: crate::document::LimitKind::ReplacementTextCharacters,
-                    maximum: MAX_REPLACEMENT_TEXT_BYTES,
-                    observed: usize::MAX,
-                })?;
-                let value = &after[value_start..byte_cursor];
+            for (slot, value) in slot_values(&plan.owner, after) {
+                let Some(value) = value else { continue };
                 let fragment = try_run_content_fragment(&slot.prefix, &slot.local_name, value)?;
                 let start = paragraph_start.checked_add(slot.start).ok_or_else(|| {
                     crate::Error::InvalidFormat("paragraph text source range overflows".into())
@@ -8361,6 +8323,7 @@ impl Conformance {
 }
 
 struct TextOwner {
+    anchored: bool,
     slots: Vec<TextSlot>,
     text: String,
 }
@@ -11144,6 +11107,7 @@ fn scan_text_owner_with_policy(
     let mut root_depth = None;
     let mut run_depth = None;
     let mut slots = Vec::new();
+    let mut anchored = false;
     let mut open_text = None::<(usize, Vec<u8>, Vec<u8>)>;
     let mut open_symbol = None::<usize>;
     let mut text = String::new();
@@ -11196,6 +11160,7 @@ fn scan_text_owner_with_policy(
             Event::Start(element) => {
                 depth = depth.checked_add(1).ok_or(Refusal::ComplexContent)?;
                 if root_depth.is_some() && is_alternate_content_name(&namespace, element.name()) {
+                    anchored = true;
                     opaque = Some(depth);
                     continue;
                 }
@@ -11241,6 +11206,8 @@ fn scan_text_owner_with_policy(
                         open_symbol = Some(depth);
                     } else if is_structural_run_text(&namespace, element.name(), &fragment_prefix) {
                         return Err(Refusal::ComplexRun);
+                    } else if element.local_name().as_ref() != b"rPr" {
+                        anchored = true;
                     }
                 } else if root_depth.is_some_and(|root| depth == root + 1) {
                     if is_transaction_fragment_word_name(
@@ -11260,6 +11227,8 @@ fn scan_text_owner_with_policy(
                             ))
                     {
                         return Err(Refusal::ComplexContent);
+                    } else if element.local_name().as_ref() != b"pPr" {
+                        anchored = true;
                     }
                 } else if open_text.is_some() {
                     return Err(Refusal::ComplexRun);
@@ -11313,6 +11282,8 @@ fn scan_text_owner_with_policy(
                         slots.push(slot);
                     } else if is_structural_run_text(&namespace, element.name(), &fragment_prefix) {
                         return Err(Refusal::ComplexRun);
+                    } else if element.local_name().as_ref() != b"rPr" {
+                        anchored = true;
                     }
                 } else if root_depth.is_some_and(|root| child_depth == root + 1) {
                     if is_transaction_fragment_word_name(
@@ -11347,6 +11318,7 @@ fn scan_text_owner_with_policy(
                     {
                         return Err(Refusal::ComplexContent);
                     }
+                    anchored |= element.local_name().as_ref() != b"pPr";
                 }
             },
             Event::End(element) => {
@@ -11423,7 +11395,11 @@ fn scan_text_owner_with_policy(
     if slots.is_empty() {
         return Err(Refusal::ComplexRun);
     }
-    Ok(TextOwner { slots, text })
+    Ok(TextOwner {
+        slots,
+        text,
+        anchored,
+    })
 }
 
 /// Paragraph-level range markers carry identity but no visible text. They can
@@ -11581,8 +11557,9 @@ fn rewrite_text_owner(xml: &[u8], owner: &TextOwner, text: &str) -> Result<Vec<u
 }
 
 /// The part of `text` that each slot takes, or `None` for a slot that keeps
-/// its markup. Slots take as many characters as they hold now, and the last
-/// one takes the rest. A symbol keeps its markup where the new text has the
+/// its markup. With a retained object, reserve unchanged text on either
+/// side. Otherwise slots keep their character counts until the last one.
+/// A symbol keeps its markup where the new text has the
 /// same character in its place; otherwise it takes nothing, because its run
 /// may be formatted with the symbol font.
 fn slot_values<'a>(
@@ -11605,7 +11582,18 @@ fn slot_values<'a>(
         kept = index;
     }
     let mut rest = body;
+    let mut edges = (owner.anchored && slots.len() > 1)
+        .then(|| substitute::keep_unchanged_edges(&owner.text, text));
+    // A symbol may take more or less than its share, so count from the start.
+    let (mut shared, mut taken) = (0usize, 0usize);
     slots.iter().enumerate().map(move |(index, slot)| {
+        let count = match &mut edges {
+            Some(share) => {
+                shared += share(slot.characters);
+                shared.saturating_sub(taken)
+            },
+            None => slot.characters,
+        };
         if index >= kept {
             return (slot, None);
         }
@@ -11614,6 +11602,7 @@ fn slot_values<'a>(
                 && (index != last || after.is_empty())
             {
                 rest = after;
+                taken += 1;
                 return (slot, None);
             }
             if index != last {
@@ -11624,11 +11613,12 @@ fn slot_values<'a>(
             rest.len()
         } else {
             rest.char_indices()
-                .nth(slot.characters)
+                .nth(count)
                 .map_or(rest.len(), |(at, _)| at)
         };
         let (value, after) = rest.split_at(end);
         rest = after;
+        taken += count;
         (slot, Some(value))
     })
 }
