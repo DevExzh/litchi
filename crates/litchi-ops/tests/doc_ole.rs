@@ -293,7 +293,7 @@ fn text_box_objects_are_numbered_within_their_own_box() {
         assert_eq!(property(&file, path, "width"), width);
         assert!(annotated.contains(&format!("[{path}] Excel.Sheet.12")));
         let error = file.remove(path).unwrap_err();
-        assert!(error.message().contains("outside the DOC body"), "{error}");
+        assert!(error.message().contains("DOC text boxes"), "{error}");
     }
     let first = file.get("/body/textbox[1]").unwrap();
     assert_eq!(first.view().child_count().unwrap(), Some(2));
@@ -377,4 +377,142 @@ fn tracked_object_removal_identifies_the_overlapping_revision() {
         let undone = best.patch().inverse().apply(best.file()).unwrap();
         assert!(undone.to_bytes().unwrap() == BOXES);
     }
+}
+
+#[test]
+fn remove_story_objects_without_disturbing_the_table_or_header_text_box() {
+    const SOURCE: &[u8] = include_bytes!("../../../test-data/ole/doc/objects/graph.doc");
+    let paths = [
+        "/header[2]/p[1]/ole[1]",
+        "/footer[2]/p[1]/ole[1]",
+        "/footnote[1]/p[1]/ole[1]",
+        "/endnote[1]/p[1]/ole[1]",
+        "/comments/comment[1]/p[1]/ole[1]",
+    ];
+    let source = open_bytes(SOURCE.to_vec()).unwrap();
+    let mut file = source.clone();
+    for (i, path) in paths.iter().enumerate() {
+        assert_eq!(property(&file, path, "progId"), "MSGraph.Chart.8");
+        file = remove(&file, path);
+        assert!(file.get(*path).is_err());
+        let bytes = file.to_bytes().unwrap();
+        let ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+        assert_eq!(
+            ole.list_directory_entries(&["ObjectPool"]).unwrap().len(),
+            6 - i
+        );
+        assert_eq!(
+            property(
+                &file,
+                "/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]/chart[1]",
+                "title"
+            ),
+            "Territory sales"
+        );
+    }
+    let items = paths.map(|path| {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.into());
+        item
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = source.batch(&items, mode).unwrap();
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        assert!(batch.file().to_bytes().unwrap() == file.to_bytes().unwrap());
+        assert!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == SOURCE
+        );
+    }
+}
+
+#[test]
+fn a_header_object_whose_picture_holds_a_point_bookmark_is_removed() {
+    // Word marks the picture of most objects it makes with a hidden bookmark.
+    let plain = open_bytes(include_bytes!("../../../test-data/ole/doc/objects/graph.doc").to_vec())
+        .unwrap();
+    let marked = plain
+        .add(
+            "/body/p[1]",
+            NewNode::new(litchi_ops::ElementKind::Bookmark)
+                .prop(litchi_ops::keys::bookmark::NAME, "_1860262971"),
+        )
+        .unwrap();
+    let bytes = marked.file.to_bytes().unwrap();
+    let mut ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let long = |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+    let table = |index: usize| long(&word, 0x9A + 8 * index) as usize;
+    for entry in ole.list_streams() {
+        let names: Vec<_> = entry.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["1Table"] {
+            // The second header field character is the separator of the object.
+            let picture = long(&word, 0x4C) + long(&word, 0x50) + long(&data, table(17) + 4);
+            for bookmark in [22, 23] {
+                let at = table(bookmark);
+                data[at..at + 4].copy_from_slice(&picture.to_le_bytes());
+                data[at + 4..at + 8].copy_from_slice(&(picture + 200).to_le_bytes());
+            }
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    let source = open_bytes(out.into_inner()).unwrap();
+    let gone = remove(&source, "/header[2]/p[1]/ole[1]");
+    assert!(gone.get("/header[2]/p[1]/ole[1]").is_err());
+    assert_eq!(property(&gone, "/bookmark[1]", "name"), "_1860262971");
+}
+
+#[test]
+fn a_header_box_uses_its_own_story_for_extraction() {
+    let source = include_bytes!("../../../test-data/ole/doc/objects/graph.doc");
+    // Only this box's workbook differs, so another field cannot satisfy the check.
+    let mut writer = litchi_cfb::OleWriter::new();
+    let mut ole = litchi_cfb::OleFile::open_slice(source, Default::default()).unwrap();
+    let mut wanted = Vec::new();
+    for entry in ole.list_streams() {
+        let names: Vec<_> = entry.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["ObjectPool", "_1860262976", "Workbook"] {
+            let at = data
+                .windows(8)
+                .position(|w| w == 5.5f64.to_le_bytes())
+                .unwrap();
+            data[at..at + 8].copy_from_slice(&6.5f64.to_le_bytes());
+            wanted = data.clone();
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    let file = open_bytes(out.into_inner()).unwrap();
+    let path = "/header[2]/textbox[1]/ole[1]";
+    assert_eq!(property(&file, path, "progId"), "MSGraph.Chart.8");
+    assert!(file.get("/header[1]/textbox[1]").is_err());
+    assert!(file.get("/footer[2]/textbox[1]").is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.saved.len(), 7);
+    let saved = report.saved.iter().find(|p| p.node == path).unwrap();
+    let bytes = std::fs::read(&saved.path).unwrap();
+    let book = stream(&bytes, &["Workbook"]);
+    assert_eq!(book, wanted);
+    assert_eq!(
+        property(&file, &format!("{path}/chart[1]/series[1]"), "values"),
+        "6.5,3,7.25"
+    );
 }
