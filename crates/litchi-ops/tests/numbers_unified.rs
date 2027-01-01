@@ -2160,7 +2160,7 @@ fn extended_table(rows: i64, columns: i64) -> File {
 fn sparse_formula_tiles_refuse_before_publishing_any_cell() {
     use litchi_numbers::table::cells::DependencyKind::CellStorage;
     let options = litchi_ops::import::Options::csv().formulas(true);
-    let file = extended_table(257, 1);
+    let file = read("../synthetic/numbers/sparse-table.numbers");
     let before = file.to_bytes().unwrap();
     let last = "/sheet[1]/table[2]/A257";
     unsupported_dependency(file.import(last, b"=1", &options).unwrap_err(), CellStorage);

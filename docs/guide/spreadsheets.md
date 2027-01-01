@@ -193,6 +193,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Use `query` with `sheet > *` to list worksheet contents, including conditional
+formats (`cf`) and validation rules (`dataValidation`). For example, to change
+the threshold of a single comparison rule and remove the first validation
+from the same sheet, run
+
+```sh
+litchi query grades.fods 'sheet > *'
+litchi set grades.fods '/Grades/cf[1]' --prop value=5
+litchi remove grades.fods '/Grades/dataValidation[1]'
+```
+
+Removing a conditional format removes all its rules. Removing a validation
+keeps any bindings on other sheets. Use Calc to change a multi-rule format
+or a validation shared by several sheets. A dump warns when it skips these
+worksheet features.
+
 Use `/namedrange[Rate]` for a unique name or `/namedrange[2]` for the
 second definition when two sheets use the same name. Add a `namedrange`
 under `/` with `name=Rate` and a range such as `ref=Data!$B$2` or a formula
@@ -617,6 +633,20 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
 ## Editing sheets and formulas in XLSB
 
+To copy a worksheet within an XLSB workbook, use
+`litchi add book.xlsb / --type sheet --prop duplicateFrom=2 --prop name=Budget`.
+The number counts tabs from one, including chart sheets, before the new
+sheet is inserted. The source must be a worksheet. The copy goes at the
+end unless you give an insertion position.
+
+The copy keeps cells, formatting, formulas, local names, merges, validation
+rules, notes, drawings and charts. A workbook name that refers only to the
+source sheet becomes a local name on the copy unless a local definition
+already takes precedence. Ordinary tables receive new names and
+IDs. Use Excel to copy a worksheet with a VBA code name, linked tables,
+pivot reports or embedded objects. Turn off shared-workbook revision
+tracking before changing the tab order.
+
 For an array in C4:C7, select `/Sheet1/C4:C7` or a larger range containing
 all four cells. Use `clear=true` to keep cell formats or `remove` to delete
 the selected cells. An ordinary `formula` or `value` replaces the group
@@ -637,8 +667,9 @@ into individual formulas. Keep an array together and keep a what-if table
 with its headings. Change the table’s inputs before deleting their cells.
 When a worksheet table moves as a whole, references in calculated columns
 and totals follow the moved cells.
-If a row contains an unrecognized cell record, you can still remove cells
-in other rows when shared strings do not need to be renumbered.
+If a row contains an unrecognized cell record, you can still replace an
+existing ordinary number in the row or remove cells in other rows when
+shared strings do not need to be renumbered.
 
 Removing a defined name or clearing a print area updates references in
 calculated columns and totals. If a formula could refer to a name whose
@@ -651,8 +682,11 @@ keeps the chain. Adding, moving, swapping or removing a sheet discards it.
 A dump writes the cells individually and warns about array ranges and
 what-if tables that it cannot recreate.
 
-Moving or swapping sheets preserves VBA modules. To add or remove a sheet
-in a workbook with VBA, use Excel so it can update the sheet modules.
+Renaming, moving and swapping worksheets preserve their VBA code names.
+You can insert a blank worksheet or remove a worksheet without a code name
+while keeping the VBA project intact. To remove a worksheet with a VBA
+code name, use Excel so it can update the corresponding module. A dump
+warns that it leaves out the VBA project.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
@@ -668,8 +702,13 @@ a table backed by a query. Both standalone queries and table queries go
 with their sheet. Excel import connections go with the last query that
 uses them. Power Query connections and connections used by other tables
 or XML maps stay in the workbook.
-Use Excel for connections with cell parameters and tables that other
-formulas still use.
+Cell parameters in connections follow the referenced sheet. If the sheet
+is removed, a direct cell parameter keeps a deleted sheet reference.
+References to a removed table in cells, defined names and calculated
+columns become `#REF!`. Excel recalculates the results on opening.
+Remove cell parameters in Excel before deleting a Power Query's last output.
+Use Excel for complex parameter formulas and worksheet rules that refer
+to a removed table.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an

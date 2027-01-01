@@ -18,6 +18,7 @@ mod attributes;
 pub mod charts;
 mod content;
 pub mod drawing;
+mod flat;
 mod formula;
 mod geometry;
 pub mod layout;
@@ -1643,15 +1644,12 @@ pub(crate) fn remove_format(
     notice: &mut maps::Projection,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
-    let (_, container, formats) = format_spans(&xml, &spans, sheet)?;
-    let span = &spans[*formats
+    let (_, _, formats) = format_spans(&xml, &spans, sheet)?;
+    let rule = *formats
         .get(index)
-        .ok_or_else(|| invalid_error("ODS conditional format is missing"))?];
-    let range = match container {
-        Some(container) if formats.len() == 1 => spans[container].start..spans[container].end,
-        _ => span.start..span.end,
-    };
-    let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
+        .ok_or_else(|| invalid_error("ODS conditional format is missing"))?;
+    let range = content::rule_removal(&xml, &spans, rule);
+    let styles_used: Vec<String> = editor_styles(&xml, &spans, rule);
     let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
     if notice.skipped {
         drop_unused_styles(&bytes, &styles_used, max_output)
@@ -1986,6 +1984,14 @@ fn set_cell_attribute(
         let markup = run_markup(xml, spans, run, "table:number-rows-repeated", &parts)?;
         edits.push((span.start..span.end, markup.into_bytes()));
     }
+    // Split runs copy the source's indentation, which authored XML refuses.
+    for (_, markup) in &mut edits {
+        if !is_start_tag(markup) {
+            let text = String::from_utf8(std::mem::take(markup))
+                .map_err(|_| invalid_error("ODS cell markup is not UTF-8"))?;
+            *markup = layout::compact(text)?;
+        }
+    }
     Ok(edits)
 }
 
@@ -2318,11 +2324,7 @@ pub(crate) fn remove_validation(
         None,
     )?;
     if !used_elsewhere(&xml, &spans, table, &held.name) {
-        let removed = spans[definition]
-            .parent
-            .filter(|&parent| super::direct_children(&spans, parent).nth(1).is_none())
-            .unwrap_or(definition);
-        edits.push((spans[removed].start..spans[removed].end, Vec::new()));
+        edits.push((content::rule_removal(&xml, &spans, definition), Vec::new()));
     }
     splice_part(source, "content.xml", edits, max_output)
 }

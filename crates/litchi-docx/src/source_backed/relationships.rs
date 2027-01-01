@@ -5,6 +5,34 @@ use crate::image::link::{Story, target_of};
 use crate::object::{EmbeddedPart, embedded_target};
 
 impl Package {
+    /// Read direct inlines with the effective relationships of their story.
+    ///
+    /// # Errors
+    /// Returns an error for a missing part, malformed XML or a changed source.
+    #[doc(hidden)]
+    pub fn story_inlines(
+        &self,
+        story: Story<'_>,
+        paragraph: &crate::Paragraph,
+    ) -> Result<Vec<crate::Inline>> {
+        if matches!(story, Story::Main) {
+            return self.paragraph_inlines(paragraph);
+        }
+        self.check_source()?;
+        let result = self.with_main_relationships(|main| {
+            let name = story.related_part(main)?;
+            match &self.effective {
+                Some(topology) => {
+                    paragraph.inlines_with_relationships(topology.part(&name)?.rels())
+                },
+                None => paragraph
+                    .inlines_with_relationships(self.source_backed_package()?.part(&name)?.rels()),
+            }
+        });
+        self.check_source()?;
+        result
+    }
+
     /// The target of relationship `id` of the part that holds `story`: an
     /// address, or `#` and a bookmark name. `None` when it has no such
     /// relationship.

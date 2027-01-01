@@ -51,3 +51,24 @@ fn check_story(parent: &str, kind: &str) {
     let node = file.get(path.as_str()).unwrap();
     assert_eq!(node.view().text().unwrap().as_deref(), Some("Two"));
 }
+
+/// Give each positional hyperlink path in the capabilities a live first link.
+pub(super) fn with_links(file: &File) -> File {
+    let (file, source) = add(file, "/body", NewNode::wire("paragraph"));
+    let (mut file, _) = add(
+        &file,
+        &source,
+        NewNode::wire("hyperlink")
+            .prop(Key::wire("url"), "https://example.org")
+            .prop(Key::wire("text"), "site"),
+    );
+    for parent in ["/header[1]", "/footer[1]", "/footnote[1]", "/endnote[1]"] {
+        file = add(
+            &file,
+            parent,
+            NewNode::copy_from(&source).at(crate::Placement::Start),
+        )
+        .0;
+    }
+    file
+}

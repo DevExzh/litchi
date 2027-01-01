@@ -55,6 +55,7 @@ fn writer_charts_are_independently_addressable() {
     let path = "/body/chart[1]";
     assert_eq!(property(&doc, path, "name"), "Object1");
     assert_eq!(property(&doc, path, "seriesCount"), "3");
+    assert_eq!(property(&doc, path, "chartType"), "column");
     assert_eq!(property(&doc, path, "legend"), "right");
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("copy.odc");
@@ -97,6 +98,87 @@ fn charts(edit: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> File {
         archive.write_stored(&path, &bytes).unwrap();
     }
     open_bytes(archive.finish_to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn a_paragraph_edit_preserves_the_embedded_documents() {
+    use litchi_ops::{NewNode, Props};
+
+    let doc = charts(|path, bytes| match path {
+        "META-INF/manifest.xml" => String::from_utf8(bytes)
+            .unwrap()
+            .replace(
+                r#"manifest:full-path="Object 1/""#,
+                r#"manifest:full-path="Object 1/" manifest:version="1.3""#,
+            )
+            .into_bytes(),
+        _ => bytes,
+    });
+    let before = doc.to_bytes().unwrap();
+    let original = OwnedPackage::from_bytes(before.clone()).unwrap();
+    let props = Props::from_wire([("text", "After the objects")]);
+    let saved = doc
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .with_props(props.clone())
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    assert!(saved.text().unwrap().contains("After the objects"));
+    let after = OwnedPackage::from_bytes(saved.to_bytes().unwrap()).unwrap();
+    for part in original
+        .files()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.starts_with("Object"))
+    {
+        assert_eq!(
+            after.get_file(&part).unwrap(),
+            original.get_file(&part).unwrap(),
+            "{part}"
+        );
+    }
+    let manifest = String::from_utf8(after.get_file("META-INF/manifest.xml").unwrap()).unwrap();
+    assert!(manifest.contains(r#"manifest:full-path="Object 1/" manifest:version="1.3""#));
+
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("paragraph".into());
+    item.props = Some(props);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let batch = doc.batch_with([&item], &options).unwrap();
+        assert_eq!(batch.file().to_bytes().unwrap(), after.as_bytes());
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn bars_follow_the_plot_style_only() {
+    let doc = charts(|path, bytes| match path {
+        "Object 1/content.xml" | "Object 2/content.xml" => {
+            let swap = if path.starts_with("Object 1/") {
+                r#" xmlns:c="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" c:vertical="true""#
+            } else {
+                ""
+            };
+            let plot = r#"<style:style style:name="ch3" style:family="chart""#;
+            let extra: String = (0..260).map(|n| format!(r#" v:a{n}="0""#)).collect();
+            let parent = format!(
+                r#"<style:style xmlns:v="urn:vendor" style:name="parent" style:family="chart"{extra}><style:chart-properties chart:vertical="true"/></style:style>"#
+            );
+            String::from_utf8(bytes).unwrap()
+                .replace(&format!("{plot}><style:chart-properties "), &format!(r#"{parent}{plot} style:parent-style-name="parent"><style:chart-properties{swap} "#))
+                .into_bytes()
+        },
+        _ => bytes,
+    });
+    assert_eq!(property(&doc, "/body/chart[1]", "chartType"), "bar");
+    assert_eq!(property(&doc, "/body/chart[2]", "chartType"), "column");
+    assert_eq!(doc.query("chart[chartType=column]").unwrap().count(), 1);
 }
 
 #[test]
