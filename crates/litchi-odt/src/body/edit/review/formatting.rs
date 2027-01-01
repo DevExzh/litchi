@@ -39,6 +39,14 @@ pub(super) fn paragraph(edits: &mut BodyEdits, parent: Node<'_>, full: bool) -> 
     Ok(true)
 }
 
+/// Writer can move the format of several neighbouring changes into the style
+/// of their paragraph. Removing one range then leaves the format in place.
+pub(super) fn in_paragraph(parent: Node<'_>) -> bool {
+    parent
+        .automatic_style()
+        .is_some_and(|style| style.data().text.is_some())
+}
+
 /// A named character style can wrap a second, direct character override.
 /// Both must go when the old style is restored.
 pub(super) fn without_override<'a>(parent: Node<'_>, text: &'a str) -> Result<&'a str> {

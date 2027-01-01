@@ -66,3 +66,43 @@ pub(super) fn accept_break(
     }
     Ok(None)
 }
+
+/// Drawings anchored to this paragraph as a whole that start before `end`.
+pub(super) fn anchored(parent: Node<'_>, end: usize) -> Result<Vec<Range<usize>>> {
+    let p = parent.body().prefixes();
+    let start = parent.content_range().start;
+    let text = &parent.body().content()[start..end];
+    Ok(direct_children(text)?
+        .into_iter()
+        .filter(|(name, range)| {
+            matches!(p.resolve(name.as_bytes()), Some((Ns::Draw, _)))
+                && xml::attribute(split(&text[range.clone()]).0, p, Ns::Text, "anchor-type")
+                    .as_deref()
+                    == Some("paragraph")
+        })
+        .map(|(_, range)| start + range.start..start + range.end)
+        .collect())
+}
+
+/// Whether only drawings of the paragraph itself precede `end`.
+pub(super) fn blank_before(parent: Node<'_>, end: usize) -> Result<bool> {
+    let mut at = parent.content_range().start;
+    let xml = parent.body().content();
+    for range in anchored(parent, end)? {
+        if !xml[at..range.start].trim_ascii().is_empty() {
+            return Ok(false);
+        }
+        at = range.end;
+    }
+    Ok(xml[at..end].trim_ascii().is_empty())
+}
+
+/// Whether the markup holds the marks of other changes.
+pub(super) fn has_changes(body: crate::body::Body<'_>, xml: &str) -> bool {
+    xml.split('<').skip(1).any(|tag| {
+        matches!(
+            body.prefixes().resolve(xml::tag_name(tag).as_bytes()),
+            Some((Ns::Text, b"change" | b"change-start" | b"change-end"))
+        )
+    })
+}
