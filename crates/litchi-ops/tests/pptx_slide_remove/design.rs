@@ -139,14 +139,26 @@ fn an_extension_using_the_same_relationship_keeps_the_layout() {
     let master = opc
         .get_part_mut(&PackURI::new("/ppt/slideMasters/slideMaster1.xml").unwrap())
         .unwrap();
-    let xml=std::str::from_utf8(master.blob()).unwrap().replace("</p:sldMaster>",r#"<p:extLst><p:ext uri="custom"><x:extra xmlns:x="urn:extra" r:id="rId4"/></p:ext></p:extLst></p:sldMaster>"#);
-    master.set_blob(xml.into_bytes());
+    let entry = r#"<p:sldLayoutId id="2147483651" r:id="rId3"/>"#;
+    let paired = entry.replace("/>", "><p:extLst/></p:sldLayoutId>");
+    let xml = std::str::from_utf8(master.blob()).unwrap().replace(
+        "</p:sldMaster>",
+        r#"<p:extLst><p:ext uri="custom"><x:extra xmlns:x="urn:extra" r:id="rId4"/></p:ext></p:extLst></p:sldMaster>"#,
+    );
+    assert!(xml.contains(entry));
+    master.set_blob(xml.replace(entry, &paired).into_bytes());
     let mut input = Vec::new();
     opc.write_to(std::io::Cursor::new(&mut input)).unwrap();
     let file = litchi_ops::open_bytes(input.clone()).unwrap();
     let error = file.remove("/slideLayout[4]").unwrap_err();
     assert!(error.to_string().contains("Another reference"), "{error}");
     assert!(file.to_bytes().unwrap() == input);
+    let bytes = file.remove("/slideLayout[3]").unwrap().to_bytes().unwrap();
+    let result = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let after = result
+        .get_part(&PackURI::new("/ppt/slideMasters/slideMaster1.xml").unwrap())
+        .unwrap();
+    assert_eq!(after.blob(), xml.replace(entry, "").as_bytes());
 }
 
 #[test]
