@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In XLSB, copy a worksheet with `duplicateFrom`, rename sheets alongside UTF-16 XML and drawing text links, and remove chart sheets beside shared or array formulas.
 - In XLSB workbooks with VBA, insert blank worksheets or remove worksheets without code names. Sheet removal updates table references and connection parameters. Broken parameter links no longer block later removals, and an unresolved `OFFSET` no longer leaves other formula results stale.
 - In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.
 - In RTF, list editing permissions and review tracked insertions, deletions, moves and character formatting changes individually or in bulk. A bulk review warns about tracked changes that it cannot reach.
