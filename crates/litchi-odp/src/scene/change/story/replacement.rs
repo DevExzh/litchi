@@ -4,6 +4,26 @@ use crate::scene::{
     Story,
     markup::{append_text, escape_attribute, open_tag},
 };
+use quick_xml::{Reader, events::Event};
+
+/// Copy the markup between two paragraphs without the indentation that flat
+/// documents put between list elements. Authored fragments must be compact.
+fn push_gap(out: &mut String, gap: &str) -> Result<()> {
+    let mut reader = Reader::from_str(gap);
+    reader.config_mut().allow_unmatched_ends = true;
+    reader.config_mut().check_end_names = false;
+    let mut start = 0;
+    loop {
+        let event = reader.read_event().map_err(|e| invalid(e.to_string()))?;
+        let end = reader.buffer_position() as usize;
+        match event {
+            Event::Eof => return Ok(()),
+            Event::Text(_) if gap[start..end].trim().is_empty() => {},
+            _ => out.push_str(&gap[start..end]),
+        }
+        start = end;
+    }
+}
 
 impl Planner<'_> {
     pub(in super::super) fn list_text(&mut self, story: &Story, text: &str) -> Result<String> {
@@ -13,7 +33,7 @@ impl Planner<'_> {
         for (index, p) in story.paragraphs.iter().enumerate() {
             // The original gaps contain the list paths, restarts, and any
             // producer-specific markup between paragraphs.
-            out.push_str(&self.xml[cursor..p.range.start]);
+            push_gap(&mut out, &self.xml[cursor..p.range.start])?;
             cursor = p.range.end;
             let raw = &self.xml[p.start_tag.clone()];
             let name = paragraph_qname(raw)?;
@@ -62,7 +82,7 @@ impl Planner<'_> {
                     && !w.qname.ends_with("list-header")
                     && (index == 0 || !item.contains(&story.paragraphs[index - 1].range.start))
                 {
-                    out.push_str(&self.xml[cursor..item.end]);
+                    push_gap(&mut out, &self.xml[cursor..item.end])?;
                     cursor = item.end;
                     let tag = StartTag::parse(&self.xml[w.start_tag.clone()])?;
                     let remove = tag
@@ -84,7 +104,7 @@ impl Planner<'_> {
                 }
             }
         }
-        out.push_str(&self.xml[cursor..story.range.end]);
+        push_gap(&mut out, &self.xml[cursor..story.range.end])?;
         Ok(out)
     }
 
@@ -102,14 +122,14 @@ impl Planner<'_> {
                 .iter()
                 .find(|w| w.start_tag.start >= kept.range.end)
             {
-                out.push_str(&self.xml[cursor..w.start_tag.start]);
+                push_gap(out, &self.xml[cursor..w.start_tag.start])?;
                 cursor = self.wrapper_end(w.start_tag.start)?;
             } else {
-                out.push_str(&self.xml[cursor..p.range.start]);
+                push_gap(out, &self.xml[cursor..p.range.start])?;
                 cursor = p.range.end;
             }
         }
-        out.push_str(&self.xml[cursor..story.range.end]);
+        push_gap(out, &self.xml[cursor..story.range.end])?;
         Ok(())
     }
 }
