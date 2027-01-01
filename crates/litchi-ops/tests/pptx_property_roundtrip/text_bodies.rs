@@ -490,3 +490,37 @@ fn matching_sample_text_only_changes_an_explicit_conflicting_style() {
     assert_reapply(&updated, MASTER, "lang");
     assert_reapply(&updated, MASTER, "size");
 }
+
+#[test]
+fn master_placeholder_with_its_own_list_style_still_reaches_the_slides() {
+    // Google Slides writes the defaults into the master placeholder. They
+    // override the master's text styles.
+    let style = r#"<a:lstStyle><a:lvl1pPr algn="l"><a:defRPr sz="3000"/></a:lvl1pPr></a:lstStyle>"#;
+    let bytes = edit_part(
+        &fixture(SAMPLE),
+        "/ppt/slideMasters/slideMaster1.xml",
+        |xml| {
+            xml.replacen("<a:lstStyle/>", style, 1)
+                .replacen("<a:rPr ", r#"<a:rPr sz="2400" "#, 1)
+        },
+    );
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(
+        value(&file, SHAPE, "effective.size").as_deref(),
+        Some("30pt")
+    );
+    // The sample text of the master already has the wanted size.
+    assert_eq!(value(&file, MASTER, "size").as_deref(), Some("24pt"));
+    let item = set(
+        MASTER,
+        Props::from_wire([("size", "24pt"), ("align", "right")]),
+    );
+    let changed = file.apply(&item).unwrap();
+    assert!(changed.value().changed);
+    let changed = changed.file();
+    for (key, want) in [("effective.size", "24pt"), ("effective.align", "right")] {
+        assert_eq!(value(changed, SHAPE, key).as_deref(), Some(want), "{key}");
+    }
+    assert_eq!(slide_xml(changed), slide_xml(&file));
+    assert!(!changed.apply(&item).unwrap().value().changed);
+}

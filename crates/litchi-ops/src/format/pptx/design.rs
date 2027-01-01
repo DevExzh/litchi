@@ -110,15 +110,7 @@ impl super::Node<'_> {
             }
             // The enclosing tree can have a different ID, whitespace or
             // other metadata without changing a single placeholder frame.
-            // Compare the text bodies themselves on that slower path.
-            static BODIES: std::sync::LazyLock<Vec<&[u8]>> = std::sync::LazyLock::new(|| {
-                TREES
-                    .iter()
-                    .flat_map(|tree| {
-                        find_iter(tree, b"<p:txBody").filter_map(|at| body(&tree[at..]))
-                    })
-                    .collect()
-            });
+            // Look for the text bodies themselves on that slower path.
             fn body(xml: &[u8]) -> Option<&[u8]> {
                 let end = b"</p:txBody>";
                 xml.get(..find(xml, end)? + end.len())
@@ -135,7 +127,10 @@ impl super::Node<'_> {
                 let shape = &xml[end..tags.peek().copied().unwrap_or(xml.len())];
                 if find(shape, b"bodyPr").is_some() {
                     let frame = find(shape, b"<p:txBody").and_then(|at| body(&shape[at..]));
-                    if !frame.is_some_and(|frame| BODIES.contains(&frame)) {
+                    if !frame.is_some_and(|frame| {
+                        let whole = memchr::memmem::Finder::new(frame);
+                        TREES.iter().any(|tree| whole.find(tree).is_some())
+                    }) {
                         return true;
                     }
                 }

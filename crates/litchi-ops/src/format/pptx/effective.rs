@@ -338,8 +338,24 @@ pub(super) fn different_default(
     if family == 2 {
         return false;
     }
+    // The projection describes the first level. A deeper level can
+    // intentionally have a different indent.
+    fn first(
+        style: &litchi_pptx::opened::TextStyle,
+        run: Option<RunKey>,
+        paragraph: Option<ParagraphKey>,
+    ) -> Option<Value<'_>> {
+        style.paragraphs(0).find_map(|p| {
+            if let Some(key) = run {
+                text::run_value(p.default_run.as_deref()?, key)
+            } else {
+                text::paragraph_properties_value(p, paragraph?)
+            }
+        })
+    }
     let owner;
-    let style = match tree.container {
+    let mut default = first(&shape.local, run, paragraph);
+    match tree.container {
         TreeContainer::Master(_) => {
             let scene = tree.handle.scene();
             let Ok(styles) =
@@ -348,21 +364,13 @@ pub(super) fn different_default(
                 return false;
             };
             owner = styles;
-            &owner.master[family]
+            default = default.or_else(|| first(&owner.master[family], run, paragraph));
         },
-        TreeContainer::Layout { .. } => &shape.local,
+        // A missing layout property must keep following future changes
+        // to the master.
+        TreeContainer::Layout { .. } => {},
         _ => return false,
-    };
-    // The projection describes the first level. A deeper level can
-    // intentionally have a different indent. A missing layout property
-    // must keep following future changes to the master.
-    let default = style.paragraphs(0).find_map(|p| {
-        if let Some(key) = run {
-            text::run_value(p.default_run.as_deref()?, key)
-        } else {
-            text::paragraph_properties_value(p, paragraph?)
-        }
-    });
+    }
     default
         .is_some_and(|v| !matches!(&v, Value::Text(font) if font.starts_with('+')) && &v != current)
 }
