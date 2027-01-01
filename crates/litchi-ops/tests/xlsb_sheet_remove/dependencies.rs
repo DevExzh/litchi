@@ -180,3 +180,128 @@ fn parameter_refusals_identify_the_connection_and_parameter() {
         assert!(!error.message().contains("Provider="));
     }
 }
+
+#[test]
+fn excel_formula_groups_survive_deletion_of_a_peer_or_their_input_sheet() {
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let same = remove(bytes, SECOND);
+    let tab = "/xl/worksheets/sheet1.bin";
+    // The view selects the remaining sheet. Its cell records stay intact.
+    let cells = |bytes: &[u8]| {
+        let data = part(bytes, tab);
+        let at = Records::new(&data, Default::default())
+            .map(Result::unwrap)
+            .find(|r| r.kind() == kind::BEGIN_SHEET_DATA)
+            .unwrap()
+            .offset();
+        data[at..].to_vec()
+    };
+    assert_eq!(cells(&same), cells(bytes));
+    let lost = remove(bytes, FIRST);
+    // FILTER is opaque in the CLI. Its sheet references use slot zero,
+    // which Excel marks deleted without altering the member pointers.
+    let package = litchi_xlsb::Package::from_bytes(&lost).unwrap();
+    let book = package.workbook().unwrap();
+    let sheet = book.worksheet(0).unwrap();
+    let workbook = part(&lost, "/xl/workbook.bin");
+    let links = Records::new(&workbook, Default::default())
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::EXTERN_SHEET)
+        .unwrap();
+    assert_eq!(&links.payload()[8..16], &[0xff; 8]);
+    for row in 3..=4 {
+        for col in 3..=4 {
+            let cell = sheet.get_cell(row, col).unwrap();
+            assert_eq!(cell.formula_range().as_deref(), Some("D4:E5"));
+            assert_eq!(cell.formula_flags().unwrap() & 2, 2);
+        }
+    }
+}
+
+#[test]
+fn direct_parameter_tracks_its_cell_and_retains_a_deleted_address() {
+    let mut bytes = with_parameter(1);
+    // Include Excel's optional refresh and field records on a standalone
+    // query. These carry field IDs, not the output range.
+    let mut opc = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/queryTables/queryTable2.bin").unwrap();
+    let output = opc.get_part_mut(&uri).unwrap();
+    let mut data = output.blob().to_vec();
+    let end = Records::new(&data, Default::default())
+        .last()
+        .unwrap()
+        .unwrap()
+        .offset();
+    let mut refresh = Vec::new();
+    let mut writer = Encoder::new(&mut refresh, Default::default());
+    for (k, p) in [
+        (0x1c1, &[16, 0, 1, 0, 0, 0, 0, 0, 0, 0][..]),
+        (0x1c7, &[0; 4]),
+        (0x1c8, &[]),
+        (0x1c2, &[]),
+    ] {
+        writer
+            .write_record(litchi_xlsb::raw::Kind::new(k).unwrap(), p)
+            .unwrap();
+    }
+    data.splice(end..end, refresh);
+    output.set_blob(data);
+    bytes = litchi_opc::PackageWriter::to_bytes(&opc).unwrap();
+    let source = open_owner(&bytes, false);
+    let original = part(&bytes, CONNECTIONS);
+    let formula = original
+        .windows(17)
+        .position(|p| p.starts_with(&[9, 0, 0, 0, 0x3a, 1, 0, 4]))
+        .unwrap();
+    for (path, row, col, token) in [
+        ("/Sheet1/row[2]", 3, 1, 0x3a),
+        ("/Sheet1/col[A]", 4, 0, 0x3a),
+        ("/Sheet1/row[5]", 4, 1, 0x3c),
+        ("/Sheet1/col[B]", 4, 1, 0x3c),
+    ] {
+        let mut expected = original.clone();
+        expected[formula + 4] = token;
+        expected[formula + 7] = row;
+        expected[formula + 11] = col;
+        let saved = remove(&bytes, path);
+        assert_eq!(part(&saved, CONNECTIONS), expected);
+        if token == 0x3c {
+            let again = open_owner(&saved, false).remove("/Sheet1/row[1]").unwrap();
+            assert_eq!(part(&again.to_bytes().unwrap(), CONNECTIONS), expected);
+        }
+    }
+    // A relative address keeps its flags while its coordinates shift.
+    let mut opc = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let mut relative = original.clone();
+    relative[formula + 12] = 0xc0;
+    opc.replace_part_payloads(vec![(PackURI::new(CONNECTIONS).unwrap(), relative.clone())])
+        .unwrap();
+    let data = litchi_opc::PackageWriter::to_bytes(&opc).unwrap();
+    for (path, row, col) in [("/Sheet1/row[2]", 3, 1), ("/Sheet1/col[A]", 4, 0)] {
+        let mut expected = relative.clone();
+        expected[formula + 7] = row;
+        expected[formula + 11] = col;
+        assert_eq!(part(&remove(&data, path), CONNECTIONS), expected);
+    }
+    let mut insert = super::BatchItem::new("add");
+    insert.parent = Some("/Sheet1".into());
+    insert.index = Some(0);
+    insert.kind = Some("row".into());
+    let mut column = insert.clone();
+    column.kind = Some("column".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source
+            .batch([insert.clone(), column.clone()], mode)
+            .unwrap();
+        let mut expected = original.clone();
+        expected[formula + 7] = 5;
+        expected[formula + 11] = 2;
+        assert_eq!(
+            part(&result.file().to_bytes().unwrap(), CONNECTIONS),
+            expected
+        );
+        let undo = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), bytes);
+    }
+}

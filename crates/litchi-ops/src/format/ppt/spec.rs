@@ -1287,7 +1287,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "tc",
             &["cell", "tc"],
             &[Kind::Row],
-            &[],
+            &[Kind::Paragraph],
             &[],
             &["/slide[N]/table[N]/tr[N]/tc[N]"],
             CELL_PROPS,
@@ -1345,10 +1345,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             Kind::Paragraph,
             "paragraph",
             &["p", "paragraph"],
-            &[Kind::Shape, Kind::Placeholder],
+            &[Kind::Shape, Kind::Placeholder, Kind::Cell],
             &[Kind::Run, Kind::LineBreak],
             &[],
-            &["/slide[N]/shape[N]/paragraph[N]"],
+            &[
+                "/slide[N]/shape[N]/paragraph[N]",
+                "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
+                "/slide[N]/group[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
+            ],
             PARAGRAPH_PROPS,
         ),
         element(
@@ -1358,7 +1362,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             &[Kind::Hyperlink],
             &[],
-            &["/slide[N]/shape[N]/paragraph[N]/run[N]"],
+            &[
+                "/slide[N]/shape[N]/paragraph[N]/run[N]",
+                "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]/run[N]",
+                "/slide[N]/group[N]/table[N]/tr[N]/tc[N]/paragraph[N]/run[N]",
+            ],
             RUN_PROPS,
         ),
         element(
