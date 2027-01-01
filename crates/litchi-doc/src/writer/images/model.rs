@@ -7,6 +7,7 @@ use crate::parts::spa::{
     ShapeHorizontalOrigin, ShapeTextWrap, ShapeVerticalOrigin, ShapeWrapSide, Spa,
 };
 use litchi_odraw::image::Kind as BlipKind;
+use std::sync::Arc;
 
 /// An inline picture to be embedded in a DOC document.
 ///
@@ -14,8 +15,9 @@ use litchi_odraw::image::Kind as BlipKind;
 /// removed to obtain the DIB payload required by `OfficeArt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
-    /// Raw BLIP file data.
-    pub(super) data: Vec<u8>,
+    /// Placements have their own dimensions and crop, but share the encoded
+    /// BLIP. Keep the input allocation when the first placement takes it.
+    pub(super) data: Arc<Vec<u8>>,
     /// Detected native `OfficeArt` kind.
     pub(super) kind: BlipKind,
     /// Display width in twips.
@@ -92,7 +94,7 @@ impl Picture {
             data.drain(..14);
         }
         let picture = Self {
-            data,
+            data: Arc::new(data),
             kind,
             width_twips: 0,
             height_twips: 0,
