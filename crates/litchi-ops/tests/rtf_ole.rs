@@ -208,3 +208,26 @@ fn too_many_story_objects_leave_ordinary_text_readable() {
     assert!(file.get("/body/p[1]").is_ok());
     assert_eq!(file.get("/ole[1]").unwrap_err().code(), Code::LimitExceeded);
 }
+
+#[test]
+fn word_repeats_section_settings_after_objects_in_notes_and_text_boxes() {
+    let section = r"\sectd \linex0\endnhere\sectdefaultcl\sftnbj\pgbrdrt\brdrs\brdrw10 ";
+    let input = format!(
+        r"{{\rtf1\ansi\sectd\cols2 a{{\footnote one {PACKAGE}{section}{{two}}}}{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt box {PACKAGE}{section}{{text}}\par}}}}}}b\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(f.query("section").unwrap().count(), 1);
+    assert_eq!(prop(&f, "/section[1]", "columns"), "2");
+    assert_eq!(f.query("ole").unwrap().count(), 1);
+    let commit = f.apply(remove("/ole[1]")).unwrap();
+    assert_eq!(
+        commit.file().to_bytes().unwrap(),
+        input.replacen(PACKAGE, "", 1).as_bytes()
+    );
+    // Without `\sectd` the setting is still out of place in a note.
+    let bare = input.replacen(r"\sectd \linex0", r"\linex0", 1);
+    assert_eq!(
+        open_bytes(bare.into_bytes()).unwrap_err().code(),
+        Code::CorruptFile
+    );
+}
