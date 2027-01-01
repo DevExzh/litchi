@@ -101,6 +101,9 @@ pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
         if matches!(page, SingleByte::Ascii) && !xml.is_ascii() {
             return Ok(Cow::Borrowed(xml));
         }
+        // A producer may have prepended an XML signature even to a
+        // single-byte part. Do not turn the signature into body text.
+        let xml = xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml);
         let mut text = String::with_capacity(xml.len());
         text.extend(xml.iter().map(|&b| page.decode(b)));
         (text.into_bytes(), Some(name))

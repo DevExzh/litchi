@@ -304,7 +304,13 @@ fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
         let mut opc = base.inner.package.clone();
         let uri = &base.inner.sheets[1].part_uri;
         let part = opc.get_part_mut(uri).unwrap();
-        let mut xml = format!("<?xml version='1.0' encoding='{encoding}'?>").into_bytes();
+        let signature = if encoding == "iso-8859-1" {
+            "\u{feff}"
+        } else {
+            ""
+        };
+        let mut xml =
+            format!("{signature}<?xml version='1.0' encoding='{encoding}'?>").into_bytes();
         let (prefix, suffix) = std::str::from_utf8(part.blob())
             .unwrap()
             .split_once("marker")
