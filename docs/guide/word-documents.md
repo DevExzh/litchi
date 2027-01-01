@@ -179,9 +179,11 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
-In a DOCX body paragraph, replacing plain text around an inline equation
-keeps the equation in place. To preserve a field result or a content
-control's displayed value, set the surrounding runs separately. With
+When you replace text in a DOCX paragraph, unchanged words at either end
+stay on their side of an inline equation, picture, note or comment reference.
+For example, adding “and ” to “where¹ is a number” leaves the note after
+“where”. To preserve a field result or a content control's displayed value,
+set the surrounding runs separately. With
 `--unsupported warn`, a blocked paragraph text change leaves those runs
 alone and other supported properties still apply.
 
