@@ -63,10 +63,8 @@ pub(super) fn populate(
         if edge.is_external() || edge.reltype() == crate::binary_index::BINARY_INDEX_RELATIONSHIP {
             continue;
         }
-        if matches!(
-            edge.reltype(),
-            crate::xml_maps::SINGLE_CELLS_REL | children::QUERY | children::STRICT_QUERY
-        ) || !children::collect(&book.package, edge, &mut owned)?
+        if edge.reltype() == crate::xml_maps::SINGLE_CELLS_REL
+            || !children::collect(&book.package, edge, &mut owned)?
         {
             let uri = edge.target_partname()?;
             if unsupported
@@ -97,9 +95,6 @@ pub(super) fn populate(
     let mut reserved = BTreeSet::new();
     for uri in owned {
         let part = book.package.get_part(&uri)?;
-        if part.content_type() == super::queries::QUERY_TYPE {
-            return Err(refused("copy the sheet with its query table in Excel"));
-        }
         if !part.content_type().starts_with("image/") {
             let dest = drawing_transfer::allocate_graph_uri(&uri, &mut reserved, package)?;
             mapping.insert(uri.as_str().to_owned(), dest);
@@ -115,7 +110,41 @@ pub(super) fn populate(
         let ty = original.content_type();
         let data = original.blob();
         let bytes = if ty == children::TABLE {
-            refs.table(data)?
+            refs.table(original)?
+        } else if ty == super::queries::QUERY_TYPE {
+            // The copy gets a private query output, still using the workbook
+            // connection and the copy's own sheet-local destination name.
+            let mut walker = crate::package::walker::RecordWalker::new(data, limits);
+            let binding = crate::package::connections::query_binding(&mut walker);
+            if !binding.is_ok_and(|(id, output)| {
+                book.connections().and_then(|c| c.by_id(id)).is_some()
+                    && book
+                        .formula_context
+                        .name_bindings
+                        .lookup(
+                            &output,
+                            litchi_sheet::names::NameScope::Sheet(source),
+                            false,
+                        )
+                        .is_some()
+            }) {
+                return Err(Error::GridDependency {
+                    reason: format!("check the connection and output range of {uri} in Excel before copying the sheet").into_boxed_str(),
+                    placement: false,
+                });
+            }
+            let mut output = data.to_vec();
+            let mut records = Records::new(&data[..walker.offset()], limits);
+            while let Some(record) = records.next() {
+                let r = record?;
+                if r.kind() == kind::REVISION_PTR && r.len() == 16 {
+                    new_uid(
+                        &mut output[records.offset() - r.len()..records.offset()],
+                        dest,
+                    );
+                }
+            }
+            output
         } else if ty.ends_with("+xml") || ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
         {
             links::rename(&uri, data, &renames)?.unwrap_or_else(|| data.to_vec())

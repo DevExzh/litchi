@@ -12,7 +12,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-const PRESENTATIONML_NAMESPACE: &[u8] =
+pub(crate) const PRESENTATIONML_NAMESPACE: &[u8] =
     b"http://schemas.openxmlformats.org/presentationml/2006/main";
 const DRAWINGML_NAMESPACE: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
 const TIMING_INFO_CONTENT_TYPE: &str =
@@ -661,7 +661,7 @@ fn xml_has_root(
     Ok(matches_root)
 }
 
-fn xml_name(
+pub(crate) fn xml_name(
     namespace: &ResolveResult<'_>,
     element: &BytesStart<'_>,
     expected_namespace: &[u8],
@@ -671,7 +671,7 @@ fn xml_name(
         && matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == expected_namespace)
 }
 
-fn validate_xml_with(
+pub(crate) fn validate_xml_with(
     data: &[u8],
     mut inspect: impl FnMut(
         &ResolveResult<'_>,

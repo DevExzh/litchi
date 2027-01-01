@@ -170,6 +170,25 @@ impl<'f> super::Nav<'f> {
         {
             self.charts = Domain::Named;
         }
+        // A selector for paragraphs or runs alone keeps selecting those of
+        // shapes, and in `run, table` the table is another result. A table,
+        // row or cell around them also selects the text in cells.
+        let grid = [Kind::Table, Kind::Row, Kind::Cell];
+        self.cell_text = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
+        if path.steps().iter().any(|step| {
+            Kind::VOCABULARY.canonical(step.name())
+                .is_some_and(|name| grid.iter().any(|kind| kind.name() == name))
+        })) || plan.chains.iter().any(|chain| {
+            let start = chain.first as usize;
+            plan.links[start..start + chain.len as usize]
+                .iter()
+                .enumerate()
+                .any(|(at, link)| {
+                    let test = &plan.compounds[link.compound as usize];
+                    (at > 0 || !test.has.is_empty())
+                        && grid.iter().any(|&kind| test.kinds == named(kind))
+                })
+        });
         crate::query::walk::Walk::new(self, plan)
     }
 }

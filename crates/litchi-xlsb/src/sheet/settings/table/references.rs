@@ -144,6 +144,8 @@ fn rewrite(data: &[u8], limits: Limits, change: Change<'_>) -> Result<Option<Vec
             && !matches!(
                 record.kind(),
                 kind::NAME
+                    | kind::ARR_FMLA
+                    | kind::SHR_FMLA
                     | kind::FMLA_NUM
                     | kind::FMLA_BOOL
                     | kind::FMLA_STRING

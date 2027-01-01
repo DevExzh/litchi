@@ -167,10 +167,11 @@ pub(crate) enum Ns {
     Meta,
     Xml,
     Loext,
+    Form,
 }
 
 impl Ns {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Office,
         Self::Text,
         Self::Table,
@@ -183,6 +184,7 @@ impl Ns {
         Self::Meta,
         Self::Xml,
         Self::Loext,
+        Self::Form,
     ];
 
     pub(crate) const fn uri(self) -> &'static str {
@@ -200,6 +202,7 @@ impl Ns {
             Self::Meta => ns::METANS,
             Self::Xml => ns::XMLNS,
             Self::Loext => ns::LOEXTNS,
+            Self::Form => ns::FORMNS,
         }
     }
 
@@ -218,6 +221,7 @@ impl Ns {
             Self::Meta => "meta",
             Self::Xml => "xml",
             Self::Loext => "loext",
+            Self::Form => "form",
         }
     }
 
@@ -230,7 +234,7 @@ impl Ns {
 /// its root element (where every ODF producer declares them).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Prefixes {
-    bound: [Option<Box<str>>; 12],
+    bound: [Option<Box<str>>; Ns::ALL.len()],
     scope: Option<Box<Bindings>>,
     pub(super) tags: litchi_odf_common::drawing::style::StyleTags,
 }
