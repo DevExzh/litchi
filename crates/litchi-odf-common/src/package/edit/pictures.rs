@@ -252,7 +252,14 @@ fn can_name(xml: &[u8], paths: &HashSet<String>) -> bool {
     paths.len() > 8
         || memchr::memchr(0, xml).is_some()
         || memchr::memchr_iter(b'%', xml).any(escaped)
-        || ["&#", "<![CDATA[", "<!DOCTYPE"]
+        || memchr::memchr_iter(b'&', xml).any(|at| {
+            // An entity nothing defines could stand for any name, so the
+            // parser must report it and the file stays.
+            !["&amp;", "&lt;", "&gt;", "&quot;", "&apos;"]
+                .iter()
+                .any(|known| xml[at..].starts_with(known.as_bytes()))
+        })
+        || ["<![CDATA[", "<!DOCTYPE"]
             .iter()
             .any(|hidden| memchr::memmem::find(xml, hidden.as_bytes()).is_some())
         || paths.iter().any(|path| {
@@ -330,12 +337,16 @@ mod tests {
     fn only_parts_that_can_name_a_candidate_are_parsed() {
         let paths = |path: &str| [path.to_owned()].into();
         let object = paths("Object 1/");
-        assert!(!can_name(b"<a width='100%' b='&amp;'>text</a>", &object));
+        assert!(!can_name(
+            b"<a width='100%' b='&amp;&quot;'>text</a>",
+            &object
+        ));
         for xml in [
             "<a b='../Object 1'/>",
             "<a b='Object\n1/content.xml'/>",
             "<a b='%4fbject%201'/>",
             "<a b='&#79;bject 1'/>",
+            "<a b='&unknown;'/>",
             "<a>Obj<![CDATA[ect 1]]></a>",
             "<!DOCTYPE a><a b='&o;'/>",
             "<\0a\0",
