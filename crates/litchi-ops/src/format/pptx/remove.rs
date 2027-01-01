@@ -247,7 +247,9 @@ impl Pptx {
                     match position {
                         Target::Design(owner) => {
                             owner.select(&mut edit)?;
-                            let users = edit.remove_unused_design()?;
+                            let users = edit
+                                .remove_unused_design()
+                                .map_err(super::structure::structural_error)?;
                             if !users.is_empty() {
                                 return Err(Error::new(
                                     Code::UnsupportedCapability,

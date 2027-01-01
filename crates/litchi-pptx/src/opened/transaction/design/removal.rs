@@ -7,7 +7,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_opc::BrokenTarget;
 
 fn blocked(reason: &'static str) -> Error {
-    Error::refused(RefusalKind::UnsupportedTarget, "remove_design", reason)
+    Error::refused(RefusalKind::UnsupportedContent, "remove_design", reason)
 }
 
 impl Edit {

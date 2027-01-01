@@ -27,7 +27,7 @@ impl Grid {
         }
         let conflict = || {
             Error::refused(
-                RefusalKind::UnsupportedTarget,
+                RefusalKind::UnsupportedContent,
                 "move_table_line",
                 "the move would break a merged range or an uneven table grid. Split the range or align the cells first",
             )

@@ -86,7 +86,8 @@ impl Pptx {
             let source = self.editable_owner()?;
             let mut edit = self.native_edit(&source, limits)?;
             let owner = table.container.select(&mut edit)?;
-            edit.move_table_line(owner, table.handle.position(), axis, from, to)?;
+            edit.move_table_line(owner, table.handle.position(), axis, from, to)
+                .map_err(super::structure::structural_error)?;
             return self.commit_native(source, edit);
         }
         let from = slide_position(selected.item())?;

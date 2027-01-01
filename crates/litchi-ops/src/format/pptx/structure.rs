@@ -644,3 +644,10 @@ pub(super) fn bound(kind: LimitKind, observed: usize, maximum: usize) -> Result<
 pub(super) fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Pptx)
 }
+
+pub(super) fn structural_error(cause: litchi_pptx::Error) -> Error {
+    if let Some(refusal) = cause.refusal() {
+        return error(crate::error::refusal_code(refusal.kind()), refusal.reason());
+    }
+    super::write::native_error(cause)
+}
