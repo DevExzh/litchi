@@ -61,14 +61,23 @@ impl Edit {
         }
 
         let before = package.reachable_parts(BrokenTarget::Skip)?;
+        let limits = package.read_limits();
+        let rels = package.source_relationships(owner.partname(), limits)?;
+        let remaining = rels.without_relationship(&id, limits.max_relationship_xml_bytes())?;
         let mut candidate = self.working.clone();
-        let parent = candidate.get_part_mut(owner.partname())?;
-        parent.rels_mut().remove(&id).ok_or_else(conflict)?;
-        parent.set_blob(xml);
+        candidate.try_replace_relationships(&rels, &remaining, limits)?;
+        candidate.get_part_mut(owner.partname())?.set_blob(xml);
         let (_, removed) = candidate.remove_detached_parts(before, BrokenTarget::Skip)?;
         if !removed.contains(target) {
             return Err(conflict());
         }
+        // Splice the original manifest once the graph has proved exactly
+        // which private parts (including relationship members) disappeared.
+        let types = package
+            .source_content_types(limits)?
+            .without_parts(&removed, limits.max_content_types_bytes())?;
+        let current = candidate.source_content_types(limits)?;
+        candidate.try_replace_content_types(current.bytes(), &types, limits)?;
         self.working = candidate;
         self.design = None;
         Ok(users)

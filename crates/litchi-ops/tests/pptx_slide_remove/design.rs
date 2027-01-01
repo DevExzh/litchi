@@ -53,6 +53,35 @@ fn removal_keeps_surviving_parts_and_undo_restores_the_exact_source() {
                     );
                 }
             }
+            let limits = original.read_limits();
+            let names = removed
+                .iter()
+                .map(|&name| PackURI::new(name).unwrap())
+                .collect::<Vec<_>>();
+            let types = original
+                .source_content_types(limits)
+                .unwrap()
+                .without_parts(&names, limits.max_content_types_bytes())
+                .unwrap();
+            assert_eq!(
+                result.source_content_types(limits).unwrap().bytes(),
+                types.bytes()
+            );
+            let owner = PackURI::new(owner).unwrap();
+            let rels = original.get_part(&owner).unwrap().rels();
+            let edge = rels
+                .iter()
+                .find(|r| r.target_partname().ok().as_ref() == names.first())
+                .unwrap();
+            let expected = original
+                .source_relationships(&owner, limits)
+                .unwrap()
+                .without_relationship(edge.r_id(), limits.max_relationship_xml_bytes())
+                .unwrap();
+            assert_eq!(
+                result.source_relationships(&owner, limits).unwrap().bytes(),
+                expected.bytes()
+            );
             litchi_pptx::master_layout::validate_master_layout_graph(&result).unwrap();
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let change = file.batch([batch_remove(path)], mode).unwrap();
