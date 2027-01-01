@@ -182,7 +182,13 @@ fn whole_array_clear_keeps_the_layout_change() {
         "24pt"
     );
     assert_eq!(format_property(&after, "/Sheet1/A2", "formula"), None);
-    assert_eq!(text(&after, "/Sheet1/B2"), "");
+    // Without evaluation the follower never had a cached cell to clear.
+    let blank = if cfg!(feature = "eval") {
+        ""
+    } else {
+        "(empty)"
+    };
+    assert_eq!(text(&after, "/Sheet1/B2"), blank);
 }
 
 #[test]
