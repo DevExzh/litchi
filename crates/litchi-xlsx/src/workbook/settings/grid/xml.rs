@@ -759,7 +759,8 @@ fn scan(
                     kept = 0;
                 },
                 "protectedRanges" | "ignoredErrors"
-                    if !empty && (name == "protectedRanges" || band.is_some()) =>
+                    if !empty
+                        && (name == "protectedRanges" || order.is_some() || band.is_some()) =>
                 {
                     group = Some((start, start..start, edits.0.len()));
                     kept = 0;
@@ -858,6 +859,7 @@ fn scan(
                         | "hyperlink"
                         | "protectedRange"
                 )
+                && !(order.is_some() && name == "ignoredError")
             {
                 let selection = matches!(name, "selection" | "pane" | "sheetView");
 
