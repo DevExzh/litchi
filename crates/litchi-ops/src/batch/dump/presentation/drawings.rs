@@ -15,6 +15,28 @@ pub(super) fn has_frame(node: &Node<'_>) -> bool {
             .is_some_and(|b| b.width() > 0 && b.height() > 0)
 }
 
+// A placeholder text replacement cannot also change its frame. Keep
+// the replayable text and report precisely which local overrides it loses.
+pub(super) fn placeholder_frame(out: &mut Out, node: &Node<'_>, props: &mut Props<'_>) {
+    props.retain(&mut |key, _| {
+        let (key, what) = match key {
+            "margin" => ("margin", "margins"),
+            "valign" => ("valign", "vertical anchor"),
+            _ => return true,
+        };
+        super::warn(
+            out,
+            litchi_core::FileFormat::Pptx,
+            Some(key),
+            format!(
+                "dump omitted the {what} of the placeholder at {}",
+                node.positional_path()
+            ),
+        );
+        false
+    });
+}
+
 #[derive(Default)]
 pub(super) struct Siblings {
     connectors: usize,
