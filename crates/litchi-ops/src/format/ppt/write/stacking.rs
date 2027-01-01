@@ -110,7 +110,11 @@ fn member(
         ));
     }
     const FRAME: [&str; 7] = ["x", "y", "width", "height", "rotation", "flipH", "flipV"];
-    let frame_key = first(&|k| any(k, &FRAME));
+    let frame_key = if kind == Kind::Table {
+        first(&|k| any(k, &["rowHeight", "colWidths"])).or_else(|| first(&|k| any(k, &FRAME)))
+    } else {
+        first(&|k| any(k, &FRAME))
+    };
     let preset_key = first(&|k| !any(k, &FRAME[..4]) && !any(k, &["zorder"]));
     let mut text_key = first(&|k| kind == Kind::Shape && spec::is_character_key(k));
     let body = if text_key.is_some() {
@@ -129,7 +133,7 @@ fn member(
         None
     };
     let rest = body.as_ref().map_or(props, |v| &v.0);
-    let values = if rest.is_empty() {
+    let mut values = if rest.is_empty() {
         Default::default()
     } else if kind == Kind::Connector {
         let (v, _) = super::connector::parse(rest, super::Operation::Set, limits)?;
@@ -150,6 +154,20 @@ fn member(
     } else {
         admit_shape_props(rest, kind, limits)?
     };
+    if kind == Kind::Table {
+        use litchi_ppt::slide_order::DrawingChange::*;
+        for change in &mut values.drawing {
+            match change {
+                RowHeight(height) => *height = super::table::local_size(node, true, *height)?,
+                ColumnWidths(widths) => {
+                    for width in widths {
+                        *width = super::table::local_size(node, false, *width)?;
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
     if values.source.is_some() {
         super::picture::check_frame(node, props)?;
     }

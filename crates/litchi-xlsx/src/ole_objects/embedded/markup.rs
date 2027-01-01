@@ -638,16 +638,18 @@ impl DrawingScan {
 /// Record the VML identity while the containing drawing child is open.
 pub(super) fn scan_drawing(xml: &[u8]) -> Result<DrawingScan> {
     let mut reader = quick_xml::Reader::from_reader(xml);
+    // The reader leaves a leading byte order mark out of its positions.
+    let mark = 3 * usize::from(xml.starts_with(b"\xef\xbb\xbf"));
     let mut depth = 0usize;
     let mut scan = DrawingScan::default();
     let mut child_start = 0usize;
     let mut shape_id = None;
     loop {
-        let start = offset(&reader)?;
+        let start = offset(&reader)? + mark;
         let event = reader
             .read_event()
             .map_err(|error| invalid(format!("drawing markup: {error}")))?;
-        let end = offset(&reader)?;
+        let end = offset(&reader)? + mark;
         match &event {
             Event::Start(element) | Event::Empty(element) => {
                 let empty = matches!(event, Event::Empty(_));
