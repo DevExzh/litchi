@@ -202,6 +202,11 @@ pub(super) fn removal(
     let selected = scene.shape(key)?;
     let span = match targets.direct(selected, "remove_shape") {
         Ok(raw) => raw.span()?.range(xml.len())?,
+        Err(error) if matches!(selected, Shape::Chart(_)) => {
+            let raw = crate::tag::shape::selected_raw_span_for_shape(xml, scene, selected)?;
+            let block = litchi_drawingml::chart::chartex::frame::removal(xml, raw.clone());
+            block.filter(|span| *span != raw).ok_or(error)?
+        },
         Err(err)
             if matches!(selected, Shape::Picture(_))
                 && selected.common().parent_index().is_some() =>
