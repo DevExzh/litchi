@@ -2,7 +2,7 @@
 use super::RevisionKind;
 use std::ops::Range;
 
-/// A tracked text run, including changes in headers, footers and notes.
+/// A tracked change to text, a row end or formatting in an RTF story.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackedChange {
     /// The operation recorded by the author.
@@ -16,6 +16,10 @@ pub struct TrackedChange {
     pub(crate) text: smallvec::SmallVec<[u8; 16]>,
     pub(crate) detail: Option<Box<Detail>>,
     pub(crate) overlap: bool,
+    pub(crate) different_copy: bool,
+    pub(crate) hidden_note: bool,
+    /// Inside a field, drawing or equation, or a saved paragraph format.
+    pub(crate) embedded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,8 +46,24 @@ impl TrackedChange {
     }
 }
 
+impl TrackedChange {
+    /// Whether a review of all changes must leave this one in the document:
+    /// a change in a field, drawing or equation that overlaps another one,
+    /// or a rejected paragraph format whose saved properties are incomplete.
+    /// Reviewing it alone is refused.
+    #[must_use]
+    pub fn needs_word(&self, action: crate::edit::ReviewAction) -> bool {
+        self.embedded
+            && (self.overlap
+                || self.different_copy
+                || action == crate::edit::ReviewAction::Reject
+                    && self.kind == RevisionKind::FormatChange
+                    && !matches!(self.detail.as_deref(), Some(Detail::Previous(_))))
+    }
+}
+
 impl crate::Package {
-    /// Tracked text and character-format changes in source order.
+    /// Tracked text, row ends and formatting changes in source order.
     ///
     /// # Errors
     /// Returns the revision limit error if the combined stories exceed
@@ -63,9 +83,13 @@ impl crate::Package {
 pub(crate) struct Tracking {
     pub changes: Vec<TrackedChange>,
     pub parts: Vec<Part>,
+    /// Saved paragraph definitions that Word treats as unchanged.
+    pub unchanged: Vec<Range<usize>>,
+    /// End of the outer field, equation or drawing already visited.
+    pub embedded_end: usize,
     pub open_move: Option<usize>,
-    /// Body rows ending inside a change: owner, then table and row.
-    pub rows: Vec<(u32, (usize, usize))>,
+    /// Body rows keyed by the terminating token and its revision owner.
+    pub rows: Vec<((usize, usize), (usize, usize))>,
     /// Opening token of the last tracked object, which may be the only change in a group.
     pub last_object: usize,
     pub text_bytes: usize,
@@ -77,6 +101,8 @@ pub(crate) enum Role {
     Mark,
     Text,
     Previous,
+    Container,
+    Drawing,
 }
 
 #[derive(Clone, Debug)]

@@ -207,6 +207,7 @@ impl<'a> Parser<'a> {
         &mut self,
         builder: &mut LegacyTextBoxBuilder,
     ) -> crate::Result<String> {
+        self.embedded_changes(self.pos);
         self.pos += 2; // opening brace and dptxbxtext
         let mut depth = 0usize;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);

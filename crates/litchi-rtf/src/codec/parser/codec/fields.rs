@@ -73,6 +73,7 @@ impl Parser<'_> {
             | crate::FieldOwner::FormField
             | crate::FieldOwner::Other => 0,
         };
+        self.embedded_changes(self.pos.saturating_sub(1));
         let field_token = self.pos;
         self.pos += 1; // Skip \field
         let mut field_status = crate::FieldStatus::default();

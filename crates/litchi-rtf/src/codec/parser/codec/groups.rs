@@ -247,6 +247,7 @@ impl<'a> Parser<'a> {
                     // The deleted reference has no position in the current story.
                     self.text_provenance.removed_note = true;
                     self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+                    self.hidden_note_changes(group_start);
                     self.states.pop();
                     return Ok(());
                 },
