@@ -5663,15 +5663,6 @@
       "reason": "If review history or a numbered slide show range blocks slide removal, resolve the reviews or change the range in PowerPoint."
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "slide",
-      "context": "native-visibility-record",
-      "code": "unsupported_capability",
-      "followUp": "Use one valid timing record per slide",
-      "reason": "A transition speed needs an effect, so set the effect before or alongside the speed."
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

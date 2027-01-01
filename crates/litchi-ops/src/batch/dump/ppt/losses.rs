@@ -137,7 +137,9 @@ impl Losses {
         }
     }
 
-    pub(super) fn slide(&mut self, page: &Slide<'_>) -> bool {
+    pub(super) fn slide<'a>(&mut self, page: &'a Slide<'_>) -> (bool, Option<&'a Record>) {
+        let mut timing = None;
+        let mut duplicate = false;
         let mut notes = false;
         for record in &page.record().children {
             let data: &[u8] = &record.data;
@@ -147,7 +149,9 @@ impl Losses {
                     self.add(Loss::Notes);
                     notes = true;
                 },
-                RecordType::SSSlideInfoAtom => self.add(Loss::Timing),
+                RecordType::SSSlideInfoAtom => {
+                    duplicate |= timing.replace(record).is_some();
+                },
                 RecordType::HeadersFooters => self.add(Loss::Footers),
                 RecordType::ProgTags => {
                     for part in record.children.iter().chain([record]) {
@@ -170,7 +174,11 @@ impl Losses {
         {
             self.add(Loss::Design);
         }
-        notes
+        if duplicate {
+            self.add(Loss::Timing);
+            timing = None;
+        }
+        (notes, timing)
     }
 
     pub(super) fn warn(&self, out: &mut Out) {
