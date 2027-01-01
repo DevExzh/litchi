@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In RTF, use `/ole[N]` to inspect embedded and linked objects, extract packaged files by their stored names and remove objects with their previews.
 - In DOCX, wrap a run or a text match in an inline content control, insert content beside a run without skipping a wrapper, and replace paragraph text while keeping inline equations.
 - In PPT, insert, remove and resize rows and columns and merge or split cells in grouped tables. Changing the whole table’s height now scales its rows in PowerPoint.
+- In XLSB, row and column edits update connection parameters and keep nearby reserved records intact. Sheet edits follow array and shared formulas, and worksheet copies keep query outputs.
 - In XLSB, copy a worksheet with `duplicateFrom`, rename sheets alongside UTF-16 XML and drawing text links, and remove chart sheets beside shared or array formulas.
 - In XLSB workbooks with VBA, insert blank worksheets or remove worksheets without code names. Sheet removal updates table references and connection parameters. Broken parameter links no longer block later removals, and an unresolved `OFFSET` no longer leaves other formula results stale.
 - In ODP and FODP, replacing shape text keeps list levels and numbering. Character formatting applies across nested spans and to empty text boxes.
