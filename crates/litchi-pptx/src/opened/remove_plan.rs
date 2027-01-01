@@ -259,29 +259,7 @@ impl Plan {
 }
 
 impl Snapshot {
-    /// Plan removal of one slide without mutation.
-    ///
-    /// Signed, macro-enabled, protected, and MCE-bearing packages
-    /// are refused. The selected slide must have exactly one registered layout
-    /// relationship and no incoming owner except its one presentation
-    /// relationship and the Parts it owns. Its notes slide, charts, media and
-    /// other Parts that nothing else targets are removed with it; Parts that
-    /// another owner still targets stay.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed refusal for an unsupported deletion boundary, or a
-    /// limit/allocation/OPC/XML error while constructing the exact candidate.
-    pub fn plan_slide_removal<'s>(
-        &self,
-        slide: impl Into<crate::slide::Selector<'s>>,
-    ) -> Result<Plan> {
-        let selected = resolve_slide(self, slide.into())?;
-        let position = self
-            .slides
-            .iter()
-            .position(|candidate| candidate.id == selected.id)
-            .ok_or_else(|| invalid("slide-removal selection lost its source position"))?;
+    pub(super) fn admit_removal(&self) -> Result<()> {
         if self.package.part_count() > self.limits.max_parts() {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Parts,
@@ -324,6 +302,34 @@ impl Snapshot {
                 "the presentation has an active modify-password verifier",
             );
         }
+        Ok(())
+    }
+
+    /// Plan removal of one slide without mutation.
+    ///
+    /// Signed, macro-enabled, protected, and MCE-bearing packages
+    /// are refused. The selected slide must have exactly one registered layout
+    /// relationship and no incoming owner except its one presentation
+    /// relationship and the Parts it owns. Its notes slide, charts, media and
+    /// other Parts that nothing else targets are removed with it; Parts that
+    /// another owner still targets stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for an unsupported deletion boundary, or a
+    /// limit/allocation/OPC/XML error while constructing the exact candidate.
+    pub fn plan_slide_removal<'s>(
+        &self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+    ) -> Result<Plan> {
+        let selected = resolve_slide(self, slide.into())?;
+        let position = self
+            .slides
+            .iter()
+            .position(|candidate| candidate.id == selected.id)
+            .ok_or_else(|| invalid("slide-removal selection lost its source position"))?;
+        self.admit_removal()?;
+        let presentation = self.package.get_part(&self.presentation_name)?;
         validate_presentation_owner(presentation.blob(), &selected)?;
 
         let owner = self.package.get_part(&selected.part_name)?;
@@ -608,7 +614,7 @@ pub(crate) fn removal_layout_edge(
     )
 }
 
-fn dependency_free_layout(package: &OpcPackage, slide: &dyn Part) -> Result<PackURI> {
+pub(super) fn dependency_free_layout(package: &OpcPackage, slide: &dyn Part) -> Result<PackURI> {
     let relationship = removal_layout_edge(slide.rels())?;
     if relationship.target_query().is_some() || relationship.target_fragment().is_some() {
         return refusal(
@@ -722,7 +728,7 @@ fn validate_presentation_owner(xml: &[u8], selected: &Slide) -> Result<()> {
 /// The removed slide's section entry leaves with it, so the p14 section list is
 /// admitted as it is for insertion.
 pub(crate) fn validate_removal_presentation_owner(xml: &[u8], relationship_id: &str) -> Result<()> {
-    validate_presentation_bindings(xml, relationship_id, 1, true)
+    validate_presentation_bindings(xml, &|id| id == relationship_id, 1, true)
 }
 
 const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -824,7 +830,7 @@ pub(crate) fn validate_removal_slide_surface(xml: &[u8]) -> Result<()> {
 /// Insertion additionally admits the PowerPoint 2010 section list, whose
 /// membership the insertion maintains.
 pub(crate) fn validate_insertion_owner(xml: &[u8], relationship_id: &str) -> Result<()> {
-    validate_presentation_bindings(xml, relationship_id, 0, true)
+    validate_presentation_bindings(xml, &|id| id == relationship_id, 0, true)
 }
 
 const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
@@ -840,9 +846,9 @@ pub(crate) const NON_POSITIONAL_EXTENSIONS: &[&str] = &[
 ];
 const SECTION_EXTENSION_URI: &str = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}";
 
-fn validate_presentation_bindings(
+pub(super) fn validate_presentation_bindings(
     xml: &[u8],
-    relationship_id: &str,
+    selected: &dyn Fn(&str) -> bool,
     expected_bindings: usize,
     sections: bool,
 ) -> Result<()> {
@@ -872,7 +878,7 @@ fn validate_presentation_bindings(
                         let value = attribute
                             .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                             .map_err(|error| Error::Xml(error.to_string()))?;
-                        if value.as_ref() == relationship_id {
+                        if selected(value.as_ref()) {
                             return refusal(
                                 SlideRemovalRefusal::SharedOwner,
                                 "a presentation feature also references the selected slide",
@@ -986,7 +992,7 @@ fn validate_presentation_bindings(
                                     reader.decoder(),
                                 )
                                 .map_err(|error| Error::Xml(error.to_string()))?;
-                            if value.as_ref() == relationship_id {
+                            if selected(value.as_ref()) {
                                 if element.local_name().as_ref() != b"sldId" {
                                     return refusal(
                                         SlideRemovalRefusal::SharedOwner,
