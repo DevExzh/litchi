@@ -500,7 +500,9 @@ pub(in crate::batch::dump) fn watermark(dump: &mut Dump, source: &crate::format:
             dump.items.pop();
             "dump skipped the DOC watermark to keep the replay within its limits"
         },
-        _ => "dump skipped DOC header drawings with a watermark that cannot be recreated as one text watermark",
+        _ => {
+            "dump skipped DOC header drawings with a watermark that cannot be recreated as one text watermark"
+        },
     };
     dump.warnings.push(
         Error::new(Code::UnsupportedProperty, warning)
