@@ -36,6 +36,8 @@ mod ppt_titles;
 mod pptx_model;
 #[path = "cli/property_reset.rs"]
 mod property_reset;
+#[path = "cli/rtf_review.rs"]
+mod rtf_review;
 #[path = "cli/templates.rs"]
 mod templates;
 #[path = "cli/xls_cell_runs.rs"]

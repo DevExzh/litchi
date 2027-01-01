@@ -100,7 +100,22 @@ pub(crate) fn try_set_sheet(
                 }
             }
         }
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit.commit().map_err(|error| {
+            if matches!(
+                error,
+                xlsx::Error::TabEditBlocked {
+                    reason: xlsx::TabEditBlock::TrackedWorkbook,
+                    ..
+                }
+            ) && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("name"))
+            {
+                return property_error(
+                    native_error(error).caused_by_argument(Code::UnsupportedProperty),
+                    key,
+                );
+            }
+            native_error(error)
+        })?;
         Commit::from_native_with_limit(file, source, native, limits.max_snapshot_bytes()).map(Some)
     })();
     file.check_source_for_replay()?;

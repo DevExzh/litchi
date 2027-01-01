@@ -11,6 +11,8 @@ use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
 
 pub(super) const TABLE: &str = "application/vnd.ms-excel.table";
+pub(super) const PRINTER_SETTINGS: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings";
 pub(super) const QUERY: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
 pub(super) const STRICT_QUERY: &str =
@@ -30,7 +32,7 @@ pub(super) fn collect(
         rt::VML_DRAWING => ct::OFC_VML_DRAWING,
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings"
         | "http://purl.oclc.org/ooxml/officeDocument/relationships/printerSettings" => {
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"
+            PRINTER_SETTINGS
         },
         rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
         rt::TABLE | rt::STRICT_TABLE => TABLE,
@@ -197,15 +199,7 @@ pub(super) fn check_sources(
                         unsupported("a table formula cannot be read. Remove the sheet in Excel")
                     })?;
                     names.retain_references(&tokens);
-                    if tokens.iter().any(|token| {
-                        matches!(token, super::Token::TableReference(r)
-                        if r.list_index.is_some_and(|id| tables.contains(&id)))
-                    }) {
-                        return Err(unsupported(
-                            "a table formula uses a column on this sheet. Redirect the formula in Excel before deleting the sheet",
-                        ));
-                    }
-                    super::check_formula_targets(tokens, tabs, &book.formula_context, None)
+                    super::check_formula_targets(tokens, tabs, &tables, &book.formula_context, None)
                         .map_err(|error| {
                             if matches!(error, Error::InvalidFormula(_)) {
                                 unsupported("a table formula has an unresolved sheet reference. Remove the sheet in Excel")
@@ -219,6 +213,38 @@ pub(super) fn check_sources(
     }
     blocked.check(book, true)?;
     Ok(tables)
+}
+
+/// Only surviving formulas can refer to a discarded table. Work on the
+/// final parts so changes to sheet views and local names are retained.
+pub(super) fn invalidate_tables(
+    package: &mut OpcPackage,
+    workbook: &PackURI,
+    ids: &HashSet<u32>,
+    limits: crate::raw::Limits,
+) -> Result<bool> {
+    let mut edits = Vec::new();
+    for part in package.iter_parts() {
+        if part.partname() != workbook
+            && !part
+                .content_type()
+                .eq_ignore_ascii_case(super::WORKSHEET_CONTENT_TYPE)
+            && !part.content_type().eq_ignore_ascii_case(TABLE)
+        {
+            continue;
+        }
+        let data = package.get_part(part.partname())?.blob();
+        if memchr::memmem::find(data, &[0x18, 0x19]).is_some()
+            && let Some(output) = crate::sheet::settings::invalidate_tables(data, ids, limits)?
+        {
+            edits.push((part.partname().clone(), output));
+        }
+    }
+    if edits.is_empty() {
+        return Ok(false);
+    }
+    package.replace_part_payloads(edits)?;
+    Ok(true)
 }
 
 /// Several surviving parts may block the edit. Select the first by URI
@@ -275,22 +301,82 @@ fn dependency(book: &Workbook, part: &PackURI, what: &str, table: bool) -> Error
     )
 }
 
+/// Excel keeps the original parameter formula and marks both endpoints
+/// of its local link as deleted. Further tab removals keep that slot.
+fn parameter_target(book: &Workbook, index: u16) -> bool {
+    let context = &book.formula_context;
+    context.is_internal_single_sheet_xti(index)
+        || context
+            .external_sheets
+            .get(usize::from(index))
+            .is_some_and(|xti| {
+                (xti.first_sheet, xti.last_sheet) == (-1, -1)
+                    && matches!(
+                        context.supporting_links.get(xti.external_link as usize),
+                        Some(crate::package::formula::SupportingLink::SelfWorkbook)
+                    )
+            })
+}
+
+#[cold]
+pub(super) fn parameter_error(
+    connection: &connections::Connection,
+    parameter: &connections::Parameter,
+    reason: &str,
+) -> Error {
+    Error::GridDependency {
+        reason: format!(
+            "connection parameter {:?} in {:?} {reason}",
+            parameter.name, connection.name
+        )
+        .into_boxed_str(),
+        placement: false,
+    }
+}
+
 fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
     let sources = book.connections().ok_or_else(|| unsupported(
         "the workbook cannot resolve its connections. Repair them in Excel before deleting the sheet",
     ))?;
-    for parameter in sources
+    for (source, parameter) in sources
         .connections
         .iter()
-        .flat_map(|source| &source.parameters)
+        .flat_map(|source| source.parameters.iter().map(move |p| (source, p)))
     {
+        // Excel stores a cell parameter as a single absolute PtgRef3d
+        // with an empty ancillary stream. BrtExternSheet keeps its slot
+        // even when its target becomes the deleted-sheet marker.
+        if parameter.parameter_type == ParameterType::CellReference
+            && let Some(ParameterValue::CellFormula(bytes)) = &parameter.value
+            && bytes.len() == 17
+            && let Ok((formula, 17)) =
+                crate::formula::FormulaStreams::parse(bytes, book.raw_limits_value())
+            && let (tokens, []) = formula.parts()
+            && let Ok(
+                [
+                    super::Token::CellRef3d {
+                        sheet_index,
+                        row_relative: false,
+                        col_relative: false,
+                        ..
+                    },
+                ],
+            ) = super::Parser::new(tokens, book.raw_limits_value())
+                .parse()
+                .as_deref()
+            && parameter_target(book, *sheet_index)
+        {
+            continue;
+        }
         if !matches!(
             parameter.parameter_type,
             ParameterType::Prompt | ParameterType::Value
         ) || matches!(parameter.value, Some(ParameterValue::CellFormula(_)))
         {
-            return Err(unsupported(
-                "a connection parameter may read this sheet. Change its source in Excel before deleting the sheet",
+            return Err(parameter_error(
+                source,
+                parameter,
+                "may read this sheet. Change its source in Excel before deleting the sheet",
             ));
         }
     }

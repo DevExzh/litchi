@@ -14,6 +14,9 @@ pub(super) struct Layout {
 impl Layout {
     pub(super) fn collect(&mut self, out: &mut Out, node: &Node<'_>, index: usize) {
         self.pictures.collect(node, index);
+        if node.has_validations() {
+            out.skip_sheet_format(index, "ODS data validation");
+        }
         if node.has_conditional_formats() {
             out.skip_sheet_format(index, "ODS conditional formatting");
         }

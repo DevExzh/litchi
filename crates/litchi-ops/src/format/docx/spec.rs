@@ -60,7 +60,7 @@ pub enum Kind {
     Row,
     /// A table cell, `tc[N]`.
     Cell,
-    /// A block content control, `sdt[N]`.
+    /// A block or inline content control, `sdt[N]`.
     Sdt,
     /// An equation: display math of a block container, `oMathPara[N]` (an
     /// `m:oMathPara`, bare or held in a `w:p`), inline math of a

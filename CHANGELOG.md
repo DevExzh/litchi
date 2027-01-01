@@ -10,7 +10,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In ODT and FODT, read, fill, rename and remove Writer form fields and inline content controls with `formfield` and `sdt` paths.
+- XLSX row, column and cell shifts move form and ActiveX controls, update links and editable ranges, and preserve saved views. Sheet edits can rewrite UTF-16 XML.
+- In DOCX, wrap a run or a text match in an inline content control, insert content beside a run without skipping a wrapper, and replace paragraph text while keeping inline equations.
+- In PPT, insert, remove and resize rows and columns and merge or split cells in grouped tables. Changing the whole table’s height now scales its rows in PowerPoint.
+- In XLSB, copy a worksheet with `duplicateFrom`, rename sheets alongside UTF-16 XML and drawing text links, and remove chart sheets beside shared or array formulas.
+- In XLSB workbooks with VBA, insert blank worksheets or remove worksheets without code names. Sheet removal updates table references and connection parameters. Broken parameter links no longer block later removals, and an unresolved `OFFSET` no longer leaves other formula results stale.
+- In ODP and FODP, replacing shape text keeps list levels and numbering. Character formatting applies across nested spans and to empty text boxes.
+- In PPT, set and replay transition speed and advance time without a visual effect. Shared speaker notes stay with the owner when slides move and transfer to a remaining slide when the owner is removed.
+- In Keynote, remove slide tables, shapes, text boxes and pictures together with their animation builds and playback steps.
+- In ODS, merging keeps the contents of the other cells hidden instead of deleting them, as Calc does, and unmerging reveals them. Calc counts hidden values in formulas over the range, Excel does not. Batch edits keep validation rules on untouched rows, and sheet edits update form bindings and recorded cell positions.
+- In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.
+- In RTF, list editing permissions and review tracked insertions, deletions, moves and character formatting changes individually or in bulk. A bulk review warns about tracked changes that it cannot reach.
 - In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
 - In XLSX, XLSB, DOCX and PPTX, edit axis titles, fonts and visibility on extended charts and set bounds, major and minor units, gridlines and number formats on their value axes.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
@@ -25,6 +35,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
 - In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
 - XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
+- In XLS, insert or remove rows and columns with formulas and internal hyperlinks, and remove worksheets beside Excel 4 macro sheets in workbooks without VBA.
+- In XLS, add or change a classic array formula or a one- or two-input what-if table by selecting its entire result range.
 - ODT and FODT table formulas follow cells through grid edits and row copies, keep valid results and mark broken references with `?`.
 - ODT and FODT tables support inserting, removing and moving cells and columns, copying rows, and moving rows across merged cells. Grid edits clear affected formula results.
 - In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
@@ -1060,6 +1072,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Edit ODT, ODS and ODP files that contain versioned embedded documents. Writer charts now report `column` for upright columns and `bar` for horizontal bars.
+- Wildcard queries now work in FODS spreadsheets and in ODS files with a UTF-8 byte-order mark. FODS supports editing and removing conditional formats and data validations.
+- DOC queries work after Word resaves a converted file, list objects in text boxes and report icon display correctly. If a tracked change blocks object removal, the error names the revision.
+- RTF files with empty picture properties open correctly. Conversions to DOCX, ODT and DOC cut cropped bitmaps to the visible part, keep photographs small and warn about hidden parts and omitted pictures.
 - PPT batches fit more embedded WAVs. Replacing a sound frees unused samples, and dump replay preserves unnamed clips.
 - XLSX sheet removal preserves unmarked UTF-16 custom XML. Removing the last chart or picture releases its empty drawing. Replacing a fill keeps extensions on surviving gradient stops.
 - Listing the equations of a DOC with very many equations takes seconds instead of minutes.

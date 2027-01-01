@@ -525,26 +525,13 @@ fn a_surviving_extended_validation_tracks_a_deleted_sheet_without_changing_its_r
 
 #[test]
 fn refusal_identifies_the_worksheet_and_formula_kind() {
-    for (source, remove, expected) in [
-        (
-            &include_bytes!("../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb")[..],
-            1usize,
-            "table on /sheet[2]",
-        ),
-        (
-            &include_bytes!(
-                "../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb"
-            )[..],
-            1,
-            "array formula on /sheet[1]",
-        ),
-    ] {
-        let p = Package::from_bytes(source).unwrap();
-        let mut edit = p.edit().unwrap();
-        let err = edit.remove_sheet(remove).unwrap_err().to_string();
-        assert!(err.contains(expected), "{err}");
-        assert!(edit.commit().unwrap().patch().is_noop());
-    }
+    let source =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let p = Package::from_bytes(source).unwrap();
+    let mut edit = p.edit().unwrap();
+    let err = edit.remove_sheet(1usize).unwrap_err().to_string();
+    assert!(err.contains("array formula on /sheet[1]"), "{err}");
+    assert!(edit.commit().unwrap().patch().is_noop());
 }
 
 #[test]

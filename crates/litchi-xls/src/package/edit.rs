@@ -807,6 +807,22 @@ impl Edit {
             .map_err(Error::from)
     }
 
+    /// Replace all results of an array or what-if table, retaining each cell's XF.
+    /// Excel recalculates the results. A commit cannot split an existing group.
+    ///
+    /// # Errors
+    ///
+    /// Returns a worksheet, formula, input or transaction error without staging a partial range.
+    pub fn set_formula_group(
+        &mut self,
+        sheet: usize,
+        group: cell_values::FormulaGroup<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_formula_group(sheet.into(), group)
+            .map_err(Error::from)
+    }
+
     /// Change one cell's alignment, border styles or fill.
     ///
     /// # Errors

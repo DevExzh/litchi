@@ -215,7 +215,7 @@ struct Planner<'a> {
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
-    formats: Formats,
+    formats: Formats<'a>,
     links: std::collections::HashMap<usize, links::Edit<'a>>,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
@@ -525,7 +525,14 @@ impl<'a> Planner<'a> {
         } else {
             None
         };
-        let markup = self.story_markup(story, text, None, run_style)?;
+        let markup = if reference.cell.is_none()
+            && reference.object.scope == Scope::Page
+            && story.paragraphs.iter().any(|p| p.level > 0)
+        {
+            self.list_text(story, text)?
+        } else {
+            self.story_markup(story, text, None, run_style)?
+        };
         if let Some(empty) = &story.empty {
             return self.expand(empty.clone(), &markup);
         }
@@ -636,6 +643,14 @@ impl<'a> Planner<'a> {
         match selected.kind {
             RunKind::Link => unreachable!(),
             RunKind::Span => {
+                if selected.has_nested_styles() {
+                    // Leave the outer tag available for formatting in the same set.
+                    self.formats.replaced.insert(selected.start_tag.start);
+                    if !encoded.plain {
+                        self.push(selected.content.clone(), Fragment::Markup(encoded.markup));
+                        return Ok(());
+                    }
+                }
                 let tag_end = if selected.content.start > selected.range.start {
                     selected.content.start
                 } else {

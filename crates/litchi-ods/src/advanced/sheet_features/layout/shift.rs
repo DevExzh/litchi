@@ -13,6 +13,7 @@ use std::ops::Range;
 
 pub(in crate::advanced) mod charts;
 mod columns;
+mod controls;
 mod database;
 mod insert;
 mod merges;
@@ -20,6 +21,7 @@ pub(super) mod notes;
 mod padding;
 mod parts;
 mod pictures;
+mod recorded;
 mod references;
 mod removal;
 pub(crate) mod results;
@@ -165,11 +167,15 @@ impl Grid<'_> {
         spans.iter().any(|s| {
             sf::drawing::grid_object(s)
                 || sf::is_element(s, sf::DRAW, "object")
+                || s.namespace.as_deref() == Some(OFFICE)
+                    && matches!(s.local.as_str(), "forms" | "event-listeners" | "script")
                 || s.namespace.as_deref() == Some(TABLE)
                     && match s.local.as_str() {
                         "database-ranges" | "named-range" | "named-expression"
-                        | "content-validation" => true,
-                        "table-cell" => xml[s.start..s.tag_end].contains("table:formula"),
+                        | "content-validation" | "tracked-changes" => true,
+                        "table-cell" | "covered-table-cell" => {
+                            xml[s.start..s.tag_end].contains("table:formula")
+                        },
                         _ => false,
                     }
         })
@@ -234,7 +240,7 @@ impl Grid<'_> {
     ) -> Result<Inserts> {
         let mut inserts = Inserts::default();
         let sheet = &self.spans[self.table];
-        let mut database_end = 0;
+        let mut skip_until = 0;
         let mut row = 0u32;
         let mut column = 0u32;
         let mut deleted_row = false;
@@ -255,13 +261,25 @@ impl Grid<'_> {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
             }
-            if change.rows().is_none()
-                && s.namespace.as_deref() == Some(OFFICE)
-                && matches!(s.local.as_str(), "event-listeners" | "script")
-            {
+            if change.rows().is_none() && parent.is_some() {
+                if sf::is_element(s, TABLE, "tracked-changes") && s.parent == parent {
+                    skip_until = s.end;
+                    continue;
+                }
+                if s.namespace.as_deref() != Some(TABLE)
+                    && self.control(
+                        index,
+                        change,
+                        sheet.start <= s.start && s.start < sheet.end,
+                        edits,
+                    )?
+                {
+                    continue;
+                }
+            }
+            if change.rows().is_none() && sf::is_element(s, OFFICE, "script") {
                 // Calc emits an empty Basic library even in a macro-free FODS.
-                if s.local == "script"
-                    && let Some(child) = spans.get(index + 1)
+                if let Some(child) = spans.get(index + 1)
                     && child.parent == Some(index)
                     && sf::is_element(child, "http://openoffice.org/2004/office", "libraries")
                     && child.tag_end == child.end
@@ -269,7 +287,9 @@ impl Grid<'_> {
                 {
                     continue;
                 }
-                return invalid("ODS sheet edit cannot update scripts or event listeners");
+                return invalid(
+                    "ODS office:script can refer to the edited sheet. Detach the script before editing sheets",
+                );
             }
             let map = sf::is_element(s, sf::STYLE, "map")
                 && s.parent.and_then(|p| spans[p].parent).is_some_and(|p| {
@@ -286,11 +306,11 @@ impl Grid<'_> {
             if parent.is_none_or(|i| s.start <= spans[i].start) && !map {
                 continue;
             }
-            if s.start < database_end {
+            if s.start < skip_until {
                 continue;
             }
             if sf::is_element(s, TABLE, "database-ranges") && s.parent == parent {
-                database_end = s.end;
+                skip_until = s.end;
                 continue;
             }
             if s.namespace.as_deref() == Some(TABLE)
@@ -316,7 +336,7 @@ impl Grid<'_> {
                 && s.namespace.as_deref() == Some(sf::DRAW)
                 && self.picture(index, change, selected, &mut positions, edits)?
             {
-                database_end = s.end;
+                skip_until = s.end;
                 continue;
             }
             if sf::is_element(s, sf::TEXT, "a") {
@@ -408,7 +428,8 @@ impl Grid<'_> {
             let mut origin = Origin {
                 local: selected,
                 fixed_offsets: named,
-                planes: results.is_some() && (s.local == "table-cell" || named),
+                planes: results.is_some()
+                    && (matches!(s.local.as_str(), "table-cell" | "covered-table-cell") || named),
                 deleted: None,
                 owner: parent.and((named || validation || conditional || map).then_some(index)),
             };
@@ -480,7 +501,7 @@ impl Grid<'_> {
                         });
                         if areas.is_empty() {
                             put(edits, s.start..s.end, String::new());
-                            database_end = s.end;
+                            skip_until = s.end;
                             tag = None;
                             break;
                         }

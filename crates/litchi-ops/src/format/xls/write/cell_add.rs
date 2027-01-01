@@ -101,6 +101,10 @@ pub(crate) fn add_cell(
     }
     let parent = crate::path::resolve::get(&Nav::coordinates(file), parent)?;
     let sheet = parent.sheet_position();
+    if super::groups::requested(node.props()) {
+        let (commit, at) = super::groups::write(file, &parent, node.props(), true, limits)?;
+        return Ok((commit, cell_path(sheet, at)));
+    }
     let mut address = None;
     let mut payload = Props::new();
     let mut kind = None;
@@ -298,13 +302,16 @@ pub(crate) fn add_cell(
     } else {
         file.apply_cell_link(sheet, at, &links, Some(commit), limits)?
     };
-    let path = Path::from_steps([
+    Ok((commit, cell_path(sheet, at)))
+}
+
+fn cell_path(sheet: usize, at: Reference) -> Path<'static> {
+    Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet))),
         Step::new(
             Label::cell(at.column().into(), at.row().into())
                 .as_str()
                 .to_owned(),
         ),
-    ]);
-    Ok((commit, path))
+    ])
 }

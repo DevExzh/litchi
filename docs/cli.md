@@ -616,7 +616,7 @@ Protection, I/O and resource limits still abort both modes.
 | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 | 7 | Corrupt input | `corrupt_file`, `invalid_input` |
 | 8 | Protected | `document_protected` |
-| 9 | Partial | A selector extraction with skipped nodes, a `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
+| 9 | Partial | A selector extraction with skipped nodes, a `--best-effort` batch with failed items, a `--unsupported warn` write that skipped properties, a saved PPT chart with a `stale_preview` warning, or a review that leaves tracked changes |
 
 The codes are described in [Errors and limits](guide/errors-and-limits.md#codes).
 

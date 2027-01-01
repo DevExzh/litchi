@@ -255,8 +255,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use an ungrouped table without rotation or flips",
-        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
+        follow_up: "Remove rotation or flips from the table and its cells",
+        reason: "To insert across merged cells, use a native table with no rotation or flips on the table or its cells.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -265,8 +265,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use an ungrouped table without rotation or flips",
-        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
+        follow_up: "Remove rotation or flips from the table and its cells",
+        reason: "To insert across merged cells, use a native table with no rotation or flips on the table or its cells.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -275,8 +275,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use an ungrouped table without rotation or flips",
-        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips.",
+        follow_up: "Remove rotation or flips from the table and its cells",
+        reason: "To remove across merged cells, use a native table with no rotation or flips on the table or its cells.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -285,8 +285,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use an ungrouped table without rotation or flips",
-        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips.",
+        follow_up: "Remove rotation or flips from the table and its cells",
+        reason: "To remove across merged cells, use a native table with no rotation or flips on the table or its cells.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -307,16 +307,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "Resolve review history or change the active slide show range in PowerPoint",
         reason: "If review history or a numbered slide show range blocks slide removal, resolve the reviews or change the range in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "slide",
-            context: "native-visibility-record",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Use one valid timing record per slide",
-        reason: "A transition speed needs an effect, so set the effect before or alongside the speed.",
     },
 ];
 

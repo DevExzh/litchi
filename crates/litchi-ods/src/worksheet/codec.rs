@@ -58,6 +58,7 @@ pub(crate) enum NamespaceKind {
 
 struct Attributes {
     hidden: bool,
+    validation: bool,
     name: Option<String>,
     style_name: Option<String>,
     template_name: Option<String>,
@@ -78,6 +79,7 @@ impl Default for Attributes {
     fn default() -> Self {
         Self {
             hidden: false,
+            validation: false,
             name: None,
             style_name: None,
             template_name: None,
@@ -148,6 +150,7 @@ impl Attributes {
             };
             if namespace == TABLE_NAMESPACE.as_bytes() {
                 match local {
+                    b"content-validation-name" => result.validation = !value.is_empty(),
                     b"visibility" => {
                         result.hidden = matches!(value.as_ref(), "collapse" | "filter")
                     },
@@ -1475,6 +1478,7 @@ struct SheetLayout {
     drawings: bool,
     pictures: u32,
     conditional: bool,
+    validation: bool,
 }
 
 impl LayoutIndex {
@@ -1546,6 +1550,7 @@ impl LayoutIndex {
             drawings: false,
             pictures: 0,
             conditional: false,
+            validation: false,
         });
     }
 }
@@ -1851,7 +1856,7 @@ impl WorksheetHandler {
                             ));
                         }
                         self.current_cell = Some(OpenCell {
-                            attributes: Attributes::from_resolved::<false>(
+                            attributes: self.cell_attributes(
                                 element,
                                 resolver,
                                 decoder,
@@ -1974,7 +1979,7 @@ impl WorksheetHandler {
                                 "empty table cell is outside a worksheet row".to_string(),
                             ));
                         }
-                        let attributes = Attributes::from_resolved::<false>(
+                        let attributes = self.cell_attributes(
                             element,
                             resolver,
                             decoder,
@@ -3342,26 +3347,24 @@ pub(super) fn write_cell_bounded(
         bounded_push(output, &escape_attribute(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
-    if !covered {
-        write_value_attributes_bounded(output, &cell.value, max_bytes)?;
-        // Calc shows the explicit value, so a rewritten row must keep the one
-        // of a neighboring cell whose paragraphs say something else.
-        if source.string_value
-            && let CellValue::Text(value) = &cell.value
-            && !value.is_empty()
-            && *value != cell.text
-        {
-            bounded_push(output, " office:string-value=\"", max_bytes)?;
-            bounded_push(output, &escape_attribute(value), max_bytes)?;
-            bounded_push(output, "\"", max_bytes)?;
-        }
-        if source.calcext
-            && let Some(token) = calcext_token(&cell.value)
-        {
-            bounded_push(output, " calcext:value-type=\"", max_bytes)?;
-            bounded_push(output, token, max_bytes)?;
-            bounded_push(output, "\"", max_bytes)?;
-        }
+    write_value_attributes_bounded(output, &cell.value, max_bytes)?;
+    // Calc shows the explicit value, so a rewritten row must keep the one
+    // of a neighboring cell whose paragraphs say something else.
+    if source.string_value
+        && let CellValue::Text(value) = &cell.value
+        && !value.is_empty()
+        && *value != cell.text
+    {
+        bounded_push(output, " office:string-value=\"", max_bytes)?;
+        bounded_push(output, &escape_attribute(value), max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
+    }
+    if source.calcext
+        && let Some(token) = calcext_token(&cell.value)
+    {
+        bounded_push(output, " calcext:value-type=\"", max_bytes)?;
+        bounded_push(output, token, max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
     }
     if cell.text.is_empty()
         && cell.hyperlinks.is_empty()
@@ -3577,9 +3580,7 @@ fn write_cell_inner(
         output.push_str(&escape_attribute(style_name));
         output.push('"');
     }
-    if !covered {
-        write_value_attributes(output, &cell.value);
-    }
+    write_value_attributes(output, &cell.value);
     if body.is_none()
         && cell.text.is_empty()
         && cell.hyperlinks.is_empty()
