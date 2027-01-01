@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In PPT, set and replay transition speed and advance time without a visual effect. Shared speaker notes stay with the owner when slides move and transfer to a remaining slide when the owner is removed.
 - In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.
 - In RTF, list editing permissions and review tracked insertions, deletions, moves and character formatting changes individually or in bulk. A bulk review warns about tracked changes that it cannot reach.
 - In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
