@@ -154,8 +154,7 @@ fn check_golden(name: &str, actual: &str) {
 fn query<'f>(docx: &'f Docx, selector: &str) -> Result<Vec<(Node<'f>, String)>> {
     let query = Query::parse(selector)?;
     let plan = Plan::compile(&query, FileFormat::Docx)?;
-    let nav = Nav::new(docx);
-    let mut walk = Walk::new(&nav, PlanRef::Borrowed(&plan))?;
+    let mut walk = Nav::new(docx).query(&plan)?;
     let mut matches = Vec::new();
     while let Some(hit) = walk.next_hit() {
         let hit = hit?;
@@ -1184,13 +1183,14 @@ fn capabilities_match_live_paths_queries_and_views() {
         )
         .expect("add a footnote")
         .into_file();
-    let mut parted = parted
+    let parted = parted
         .add(
             "/body/p[1]",
             crate::NewNode::wire("endnote").prop(crate::Key::wire("text"), "End"),
         )
         .expect("add an endnote")
         .into_file();
+    let mut parted = story_positions::with_links(&parted);
     for path in ["/body/p[1]", "/header[1]/p[1]", "/footer[1]/p[1]"] {
         parted = parted
             .add(

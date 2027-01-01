@@ -882,7 +882,11 @@
         "body",
         "cell",
         "sdt",
-        "textbox"
+        "textbox",
+        "header",
+        "footer",
+        "footnote",
+        "endnote"
       ],
       "elementAliases": [
         "p"
@@ -3772,7 +3776,11 @@
       },
       "paths": {
         "positional": [
-          "/body/p[N]/hyperlink[M]"
+          "/body/p[N]/hyperlink[M]",
+          "/header[N]/p[M]/hyperlink[K]",
+          "/footer[N]/p[M]/hyperlink[K]",
+          "/footnote[N]/p[M]/hyperlink[K]",
+          "/endnote[N]/p[M]/hyperlink[K]"
         ]
       },
       "properties": {
@@ -3970,7 +3978,11 @@
       "parent": [
         "body",
         "cell",
-        "sdt"
+        "sdt",
+        "header",
+        "footer",
+        "footnote",
+        "endnote"
       ],
       "elementAliases": [
         "tbl"
@@ -5140,7 +5152,11 @@
         "body",
         "cell",
         "sdt",
-        "paragraph"
+        "paragraph",
+        "header",
+        "footer",
+        "footnote",
+        "endnote"
       ],
       "elementAliases": [
         "contentcontrol"
@@ -6304,6 +6320,20 @@
           "/header[N]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "p"
+        },
+        {
+          "element": "table",
+          "pathSegment": "tbl"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
+        }
+      ],
       "properties": {
         "type": {
           "type": "enum",
@@ -6493,6 +6523,20 @@
           "/footer[N]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "p"
+        },
+        {
+          "element": "table",
+          "pathSegment": "tbl"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
+        }
+      ],
       "properties": {
         "type": {
           "type": "enum",
@@ -6714,6 +6758,20 @@
           "/footnote[N]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "p"
+        },
+        {
+          "element": "table",
+          "pathSegment": "tbl"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
+        }
+      ],
       "properties": {
         "id": {
           "type": "int",
@@ -6949,6 +7007,20 @@
           "/endnote[N]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "p"
+        },
+        {
+          "element": "table",
+          "pathSegment": "tbl"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
+        }
+      ],
       "properties": {
         "id": {
           "type": "int",
@@ -15383,7 +15455,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "Before a move, repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
+      "reason": "Move paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
     },
     {
       "subject": "operation",
@@ -15392,7 +15464,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "Before a swap, repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
+      "reason": "Swap paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
     },
     {
       "subject": "operation",

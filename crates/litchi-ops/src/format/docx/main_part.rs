@@ -200,17 +200,19 @@ impl Docx {
             Option<&litchi_docx::document::Snapshot>,
         ),
     ) -> Result<Commit> {
-        // Pending deletions still own their content. A copy has already
-        // prepared its new parts and can only add anchors.
+        // Cross-story moves stage new relationships before releasing the
+        // old ones. A copy only adds anchors to its pending snapshot.
+        let moved = graph.is_some() && pending.is_none();
         let released_stories: Vec<_> = stories
             .iter()
-            .filter(|part| released(&part.before, &part.after))
+            .filter(|part| moved || released(&part.before, &part.after))
             .map(|part| &part.name)
             .collect();
         // Native removals have already established the loss and tried
         // their committed XML. Only a pending edit needs that work here.
-        let release = graph.is_none()
-            && (pending.is_none() || !released_stories.is_empty() || released(&before, &after));
+        let release = moved
+            || graph.is_none()
+                && (pending.is_none() || !released_stories.is_empty() || released(&before, &after));
         if release
             && stories.is_empty()
             && let Some(source) = pending

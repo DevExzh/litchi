@@ -29,7 +29,7 @@ fn possible(xml: &[u8]) -> bool {
 // paragraph have no run slot). An end paired with an internal start is
 // temporarily inside so native edits can validate the complete range.
 #[derive(Default)]
-struct Boundary {
+pub(super) struct Boundary {
     before: Vec<u8>,
     after: Vec<u8>,
     temporary: usize,
@@ -659,4 +659,49 @@ fn cut(
         }
     }
     splice(xml, edits, budget).map(Some)
+}
+
+// Use the same marker placement as a cut within the body. A whole pair
+// outside the block travels in its own namespace scope.
+pub(super) fn story_block(
+    source: &Snapshot,
+    path: &ElementPath,
+    budget: usize,
+) -> Result<(Snapshot, Boundary)> {
+    let mut boundaries = Default::default();
+    let prepared = if possible(source.xml_bytes())
+        && let Some(after) = cut(
+            source,
+            std::slice::from_ref(path),
+            &mut boundaries,
+            None,
+            budget,
+        )? {
+        litchi_docx::document::raw::Tree::from_xml(Arc::unwrap_or_clone(after), Default::default())?
+            .source()
+            .clone()
+    } else {
+        source.clone()
+    };
+    let [boundary, _] = boundaries;
+    Ok((prepared, boundary))
+}
+
+impl Boundary {
+    pub(super) fn enclose(mut self, mut block: Vec<u8>) -> Result<Vec<u8>> {
+        if self.temporary > 0 {
+            let at = memchr::memrchr(b'<', &block).ok_or_else(invalid)?;
+            let start = at.checked_sub(self.temporary).ok_or_else(invalid)?;
+            let mut end = block.split_off(at);
+            let mut markers = block.split_off(start);
+            block.append(&mut end);
+            block.append(&mut markers);
+        }
+        if self.before.is_empty() && self.after.is_empty() {
+            return Ok(block);
+        }
+        self.before.append(&mut block);
+        self.before.append(&mut self.after);
+        Ok(self.before)
+    }
 }

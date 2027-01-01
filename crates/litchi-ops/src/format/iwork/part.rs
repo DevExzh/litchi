@@ -673,11 +673,11 @@ impl Iwork {
             },
             #[cfg(feature = "numbers")]
             Part::Table(ref cells) => {
-                // Only cells carry text. Visiting rows and columns here would
-                // materialize their paths and sizes for the entire grid.
+                // Stats counts axes and outline emits their paths directly.
+                // Neither needs the grid's individual height and width records.
                 let end = match _mode {
                     Mode::Text | Mode::Annotated => cells.cell_count(),
-                    _ => cells.len(),
+                    _ => cells.axis_start(),
                 };
                 for slot in 0..end {
                     items.push((At::new(part, slot), cells.item(self, slot)));
@@ -817,7 +817,14 @@ mod tests {
             file.view(mode).expect("text");
             assert_eq!(states(&file), ["cells 2/2"]);
         }
-        file.view(crate::view::Mode::Outline).expect("outline");
+        let stats = file.view(crate::view::Mode::Stats).expect("stats");
+        assert!(stats.contains("row: 22"));
+        assert!(stats.contains("col: 7"));
+        let outline = file.view(crate::view::Mode::Outline).expect("outline");
+        assert!(outline.ends_with("/sheet[1]/table[1]/col[7]\n"));
+        assert_eq!(states(&file), ["cells 2/2"]);
+        let row = file.get("/sheet[1]/table[1]/row[2]").expect("row");
+        let _ = row.view().format().expect("height");
         assert_eq!(states(&file), ["cells 2/2+axes"]);
     }
 
