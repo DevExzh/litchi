@@ -10,7 +10,7 @@ mod model;
 mod tests;
 
 pub(crate) use codec::Collector as ConditionalFormatCollector;
-pub(crate) use codec::parse_cf;
+pub(crate) use codec::{parse_cf, parse_style};
 
 pub use model::{
     Alignment as ConditionalAlignment, Border as ConditionalBorder,

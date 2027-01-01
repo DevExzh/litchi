@@ -1,5 +1,6 @@
 //! XLS workbook settings and document properties in replay order.
 
+mod colors;
 pub(super) mod filters;
 mod groups;
 pub(super) mod names;
@@ -259,6 +260,7 @@ fn append(
 /// Workbook-local state for projecting rich cells.
 #[derive(Default)]
 pub(super) struct Runs {
+    pub(super) colors: colors::Colors,
     pub(super) widths: widths::Widths,
     pub(super) formulas: bool,
     pub(super) present: bool,
