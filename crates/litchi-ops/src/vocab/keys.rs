@@ -48,7 +48,7 @@ pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 /// `aggregate` (string): pivottable in xlsb, xlsx.
 pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
-/// `alias` (string): sdt in docx.
+/// `alias` (string): sdt in docx, odm, odt, oth.
 pub const ALIAS: PropKey<Text> = PropKey::new("alias");
 
 /// `allowBlank` (bool): dataValidation in ods, xls, xlsb, xlsx.
@@ -381,7 +381,7 @@ pub const CHARTAREAFILL: PropKey<Text> = PropKey::new("chartareafill");
 /// `chartborder` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
-/// `checked` (bool): formfield, sdt in doc, docx.
+/// `checked` (bool): formfield, sdt in doc, docx, odm, odt, oth.
 pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
 /// `childCount` (int, read only): element in odf.
@@ -1038,7 +1038,7 @@ pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 /// `itemCount` (int, read only): slicer in xlsx.
 pub const ITEM_COUNT: PropKey<i64> = PropKey::new("itemCount");
 
-/// `items` (list | string): formfield, sdt in docx.
+/// `items` (list | string): formfield, sdt in docx, odm, odt, oth.
 pub const ITEMS: PropKey<List> = PropKey::new("items");
 
 /// `keepAspect` (bool): group in ppt, pptx.
@@ -1554,7 +1554,7 @@ pub const PIVOT_CACHE_ID: PropKey<i64> = PropKey::new("pivotCacheId");
 /// `pivotTable` (string): slicer in xlsx.
 pub const PIVOT_TABLE: PropKey<Text> = PropKey::new("pivotTable");
 
-/// `placeholder` (bool): sdt in docx.
+/// `placeholder` (bool): sdt in docx, odm, odt, oth.
 pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 
 /// `placeholderText` (string): sdt in docx.
@@ -1716,7 +1716,7 @@ pub const RESOURCE_COUNT: PropKey<i64> = PropKey::new("resourceCount");
 /// `restart` (string): animation in pptx.
 pub const RESTART: PropKey<Text> = PropKey::new("restart");
 
-/// `result` (int): formfield in docx.
+/// `result` (int): formfield in docx, odm, odt, oth.
 pub const RESULT: PropKey<i64> = PropKey::new("result");
 
 /// `returnToParent` (bool): zoom in pptx.
@@ -2139,7 +2139,7 @@ pub const TABLE_SOURCE: PropKey<Text> = PropKey::new("tableSource");
 /// `tabs` (list): heading, paragraph, style in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
-/// `tag` (string): element, sdt in docx, odf.
+/// `tag` (string): element, sdt in docx, odf, odm, odt, oth.
 pub const TAG: PropKey<Text> = PropKey::new("tag");
 
 /// `tailEndWidth` (length): connector, placeholder, shape in odp.
@@ -6172,7 +6172,7 @@ pub mod formfield {
     use super::*;
 
     /// `checked` (bool), scoped to the `formfield` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
     /// `default` (string, read only), scoped to the `formfield` element.
@@ -6192,15 +6192,15 @@ pub mod formfield {
     pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
     /// `items` (list), scoped to the `formfield` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ITEMS: PropKey<List> = PropKey::new("items");
 
     /// `name` (string), scoped to the `formfield` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `result` (int), scoped to the `formfield` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const RESULT: PropKey<i64> = PropKey::new("result");
 
     /// `start` (int, read only), scoped to the `formfield` element.
@@ -6208,11 +6208,11 @@ pub mod formfield {
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `text` (string), scoped to the `formfield` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (enum | string), scoped to the `formfield` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 
     /// `value` (string, read only), scoped to the `formfield` element.
@@ -10689,23 +10689,23 @@ pub mod revision {
     pub const REVISION_ID: PropKey<i64> = PropKey::new("revision.id");
 
     /// `action` (enum), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const ACTION: PropKey<tokens::revision::Action> = PropKey::new("action");
 
     /// `author` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `date` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const DATE: PropKey<Text> = PropKey::new("date");
 
     /// `end` (int, read only), scoped to the `revision` element.
     /// Declared by doc.
     pub const END: PropKey<i64> = PropKey::new("end");
 
-    /// `id` (int, read only), scoped to the `revision` element.
-    /// Declared by docx.
+    /// `id` (int | string, read only), scoped to the `revision` element.
+    /// Declared by docx, odm, odt, oth.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `nativePath` (string, read only), scoped to the `revision` element.
@@ -10717,11 +10717,11 @@ pub mod revision {
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `text` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 }
 
@@ -11334,11 +11334,11 @@ pub mod sdt {
     use super::*;
 
     /// `alias` (string), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ALIAS: PropKey<Text> = PropKey::new("alias");
 
     /// `checked` (bool), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
     /// `editable` (bool, read only), scoped to the `sdt` element.
@@ -11354,15 +11354,15 @@ pub mod sdt {
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
     /// `items` (string), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ITEMS: PropKey<Text> = PropKey::new("items");
 
-    /// `lock` (enum), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// `lock` (enum | string), scoped to the `sdt` element.
+    /// Declared by docx, odm, odt, oth.
     pub const LOCK: PropKey<tokens::sdt::Lock> = PropKey::new("lock");
 
     /// `placeholder` (bool), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 
     /// `placeholderText` (string), scoped to the `sdt` element.
@@ -11370,15 +11370,15 @@ pub mod sdt {
     pub const PLACEHOLDER_TEXT: PropKey<Text> = PropKey::new("placeholderText");
 
     /// `tag` (string), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const TAG: PropKey<Text> = PropKey::new("tag");
 
     /// `text` (string), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (string), scoped to the `sdt` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 
     /// `comboBox.lastValue` (string), scoped to the `sdt` element.
@@ -15778,6 +15778,12 @@ pub mod odm {
         /// Declared by the format-qualified schema domain.
         pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
     }
+    pub mod revision {
+        use super::super::*;
+        /// `id` in `odm`'s `revision` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `odm`'s `row` element.
@@ -15795,6 +15801,12 @@ pub mod odm {
         /// `underline` in `odm`'s `run` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod sdt {
+        use super::super::*;
+        /// `lock` in `odm`'s `sdt` element.
+        /// Declared by the format-qualified schema domain.
+        pub const LOCK: PropKey<Text> = PropKey::new("lock");
     }
     pub mod style {
         use super::super::*;
@@ -16084,6 +16096,12 @@ pub mod odt {
         /// Declared by the format-qualified schema domain.
         pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
     }
+    pub mod revision {
+        use super::super::*;
+        /// `id` in `odt`'s `revision` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `odt`'s `row` element.
@@ -16101,6 +16119,12 @@ pub mod odt {
         /// `underline` in `odt`'s `run` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod sdt {
+        use super::super::*;
+        /// `lock` in `odt`'s `sdt` element.
+        /// Declared by the format-qualified schema domain.
+        pub const LOCK: PropKey<Text> = PropKey::new("lock");
     }
     pub mod style {
         use super::super::*;
@@ -16210,6 +16234,12 @@ pub mod oth {
         /// Declared by the format-qualified schema domain.
         pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
     }
+    pub mod revision {
+        use super::super::*;
+        /// `id` in `oth`'s `revision` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `oth`'s `row` element.
@@ -16227,6 +16257,12 @@ pub mod oth {
         /// `underline` in `oth`'s `run` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod sdt {
+        use super::super::*;
+        /// `lock` in `oth`'s `sdt` element.
+        /// Declared by the format-qualified schema domain.
+        pub const LOCK: PropKey<Text> = PropKey::new("lock");
     }
     pub mod style {
         use super::super::*;
