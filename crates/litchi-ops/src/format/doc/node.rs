@@ -952,6 +952,7 @@ impl<'f> Project<'f> for Node<'f> {
             Item::Row(row) => row.cell_count()?,
             Item::Cell(cell, _) => cell.paragraphs()?.len(),
             Item::Story { story, .. } => story.paragraphs().len(),
+            Item::TextBox(_) => super::ole::text_box_count(self),
             Item::Style(..)
             | Item::Num(_)
             | Item::Level { .. }
@@ -962,7 +963,6 @@ impl<'f> Project<'f> for Node<'f> {
             | Item::Section(_)
             | Item::Tab(_)
             | Item::Break(..)
-            | Item::TextBox(_)
             | Item::Shape(_)
             | Item::Ole(_)
             | Item::Watermark(_)

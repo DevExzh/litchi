@@ -12,7 +12,8 @@ use litchi_cfb::{DirectoryEntry, SharedOleFile};
 pub struct Description {
     /// The user type from CompObj.
     pub name: Option<String>,
-    /// Whether Word shows the object as an icon.
+    /// The storage's default display mode. Word uses content when `ObjInfo`
+    /// is absent. Individual fields can override this setting.
     pub icon: Option<bool>,
     /// True if either object stream identifies a link.
     pub linked: bool,

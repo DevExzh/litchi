@@ -6815,6 +6815,12 @@
           "/body/textbox[N]"
         ]
       },
+      "children": [
+        {
+          "element": "ole",
+          "pathSegment": "ole"
+        }
+      ],
       "properties": {
         "width": {
           "type": "length",
@@ -7096,7 +7102,10 @@
     {
       "format": "doc",
       "element": "ole",
-      "parent": "paragraph",
+      "parent": [
+        "paragraph",
+        "textbox"
+      ],
       "elementAliases": [
         "embed",
         "object",
@@ -7112,7 +7121,8 @@
       "paths": {
         "positional": [
           "/body/p[N]/ole[M]",
-          "/body/tbl[N]/tr[M]/tc[K]/p[L]/ole[J]"
+          "/body/tbl[N]/tr[M]/tc[K]/p[L]/ole[J]",
+          "/body/textbox[N]/ole[M]"
         ]
       },
       "properties": {
