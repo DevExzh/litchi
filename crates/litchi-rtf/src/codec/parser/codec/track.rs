@@ -66,6 +66,7 @@ impl Parser<'_> {
             overlap,
             different_copy: false,
             hidden_note: false,
+            embedded: false,
         });
         Some(tracking.changes.len() - 1)
     }

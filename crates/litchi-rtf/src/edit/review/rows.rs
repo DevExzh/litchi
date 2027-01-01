@@ -46,7 +46,9 @@ pub(super) fn discard(
                     Some(Token::Control(C::IgnorableDestination))
                 ) && !matches!(
                     tokens.get(i + 2),
-                    Some(Token::Control(C::NestedTableProperties(_)))
+                    Some(Token::Control(
+                        C::NestedTableProperties(_) | C::ShapeInstance | C::LegacyDrawingObject
+                    ))
                 ) {
                     skip = crate::parser::group_end(tokens, i);
                     continue;
@@ -65,6 +67,8 @@ pub(super) fn discard(
                             | C::FooterRight
                             | C::Footnote
                             | C::Endnote
+                            | C::ShapeText(_)
+                            | C::LegacyTextBoxText
                     ))
                 ) {
                     stories.push((
@@ -96,6 +100,8 @@ pub(super) fn discard(
                 continue;
             },
             Token::Control(word) => word,
+            // Word wraps long runs of controls.
+            Token::Text(t) if t.is_empty() => continue,
             _ => {
                 reset = None;
                 continue;
@@ -168,19 +174,26 @@ pub(super) fn discard(
                     }
                     let start_byte = spans.get(start).ok_or_else(unclear)?.start;
                     if target.is_some() {
+                        let blank = |mut at: usize| {
+                            while matches!(tokens.get(at), Some(Token::Text(t)) if t.is_empty()) {
+                                at += 1;
+                            }
+                            at
+                        };
                         let mut end = i + 1;
                         for _ in base..depth {
+                            end = blank(end);
                             if matches!(
                                 tokens.get(end..end + 2),
                                 Some([Token::OpenBrace, Token::Control(C::NoNestedTables(_))])
                             ) {
-                                end = crate::parser::group_end(tokens, end);
+                                end = blank(crate::parser::group_end(tokens, end));
                             }
                             if matches!(
                                 tokens.get(end),
                                 Some(Token::Control(C::LeftToRightRow(_) | C::RightToLeftRow(_)))
                             ) {
-                                end += 1;
+                                end = blank(end + 1);
                             }
                             if !matches!(tokens.get(end), Some(Token::CloseBrace)) {
                                 return Err(unclear());

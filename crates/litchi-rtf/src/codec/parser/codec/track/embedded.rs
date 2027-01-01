@@ -20,6 +20,33 @@ struct Field {
     shape: bool,
 }
 
+/// The end of a group without any control that starts or binds a change.
+fn unmarked_group(tokens: &[Token<'_>], start: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (i, token) in tokens.iter().enumerate().skip(start) {
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            },
+            Token::Control(
+                C::Revised(_)
+                | C::Deleted(_)
+                | C::MoveFromStart
+                | C::MoveToStart
+                | C::MoveFromEnd
+                | C::MoveToEnd
+                | C::Unknown("crauth" | "oldpprops", _),
+            ) => return None,
+            _ => {},
+        }
+    }
+    None
+}
+
 impl Parser<'_> {
     pub(in super::super) fn embedded_changes(&mut self, start: usize) {
         let Some(tracking) = &mut self.text_provenance.tracking else {
@@ -29,6 +56,11 @@ impl Parser<'_> {
             || tracking.error.is_some()
             || !matches!(self.tokens.get(start), Some(Token::OpenBrace))
         {
+            return;
+        }
+        let unmarked = self.states.last().is_some_and(|s| s.change.is_none());
+        if unmarked && let Some(end) = unmarked_group(self.tokens, start) {
+            tracking.embedded_end = end;
             return;
         }
         let first = tracking.changes.len();
@@ -231,6 +263,9 @@ impl Parser<'_> {
         }
         if let Some(t) = &mut self.text_provenance.tracking {
             t.embedded_end = self.pos;
+            for change in t.changes.iter_mut().skip(first) {
+                change.embedded = true;
+            }
             if simple
                 && t.changes.len() == first + 1
                 && t.changes.last().is_some_and(|c| !c.text.is_empty())
@@ -277,30 +312,60 @@ impl Parser<'_> {
             .clone()
             .map(|i| source.get(i))
             .eq(right.clone().map(|i| source.get(i)));
-        let start = t.parts.partition_point(|p| p.bytes.start < a.start);
-        for i in start..t.parts.len() {
-            let Some(mut part) = t.parts.get(i).cloned() else {
-                break;
-            };
-            if !a.contains(&part.bytes.start) {
-                break;
-            }
-            if !equal {
+        let first = t.parts.partition_point(|p| p.bytes.start < a.start);
+        let count = t.parts.get(first..).map_or(0, |parts| {
+            parts
+                .iter()
+                .take_while(|p| a.contains(&p.bytes.start))
+                .count()
+        });
+        let parts = first..first + count;
+        if !equal {
+            for part in t.parts.get(parts).unwrap_or_default() {
                 if let Some(c) = t.changes.get_mut(part.owner as usize) {
                     c.different_copy = true;
                 }
+            }
+            return;
+        }
+        // A part can begin or end at a line break that the copy wraps
+        // elsewhere, and a tracked field follows the parts inside it.
+        let mut ends: Vec<_> = t
+            .parts
+            .get(parts.clone())
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|p| [p.bytes.start, p.bytes.end])
+            .collect();
+        ends.sort_unstable();
+        ends.dedup();
+        let mut pairs = left.by_ref().zip(right.by_ref()).peekable();
+        let mut before = None;
+        let copies: Vec<_> = ends
+            .into_iter()
+            .map(|end| {
+                while let Some((_, r)) = pairs.next_if(|&(l, _)| l < end) {
+                    before = Some(r + 1);
+                }
+                (end, pairs.peek().map(|&(_, r)| r), before)
+            })
+            .collect();
+        let copy = |at: usize| {
+            let i = copies.binary_search_by_key(&at, |c| c.0).ok()?;
+            copies.get(i)
+        };
+        for i in parts {
+            let Some(mut part) = t.parts.get(i).cloned() else {
+                break;
+            };
+            let Some((start, end)) = copy(part.bytes.start)
+                .and_then(|c| c.1)
+                .zip(copy(part.bytes.end).and_then(|c| c.2))
+                .filter(|(start, end)| start < end)
+            else {
                 continue;
-            }
-            let start = part.bytes.start;
-            for (l, r) in left.by_ref().zip(right.by_ref()) {
-                if l == start {
-                    part.bytes.start = r;
-                }
-                if l + 1 == part.bytes.end {
-                    part.bytes.end = r + 1;
-                    break;
-                }
-            }
+            };
+            part.bytes = start..end;
             t.parts.push(part);
         }
     }

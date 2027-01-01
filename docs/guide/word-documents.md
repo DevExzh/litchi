@@ -1793,8 +1793,9 @@ Discarding a tracked row removes the row, including in inner tables
 and tables with merged cells.
 
 Review overlapping changes or incomplete saved formatting in Word.
-A bulk or filtered review warns about unlisted changes that remain,
-such as cell revisions. Run the query again after editing because the
+A bulk or filtered review leaves such changes in links, fields, text
+boxes, equations and paragraph formatting as they are. It warns about
+them and about unlisted changes that remain, such as cell revisions. Run the query again after editing because the
 remaining changes are renumbered.
 
 ```sh

@@ -74,6 +74,13 @@ pub(super) fn set(
                 .filter(|(_, change)| chosen(change.kind, change.author))
                 .map(|(i, _)| i),
         );
+        // Review what is possible and warn about the rest. If nothing is,
+        // the refusal names the first obstacle.
+        let changes = package.tracked_changes()?;
+        let stays = |i: &usize| changes.get(*i).is_some_and(|c| c.needs_word(action));
+        if !selected.iter().all(stays) {
+            selected.retain(|i| !stays(i));
+        }
     } else if let Item::Revision(i, _) = super::resolve_exact(file, path)?.item {
         selected.push(i);
     }

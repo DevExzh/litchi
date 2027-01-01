@@ -18,6 +18,8 @@ pub struct TrackedChange {
     pub(crate) overlap: bool,
     pub(crate) different_copy: bool,
     pub(crate) hidden_note: bool,
+    /// Inside a field, drawing or equation, or a saved paragraph format.
+    pub(crate) embedded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +43,22 @@ impl TrackedChange {
             Some(Detail::Move(tag)) => Some(tag),
             _ => None,
         }
+    }
+}
+
+impl TrackedChange {
+    /// Whether a review of all changes must leave this one in the document:
+    /// a change in a field, drawing or equation that overlaps another one,
+    /// or a rejected paragraph format whose saved properties are incomplete.
+    /// Reviewing it alone is refused.
+    #[must_use]
+    pub fn needs_word(&self, action: crate::edit::ReviewAction) -> bool {
+        self.embedded
+            && (self.overlap
+                || self.different_copy
+                || action == crate::edit::ReviewAction::Reject
+                    && self.kind == RevisionKind::FormatChange
+                    && !matches!(self.detail.as_deref(), Some(Detail::Previous(_))))
     }
 }
 

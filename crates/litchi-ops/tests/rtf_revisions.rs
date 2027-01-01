@@ -842,3 +842,82 @@ fn paragraph_changes_in_text_boxes_use_the_local_alignment() {
     assert!(raw.contains(r"\ql Label\par"), "{raw}");
     assert!(raw.ends_with(r"After\par}"));
 }
+
+const TRACKED_ROW: &str = "\\trowd\\cellx900\\pard\\intbl {\\revised\\revauth1 r}{\\revised\\revauth1\\cell}\\pard\\intbl{\\revised\\revauth1\\trowd\\cellx900\\row\\ltrrow\r\n}\r\n";
+
+#[test]
+fn word_wraps_controls_between_saved_formats_and_row_ends() {
+    let source = format!(
+        "{{\\rtf1\\ansi{{\\*\\revtbl {{Unknown;}}{{Ada;}}}}\\pard\\qc\\prauth1\\fs24\r\n\\lang1033{{\\*\\oldpprops \\pard\\qr}}A\\par{TRACKED_ROW}{{\\footer {TRACKED_ROW}\\pard F\\par}}\\pard End\\par}}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    assert_eq!(prop(&file, "/revision[1]", "author"), "Ada");
+    let edit = file.apply(item("/revision", "reject")).unwrap();
+    assert!(edit.value().warnings.is_empty());
+    assert_eq!(prop(edit.file(), "/body/p[1]", "align"), "right");
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert!(!raw.contains(r"\row"), "{raw}");
+    assert!(!raw.contains(r"\prauth"), "{raw}");
+}
+
+#[test]
+fn text_box_copies_can_wrap_at_different_places() {
+    let story = |a: &str, b: &str| {
+        format!(
+            "\\pard box{{\\revised\\revauth1 new{a}}}{b}{{\\deleted\\revauthdel1 old}}\\par {TRACKED_ROW}\\pard tail{{\\revised\\revauth1 last}}\\par"
+        )
+    };
+    let source = format!(
+        r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}\pard A{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt {}}}}}{{\shprslt{{\*\do\dobxcolumn\dobypara\dodhgt8192\dptxbx\dptxlrtb{{\dptxbxtext {}}}\dpx0\dpy0\dpxsize1417\dpysize630}}}}}}B\par}}",
+        story("\r\n", ""),
+        story("", "\r\n")
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    for (action, kept, dropped) in [
+        ("accept", ["new", "last"], "old"),
+        ("reject", ["old", "tail"], "new"),
+    ] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch(&[item("/revision", action)], mode).unwrap();
+            let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+            for text in kept {
+                assert_eq!(raw.matches(text).count(), 2, "{raw}");
+            }
+            assert!(!raw.contains(dropped), "{raw}");
+            assert_eq!(raw.contains(r"\row"), action == "accept", "{raw}");
+            assert_eq!(edit.file().query("revision").unwrap().count(), 0);
+            let undone = edit.patch().inverse().apply(edit.file()).unwrap();
+            assert_eq!(undone.to_bytes().unwrap(), source.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn a_bulk_review_leaves_embedded_changes_that_need_word() {
+    let overlap =
+        r"{\field{\*\fldinst PAGE}{\fldrslt {\revised\revauth1{\deleted\revauthdel1 7}}}}";
+    let source = format!(
+        r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}\pard\tx900\prauth1{{\*\oldpprops \pard\tx500}}A{{\revised\revauth1 new}}{overlap}B\par}}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    for (action, stays) in [
+        (
+            "accept",
+            "2 tracked changes stay in the document: 2 in fields",
+        ),
+        ("reject", "2 in fields, 1 in paragraph formatting"),
+    ] {
+        let edit = file.apply(item("/revision", action)).unwrap();
+        let warnings = &edit.value().warnings;
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message().contains(stays), "{warnings:?}");
+        let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+        assert!(raw.contains(overlap), "{raw}");
+        assert_eq!(raw.contains("new"), action == "accept");
+        // Only changes that need Word are left now.
+        let error = edit.file().apply(item("/revision", action)).unwrap_err();
+        assert!(error.message().contains("/revision[1] ("), "{error}");
+    }
+    let error = file.apply(item("/revision[1]", "reject")).unwrap_err();
+    assert!(error.message().contains("(format, Ada)"), "{error}");
+}

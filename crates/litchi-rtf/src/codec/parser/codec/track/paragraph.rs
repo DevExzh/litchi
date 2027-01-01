@@ -8,12 +8,15 @@ impl Parser<'_> {
         let mut author = None;
         let mut date = None;
         let mut from = start;
-        while let Some(Token::Control(c)) = from.checked_sub(1).and_then(|j| self.tokens.get(j)) {
-            match c {
-                C::ParagraphRevisionAuthor(n) => author = Some(*n),
-                C::ParagraphRevisionDate(n) => date = Some(*n),
-                C::Pard | C::Par | C::TableCell | C::TableRow => break,
-                _ => {},
+        while let Some(token) = from.checked_sub(1).and_then(|j| self.tokens.get(j)) {
+            match token {
+                Token::Control(C::ParagraphRevisionAuthor(n)) => author = Some(*n),
+                Token::Control(C::ParagraphRevisionDate(n)) => date = Some(*n),
+                Token::Control(C::Pard | C::Par | C::TableCell | C::TableRow) => break,
+                Token::Control(_) => {},
+                // Word wraps long runs of controls.
+                Token::Text(t) if t.is_empty() => {},
+                _ => break,
             }
             from -= 1;
         }
@@ -45,6 +48,7 @@ impl Parser<'_> {
         if let Some(t) = &mut self.text_provenance.tracking
             && let Some(change) = t.changes.get_mut(i)
         {
+            change.embedded = true;
             change.author = author;
             change.date = date;
             change.detail = old.map(|b| Box::new(Detail::Previous(b)));
