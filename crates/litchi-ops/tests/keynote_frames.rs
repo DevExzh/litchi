@@ -16,7 +16,6 @@ fn frame(file: &File, path: &str) -> Vec<String> {
     node.view()
         .format()
         .unwrap()
-        .into_iter()
         .filter(|p| matches!(p.key(), "x" | "y" | "width" | "height" | "rotation"))
         .map(|p| p.to_string())
         .collect()
