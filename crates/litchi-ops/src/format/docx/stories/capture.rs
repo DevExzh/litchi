@@ -19,23 +19,33 @@ pub(crate) enum Selection {
     All,
     /// Include the ordinary tables too when their cell commands cannot fit.
     Tables,
+    /// Include numbered paragraphs that would interrupt append groups.
+    Report,
+    /// Keep style-dependent tables free of the table writer's direct borders.
+    Styled,
     Anchors,
     Independent,
     None,
+}
+
+impl Selection {
+    pub(super) fn styled(self) -> bool {
+        matches!(self, Self::Styled | Self::Report)
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Stories {
     moves: moves::Moves,
     pub(crate) selection: Selection,
-    pub(crate) even: bool,
+    pub(crate) settings: Props<'static>,
     pub(crate) headers: bool,
     pub(crate) notes: [bool; 3],
     positions: VecDeque<usize>,
     placed: Vec<usize>,
     /// The source positions of `placed`, in ascending order.
     taken: Vec<usize>,
-    props: Props<'static>,
+    pub(super) props: Props<'static>,
     bytes: usize,
     media: Vec<(PackURI, String, String)>,
     references: HashSet<String>,
@@ -61,12 +71,38 @@ impl Stories {
         losses: &mut Losses,
         selection: Selection,
     ) -> Result<Option<Box<Self>>> {
-        let stories = Self::collect(doc, number, losses, selection)?;
+        let mut stories = Self::collect(doc, number, losses, selection)?;
+        if selection.styled()
+            && let Some(stories) = &mut stories
+        {
+            if let Some(styles) = super::super::parts::styles(doc)? {
+                stories.xml("styles".into(), styles.xml(), number)?;
+            } else {
+                stories.push("styles".into(), "absent".into())?;
+            }
+            if let Some(theme) = doc.theme_xml()? {
+                stories.xml("theme".into(), &theme, number)?;
+            } else {
+                stories.push("theme".into(), "absent".into())?;
+            }
+            if super::super::parts::source_or(doc, |p| p.settings_xml(), |p| p.settings_xml())?
+                .is_none()
+            {
+                stories.push("settings".into(), "absent".into())?;
+            }
+        }
         // The dump numbers the blocks later, in the same order. Everything
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
-        if let Some(stories) = &stories {
-            super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
+        if let Some(stories) = &mut stories {
+            stories.preferences(doc, losses, selection)?;
+            super::admission::check(
+                &stories.props,
+                None,
+                &super::part("document.xml")?,
+                None,
+                false,
+            )?;
         }
         Ok(stories)
     }
@@ -80,6 +116,10 @@ impl Stories {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
         let enabled = selection != Selection::None;
+        let tables = matches!(
+            selection,
+            Selection::Tables | Selection::Report | Selection::Styled
+        );
         let mut index = 1;
         let mut selected = Vec::new();
         let mut has_anchors = false;
@@ -91,7 +131,8 @@ impl Stories {
             let ordinal = block.ordinal().get() + 1;
             let before = losses.kinds[CHART.trailing_zeros() as usize].0;
             let mut flags = anchors(xml, losses, unit, ordinal);
-            if flags & CHART != 0 {
+            let chart = flags & CHART != 0;
+            if chart {
                 let n = losses.kinds[CHART.trailing_zeros() as usize].0 - before;
                 losses.charts.push((n, unit, ordinal));
             }
@@ -108,8 +149,23 @@ impl Stories {
             let independent = present & !LOCAL == 0 && present != 0 && !section;
             losses.independent |= independent;
             let selected_block = match selection {
+                // The chart writer needs the original paragraph address.
+                // Do not hide it by importing an otherwise ordinary block.
+                Selection::Tables | Selection::Report | Selection::Styled
+                    if chart && present == 0 =>
+                {
+                    losses.chart_table |= selection.styled() && unit == "tbl";
+                    false
+                },
                 Selection::All => present != 0,
-                Selection::Tables => present != 0 || block.kind() == BlockKind::Table,
+                Selection::Tables | Selection::Report | Selection::Styled => {
+                    present != 0
+                        || block.kind() == BlockKind::Table
+                        || section && selection.styled()
+                        || selection == Selection::Report
+                            && block.kind() == BlockKind::Paragraph
+                            && memchr::memmem::find(xml, b"numPr").is_some()
+                },
                 Selection::Anchors => flags != 0,
                 Selection::Independent => independent,
                 Selection::None => false,
@@ -139,11 +195,7 @@ impl Stories {
                 stories.headers |= layout;
                 // The compact alternative must carry every table and all
                 // the original blocks, or the caller keeps the old plan.
-                let optional = if flags == 0 && selection != Selection::Tables {
-                    extra
-                } else {
-                    0
-                };
+                let optional = if flags == 0 && !tables { extra } else { 0 };
                 selected.push((block, key, skip, optional));
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
@@ -154,8 +206,12 @@ impl Stories {
         // the anchors. A separate import never includes the parts.
         stories.selection = match selection {
             Selection::All if !losses.additional => Selection::Anchors,
-            Selection::All | Selection::Tables if !has_anchors => Selection::Independent,
-            Selection::Tables => Selection::All,
+            Selection::All | Selection::Tables | Selection::Report | Selection::Styled
+                if !has_anchors =>
+            {
+                Selection::Independent
+            },
+            Selection::Tables | Selection::Report | Selection::Styled => Selection::All,
             _ => selection,
         };
         if !selected.is_empty()
@@ -296,10 +352,6 @@ impl Stories {
                 stories.props.push(Key::wire("text"), text.to_owned());
             }
         }
-        stories.even = stories.headers
-            && parts::source_or(doc, |p| p.preferences(), |p| p.preferences())?
-                .flag("evenAndOddHeaders")
-                == Some(true);
         Ok(Some(stories))
     }
 
@@ -312,7 +364,7 @@ impl Stories {
     }
 
     #[inline(never)]
-    fn push(&mut self, key: String, value: String) -> Result<()> {
+    pub(super) fn push(&mut self, key: String, value: String) -> Result<()> {
         self.bytes += key.len() + value.len();
         if self.bytes > LIMIT {
             return Err(invalid());
@@ -513,6 +565,21 @@ impl Stories {
         self.bytes
     }
 
+    pub(crate) fn operations(&self) -> usize {
+        1 + usize::from(!self.settings.is_empty())
+    }
+
+    pub(crate) fn related_table(&self) -> bool {
+        self.props.iter().any(|(key, value)| {
+            PARTS.iter().any(|p| key.as_str().starts_with(p.0))
+                && value.as_text().is_some_and(|xml| xml.contains("tbl"))
+        })
+    }
+
+    pub(crate) fn has_styles(&self) -> bool {
+        self.props.get(Key::wire("styles")).is_some()
+    }
+
     pub(crate) fn descriptor() -> BatchItem<'static> {
         let mut item = BatchItem::new("import");
         item.path = Some("/".into());
@@ -607,10 +674,7 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             },
             // A span on or past the last grid column has no following
             // column to cover. Keep the ordinary cell commands there.
-            b"gridSpan" if unit == "tbl" && cells < columns => {
-                losses.spans = true;
-                COMPLEX_TABLE
-            },
+            b"gridSpan" if unit == "tbl" && cells < columns => COMPLEX_TABLE,
             b"ins"
             | b"del"
             | b"delText"
@@ -718,8 +782,9 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
+    pub(super) mode: bool,
+    chart_table: bool,
     pub(crate) charts: Vec<(usize, &'static str, usize)>,
-    pub(crate) spans: bool,
     kinds: [(usize, &'static str, usize); 16],
     pub(crate) additional: bool,
     pub(crate) independent: bool,
@@ -757,6 +822,12 @@ impl Losses {
         kept: Option<&Stories>,
         warn: &mut dyn FnMut(String),
     ) {
+        if self.chart_table {
+            warn("dump used ordinary table commands to keep DOCX charts. Direct borders may override table style borders".into());
+        }
+        if self.mode {
+            warn("dump skipped an unsupported Word compatibility mode".into());
+        }
         for (flag, name) in [
             (HEADER, "headers and footers"),
             (FOOTNOTE, "footnotes"),

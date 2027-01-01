@@ -259,7 +259,7 @@ pub(super) fn room_for_tables(
     let (imports, bytes) = out
         .docx_stories
         .as_ref()
-        .map_or((0, 0), |s| (1 + usize::from(s.even), s.bytes()));
+        .map_or((0, 0), |s| (s.operations(), s.bytes()));
     let mut room = limits.max_operations().saturating_sub(out.items.len());
     let mut current = charge((BLANK, 0), &out.items);
     move |items, displaced| {
@@ -286,17 +286,29 @@ pub(super) fn tables_exceed(items: &[BatchItem<'_>]) -> bool {
 }
 
 /// The alternative includes all tables in the import. Reserve the
-/// ordinary commands, the optional header setting and the entire payload.
+/// ordinary commands, the optional document settings and the entire payload.
 pub(super) fn packed_fits(out: &super::Out) -> bool {
     let Some(stories) = &out.docx_stories else {
         return false;
     };
     let limits = SemanticLimits::default();
-    let imports = 1 + usize::from(stories.even);
+    let imports = stories.operations();
+    if out.items.len() + imports > limits.max_operations() {
+        return false;
+    }
+    let fits = |main, spent: usize| {
+        spent.saturating_add(import(main, imports, stories.bytes())) <= limits.max_snapshot_bytes()
+    };
     let (main, spent) = charge((BLANK, 0), &out.items);
-    out.items.len() + imports <= limits.max_operations()
-        && spent.saturating_add(import(main, imports, stories.bytes()))
-            <= limits.max_snapshot_bytes()
+    if fits(main, spent) {
+        return true;
+    }
+    // A single styled table can follow a long run of grouped paragraphs.
+    // Require proof for both modes before displacing the ordinary commands.
+    let steps = steps(&out.items);
+    let (main, _) = ungrouped(&steps);
+    fits(main, grouped(&steps, BatchMode::Atomic))
+        && fits(main, grouped(&steps, BatchMode::BestEffort))
 }
 
 /// How the replay commits an item. `joins` means the best-effort buffer
@@ -638,13 +650,16 @@ fn table_history(items: &[BatchItem<'_>], steps: &[Step]) -> (usize, usize) {
     let (mut small, mut large) = (0_usize, APPEND_BLANK);
     let (mut least, mut most) = (0_usize, 0_usize);
     let mut table = false;
+    // Whether the cells of the current table still have their blank
+    // self-closing paragraphs.
+    let mut plain = false;
     let mut previous = None;
     for (item, step) in items.iter().zip(steps) {
         let before = (small, large);
         let added = step.most.bytes();
         let separate = match step.kind {
             Kind::Whole if step.least != 0 && is(item, &["table"]) => {
-                table = true;
+                (table, plain) = (true, true);
                 small += step.least;
                 large += added;
                 true
@@ -654,19 +669,27 @@ fn table_history(items: &[BatchItem<'_>], steps: &[Step]) -> (usize, usize) {
                 large = large.saturating_sub(EMPTY_CELL);
                 true
             },
-            Kind::Inserts if table && is(item, &["run"]) => {
+            Kind::Inserts | Kind::Run { .. } if most != 0 => {
                 // The dump visits each cell once, with all its runs in
                 // order. The first opens the self-closing paragraph.
                 let parent = item.parent.as_deref();
-                if !parent.is_some_and(|p| p.ends_with("]/p[1]")) {
-                    return (least, usize::MAX);
-                }
-                small += step.least + usize::from(parent != previous) * END_TAG;
+                let first = plain
+                    && is(item, &["run"])
+                    && parent != previous
+                    && parent.is_some_and(|p| p.contains("/tc[") && p.ends_with("]/p[1]"));
+                small += step.least + usize::from(first) * END_TAG;
                 previous = parent;
-                // An insertion after a table retains just the new bytes.
+                // An insertion retains just the new bytes.
                 large += added;
                 most = most.saturating_add(added);
                 continue;
+            },
+            // A cell or paragraph format replaces at most the same format.
+            Kind::Whole if item.command == "set" && step.takes.is_some() => {
+                plain = false;
+                small = small.saturating_sub(step.takes.unwrap_or(0));
+                large += added;
+                false
             },
             Kind::Paragraph { .. } => {
                 // Only the first paragraph after a table necessarily

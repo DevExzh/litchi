@@ -1611,7 +1611,7 @@ Dumps carry the lists of paragraphs and styles: every definition and instance
 in use, with its levels, formats, indents, fonts and restarts. A replay gives
 a list a new number where the document already uses its old one. Dumps warn
 about what they leave out, such as picture bullets, custom number formats,
-number fonts for other scripts and links to numbering styles. Lists that share
+number fonts for other scripts and links to paragraph or numbering styles. Lists that share
 one definition but have levels of their own count separately after a replay.
 
 ## DOCX paragraph text and contents tables
@@ -1679,8 +1679,8 @@ object also removes its file and picture, unless something else uses them.
 
 ## DOCX dump replay
 
-Replay the entire batch, starting with its version declaration, on a newly
-created DOCX. Keep the final `import` item of type `wordStories` together
+Replay the entire batch, starting with its version declaration. A newly
+created DOCX gives the closest match. Keep the `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
 hold fields, bookmarks, controls, smart tags, links, pictures, embedded
 objects, shapes, nested tables and column spans at their original positions. Tracked
@@ -1688,16 +1688,34 @@ changes retain their authors, dates and deleted text. The import also
 carries headers, footers, notes and comments with their formatting and
 references. Several references to the same media part share one payload.
 
+A styled table can travel as one block with its original grid and table
+look. Word applies borders, cell margins, shading and conditional formats
+such as first-row and banded-row styles from the shared definitions.
+The dump also keeps the final page size, margins, default typography and
+Word compatibility mode when they fit. If the ordinary cell commands would
+exhaust replay history, tables and numbered paragraphs can travel together.
+
 Schema and capabilities reports identify this batch-only item as
 `batchReplay`. The separate `import` verb describes worksheet import.
-Treat the item as part of the dump. It expects a blank DOCX, the version
-declaration and only the ordinary style, numbering, body and header-mode
-commands that the dump writes first.
+You can start from a template with your own styles, fonts and language.
+Replay keeps customized definitions and fills in missing styles and
+defaults. A warning names each conflicting style retained from the
+destination. A dump with independent tables can append to an existing
+body without replacing its final section. Replay warns when it keeps the
+destination page layout. A wide table can extend beyond a narrower page.
+Use a blank document to retain the original layout or when the dump brings
+headers or footers that depend on that section.
 
 The item targets `/`. Its `props` keys can appear in any order.
 
 - `block/N` holds a Word block at its one-based position in the rebuilt
   body. `section` holds the final section properties.
+- `styles` and `theme` hold the shared Word style and DrawingML theme
+  definitions. An `absent` value for `styles`, `theme` or `settings`
+  leaves the corresponding defaults to Word. Replay can replace or
+  remove only unmodified template parts. A numbered `settings` value
+  selects the compatibility mode for a new document, with `,even` when
+  even pages have separate headers or footers.
 - `header/ID`, `footer/ID`, `footnotes/ID`, `endnotes/ID` and `comments/ID`
   hold the related XML parts. For a simple text watermark, edit `text` to
   change the shared label.

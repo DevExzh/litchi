@@ -121,7 +121,7 @@ fn root_layout_matches_section_in_both_key_orders() {
 }
 
 #[test]
-fn dump_warns_once_for_layout_missing_from_the_replay_template() {
+fn dump_restores_layout_missing_from_the_replay_template() {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     assert!(file.dump().unwrap().warnings().is_empty());
     let changed = file
@@ -131,10 +131,45 @@ fn dump_warns_once_for_layout_missing_from_the_replay_template() {
         )
         .unwrap();
     let dump = changed.dump().unwrap();
-    assert_eq!(dump.warnings().len(), 1);
-    assert!(
-        dump.warnings()[0]
-            .message()
-            .contains("page layout of the final section")
-    );
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let restored = file.batch(dump.items(), mode).unwrap();
+        for key in ["docGrid.linePitch", "marginLeft"] {
+            assert_eq!(
+                value(restored.file(), "/section[1]", key),
+                value(&changed, "/section[1]", key)
+            );
+        }
+    }
+}
+
+#[test]
+fn dump_carries_custom_typography_and_the_mode_of_an_unstyled_table() {
+    let file = litchi_ops::create(FileFormat::Docx).unwrap();
+    let table = file
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([("rows", "1"), ("cols", "2")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    for (source, key, text) in [
+        (&file, "docDefaults.font", "Georgia"),
+        (&table, "compatibility.mode", "15"),
+    ] {
+        let changed = source.set("/", Props::from_wire([(key, text)])).unwrap();
+        let dump = changed.dump().unwrap();
+        for mode in [
+            litchi_ops::BatchMode::Atomic,
+            litchi_ops::BatchMode::BestEffort,
+        ] {
+            let copy = file.batch(dump.items(), mode).unwrap().into_file();
+            assert_eq!(value(&copy, "/", key).as_deref(), Some(text));
+        }
+    }
 }

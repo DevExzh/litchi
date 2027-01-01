@@ -846,3 +846,55 @@ fn chart_budget_keeps_story_and_series_payloads_out_of_append_groups() {
     assert_eq!(keep, 1);
     assert!(!near.atomic && !near.best_effort);
 }
+
+#[test]
+fn table_bounds_include_formats_more_paragraphs_and_body_runs() {
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let items = parse(&[
+        json!({"command":"meta","dumpVersion":2}),
+        json!({"command":"add","type":"table","parent":"/body","props":{"rows":2,"cols":2}}),
+        json!({"command":"set","path":cell,"props":{"valign":"center"}}),
+        json!({"command":"set","path":format!("{cell}/p[1]"),"props":{"align":"center"}}),
+        json!({"command":"add","type":"run","parent":format!("{cell}/p[1]"),"props":{"text":"A"}}),
+        json!({"command":"add","type":"paragraph","parent":cell}),
+        json!({"command":"add","type":"run","parent":format!("{cell}/p[2]"),"props":{"text":"B"}}),
+        json!({"command":"remove","path":"/body/tbl[1]/tr[2]/tc[2]"}),
+        json!({"command":"add","type":"paragraph","parent":"/body"}),
+        json!({"command":"add","type":"run","parent":"/body/p[1]","props":{"text":"after"}}),
+    ]);
+    let (least, most) = table_history(&items, &steps(&items));
+    assert!(least > 0 && most < usize::MAX);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        assert!((least..=most).contains(&spent(&items, mode)));
+    }
+}
+
+#[test]
+fn one_styled_table_after_grouped_paragraphs_needs_no_trial() {
+    let mut items = vec![
+        json!({"command":"meta", "dumpVersion":2}),
+        json!({"command":"add","parent":"/styles","type":"style","props":{"id":"Grid","type":"table"}}),
+    ];
+    let text = "word ".repeat(120);
+    for _ in 0..700 {
+        items.push(json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":text,"align":"center"}}));
+    }
+    items.push(json!({"command":"add","parent":"/body","type":"table","props":{"style":"Grid","rows":2,"cols":2}}));
+    let file = crate::create(FileFormat::Docx)
+        .unwrap()
+        .batch(&parse(&items), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    let last = dump.items().last().unwrap();
+    assert_eq!(last.command, "import");
+    assert!(
+        last.props
+            .as_ref()
+            .unwrap()
+            .get(crate::Key::wire("styles"))
+            .is_some()
+    );
+}

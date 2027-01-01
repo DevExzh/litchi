@@ -13,6 +13,7 @@ use crate::props::PropValue;
 pub(super) struct Lists {
     ids: HashMap<i64, i64>,
     occupied: bool,
+    imported: bool,
 }
 
 const DEFINITION: &str = "/numbering/abstractNum[@id=";
@@ -80,8 +81,13 @@ impl Lists {
                             .is_some_and(|props| !crate::find::requested(props))
                     || path == "/"
                         && item.props.as_ref().is_some_and(|p| {
-                            p.iter()
-                                .all(|(k, _)| matches!(k.as_str(), "evenAndOddHeaders" | "locale"))
+                            p.iter().all(|(k, _)| {
+                                matches!(
+                                    k.as_str(),
+                                    "evenAndOddHeaders" | "locale" | "compatibility.mode"
+                                ) || k.as_str().starts_with("docDefaults.")
+                                    || k.as_str().starts_with("theme.")
+                            })
                         })
             },
             "remove" => path.starts_with("/body/tbl["),
@@ -320,34 +326,111 @@ pub(super) fn apply(
     Ok(())
 }
 
-/// The self-contained XML stories of a v2 dump need a blank DOCX as
-/// their starting point. They never replace a user's existing stories.
+/// A dump addresses new paragraphs and tables starting at one. Translate
+/// their descendants before grouping commands, including when the list of
+/// commands is longer than the staging window. Plain batches are absolute.
+pub(super) fn batch<'i>(
+    file: &crate::File,
+    doc: &crate::format::docx::Docx,
+    source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
+    options: &Options,
+) -> Result<super::BatchCommit> {
+    // run_stream admits the transaction before polling the caller's
+    // iterator. Inspect the version lazily so a refusal consumes nothing.
+    let mut offsets = None;
+    let mut added = [0, 0];
+    let mut appended = source.map(|(index, mut item)| {
+        if index == 0 && item.dump_version == Some(2) {
+            offsets = doc.dump_offsets().ok().filter(|&counts| counts != (0, 0));
+        }
+        let Some((paragraphs, tables)) = offsets else {
+            return (index, item);
+        };
+        if item.command == "add" && item.parent.as_deref() == Some("/body") {
+            match item.kind.as_deref() {
+                Some("paragraph") => added[0] += 1,
+                Some("table") => added[1] += 1,
+                _ => {},
+            }
+        } else if item.command == "import" {
+            // Later commands can address the blocks of the import as well.
+            for (key, value) in item.props.iter().flat_map(|props| props.iter()) {
+                let Some(xml) = value
+                    .as_text()
+                    .filter(|_| key.as_str().starts_with("block/"))
+                else {
+                    continue;
+                };
+                let tag = xml
+                    .split([' ', '>', '/', '\n', '\t', '\r'])
+                    .next()
+                    .unwrap_or_default();
+                match tag.rsplit([':', '<']).next() {
+                    Some("p") => added[0] += 1,
+                    Some("tbl") => added[1] += 1,
+                    _ => {},
+                }
+            }
+        } else if matches!(item.command.as_str(), "add" | "set" | "remove") {
+            for path in [&mut item.parent, &mut item.path].into_iter().flatten() {
+                let (head, offset, count) = if path.starts_with("/body/tbl[") {
+                    ("/body/tbl[", tables, added[1])
+                } else {
+                    ("/body/p[", paragraphs, added[0])
+                };
+                if offset != 0
+                    && let Some((n, tail)) = path.strip_prefix(head).and_then(|s| s.split_once(']'))
+                    && let Ok(n) = n.parse::<usize>()
+                    && (1..=count).contains(&n)
+                {
+                    *path = format!("{head}{}]{tail}", n + offset).into();
+                }
+            }
+        }
+        (index, item)
+    });
+    file.run_stream(&mut appended, options)
+}
+
+// Headers and footers require replacing the existing section. Body
+// attachments instead have their own checked, collision-free relationships.
+fn appendable(props: &crate::Props<'_>) -> bool {
+    props.get(crate::Key::wire("styles")).is_some()
+        && !props
+            .iter()
+            .any(|(k, _)| k.as_str().starts_with("header/") || k.as_str().starts_with("footer/"))
+}
+
 pub(super) fn stories(
     original: &crate::format::docx::Docx,
     edit: &mut Edit,
     item: &BatchItem<'_>,
     lists: &mut Lists,
 ) -> Result<Applied> {
-    if std::mem::replace(&mut lists.occupied, true) {
+    if std::mem::replace(&mut lists.imported, true) {
         return Err(super::pending(
             "DOCX stories can only follow ordinary dump items, once",
         ));
     }
     fields(item, &["path", "type", "props"])?;
-    if item.path.as_deref() != Some("/") || !original.blank_body()? {
-        return Err(super::pending(
-            "DOCX story import requires a blank document",
-        ));
-    }
     let props = item
         .props
         .as_ref()
         .ok_or_else(|| super::missing("missing Word stories"))?;
-    let (_, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids))?;
+    let prefix = original.story_prefix()?.or(lists.occupied.then_some(0));
+    if item.path.as_deref() != Some("/") || prefix.is_some() && !appendable(props) {
+        return Err(super::pending(
+            "To replay linked Word stories, create a blank DOCX first",
+        ));
+    }
+    let (warnings, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids, prefix))?;
     Ok(Applied {
         path: None,
         changed,
-        warnings: Box::default(),
+        warnings: match edit.wire_item {
+            Some(index) => warnings.into_iter().map(|w| w.with_item(index)).collect(),
+            None => warnings.into_boxed_slice(),
+        },
         found: 0,
     })
 }
