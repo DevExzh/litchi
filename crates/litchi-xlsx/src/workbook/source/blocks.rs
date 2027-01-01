@@ -106,7 +106,8 @@ fn sheet_data_content(xml: &[u8], limits: SourceLimits) -> Result<Option<Range<u
     let mut content_start = None;
     let mut content = None;
     loop {
-        let before = reader.buffer_position() as usize;
+        // The slice cursor includes any UTF-8 byte order mark.
+        let before = xml.len() - reader.get_ref().len();
         let (namespace, event) = match reader.read_resolved_event() {
             Ok(event) => event,
             Err(_) => return Ok(None),
@@ -151,7 +152,7 @@ fn sheet_data_content(xml: &[u8], limits: SourceLimits) -> Result<Option<Range<u
                     if content.is_some() {
                         return Ok(None);
                     }
-                    content_start = Some(reader.buffer_position() as usize);
+                    content_start = Some(xml.len() - reader.get_ref().len());
                 }
                 depth += 1;
             },
@@ -750,8 +751,14 @@ mod tests {
         let xml = format!(
             r#"<?xml version="1.0"?><worksheet xmlns="{SML}"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><autoFilter ref="A1:B2"/></worksheet>"#
         );
+        let marked = format!("\u{feff}{xml}");
+        let projection = Blocks::project(marked.as_bytes(), SourceLimits::default()).unwrap();
         let blocks = Blocks::project(xml.as_bytes(), SourceLimits::default()).unwrap();
         assert!(blocks.elided);
+        assert_eq!(
+            projection.xml(),
+            [b"\xef\xbb\xbf".as_slice(), blocks.xml()].concat()
+        );
         assert_eq!(
             std::str::from_utf8(blocks.xml()).unwrap(),
             format!(
