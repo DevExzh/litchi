@@ -287,8 +287,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-cell-text",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT nested tables and rich cell text",
-        reason: "Edit text in the first cell of a merge and split it before formatting if it hides a whole row or column boundary.",
+        follow_up: "Edit individual runs under the first cell of a merge",
+        reason: "Edit existing runs in place, including in grouped tables. For whole-cell formatting, ungroup the table and split merges that hide a complete grid boundary.",
     },
     GapSpec {
         subject: Subject::OperationWire {

@@ -2287,6 +2287,12 @@
           "/slide[N]/table[N]/tr[N]/tc[N]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "paragraph"
+        }
+      ],
       "properties": {
         "colspan": {
           "type": "int",
@@ -3478,7 +3484,8 @@
       "element": "paragraph",
       "parent": [
         "shape",
-        "placeholder"
+        "placeholder",
+        "tc"
       ],
       "elementAliases": [
         "p"
@@ -3492,7 +3499,9 @@
       },
       "paths": {
         "positional": [
-          "/slide[N]/shape[N]/paragraph[N]"
+          "/slide[N]/shape[N]/paragraph[N]",
+          "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
+          "/slide[N]/group[N]/table[N]/tr[N]/tc[N]/paragraph[N]"
         ]
       },
       "children": [
@@ -3700,7 +3709,9 @@
       },
       "paths": {
         "positional": [
-          "/slide[N]/shape[N]/paragraph[N]/run[N]"
+          "/slide[N]/shape[N]/paragraph[N]/run[N]",
+          "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]/run[N]",
+          "/slide[N]/group[N]/table[N]/tr[N]/tc[N]/paragraph[N]/run[N]"
         ]
       },
       "children": [
@@ -5644,8 +5655,8 @@
       "element": "tc",
       "context": "native-cell-text",
       "code": "unsupported_capability",
-      "followUp": "PPT nested tables and rich cell text",
-      "reason": "Edit text in the first cell of a merge and split it before formatting if it hides a whole row or column boundary."
+      "followUp": "Edit individual runs under the first cell of a merge",
+      "reason": "Edit existing runs in place, including in grouped tables. For whole-cell formatting, ungroup the table and split merges that hide a complete grid boundary."
     },
     {
       "subject": "operation",

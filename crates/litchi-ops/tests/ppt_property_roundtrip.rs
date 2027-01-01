@@ -37,6 +37,9 @@ mod picture_identity;
 #[path = "ppt_property_roundtrip/alternate_drawing.rs"]
 mod alternate_drawing;
 
+#[path = "ppt_property_roundtrip/cell_runs.rs"]
+mod cell_runs;
+
 use litchi_core::FileFormat;
 use litchi_ops::{Code, File, props::wire_entries};
 use std::collections::BTreeMap;
