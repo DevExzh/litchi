@@ -967,7 +967,8 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         // The projected fill can be dormant under a master. The title
         // projection does not prove exclusive text ownership. The native
         // editors check both cases before deciding whether a set is a no-op.
-        if kind == Kind::Slide && matches!(spec.name, "title" | "layout" | "layoutType")
+        if kind == Kind::Slide
+            && matches!(spec.name, "title" | "layout" | "layoutType" | "masterId")
             || matches!(kind, Kind::Slide | Kind::SlideMaster)
                 && spec.name.starts_with("background")
         {
@@ -2610,7 +2611,14 @@ fn stage_plans(
             Plan::Slide(plan) => {
                 if plan.layout.is_some() || plan.master_id.is_some() {
                     edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
-                        .map_err(native_edit_error)?;
+                        .map_err(|e| {
+                            let key = if plan.master_id.is_some() {
+                                "masterId"
+                            } else {
+                                "layout"
+                            };
+                            presentation::named_error(native_edit_error(e), key)
+                        })?;
                 }
                 if let Some(change) = plan.background {
                     edit.set_background(BackgroundTarget::Slide(plan.position), &change)

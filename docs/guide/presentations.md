@@ -133,8 +133,16 @@ unresolved animation targets. If a copy fails, `--unsupported warn` adds no slid
 
 Changing the layout keeps existing shapes and text at their current positions.
 Placeholders without a matching slot become unpositioned. Changing the
-layout replaces any saved PowerPoint 2007 or later layout binding. To
-switch masters while the slide has such a binding, use PowerPoint.
+layout alone replaces the saved PowerPoint layout binding.
+
+Query `slideMaster` to find the presentation’s native master IDs. Set
+`masterId` (also accepted as `master`) on a slide to switch designs.
+For a title master, set `layout=Title Slide` in the same command unless
+the slide already has that layout. The slide keeps its local overrides.
+When you switch back from a custom layout, Litchi restores the original
+layout reference. If PowerPoint saved the slide on the custom layout
+without a previous reference, select a layout on the destination master.
+The default in that case is Title and Content.
 
 Removing a slide also removes its entries from custom shows. A jump to a
 deleted slide goes to the next surviving slide. If there is no next slide,

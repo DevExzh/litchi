@@ -186,11 +186,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             element,
             &["duplicateFrom=1", "title=Copy"],
         ),
-        ("set", "layout-inheritance") => change(
-            &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
-            s,
-            &["masterId=2147483678"],
-        ),
         ("set", "shared-text-ruler") => {
             let a = add(
                 &deck,

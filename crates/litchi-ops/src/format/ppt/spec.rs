@@ -2032,8 +2032,13 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
     entries
 }
 
-pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(slide_write_entries(), []);
+pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 1> = {
+    let entries = slide_write_entries();
+    crate::registry::Table::new(
+        entries,
+        [crate::registry::Alias::of(&entries, "master", "masterId")],
+    )
+};
 pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
 
 /// Setter key of the text-only notes and paragraph registries.
