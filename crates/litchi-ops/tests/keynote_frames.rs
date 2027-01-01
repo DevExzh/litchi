@@ -103,7 +103,9 @@ fn added_table_and_staged_frame_values() {
             commit
                 .value()
                 .iter()
-                .all(|result| matches!(result, ItemResult::Applied(_)))
+                .all(|result| matches!(result, ItemResult::Applied(_))),
+            "{:?} {initial:?}",
+            commit.value()
         );
         let reopened = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
         assert_eq!(frame(&reopened, path), initial);

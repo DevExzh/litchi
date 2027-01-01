@@ -133,8 +133,8 @@ impl Grid {
                 for &id in buckets {
                     let mut bucket = Fields::parse(work.payload(id, BUCKET)?, wire)?;
                     bucket.edit_messages(2, wire, &mut |entry| {
-                        if let Some(size) = entry.unique(2)? {
-                            let scaled = (f64::from(size.float()?) * scale) as f32;
+                        if let Some(size) = override_size(entry)? {
+                            let scaled = (f64::from(size) * scale) as f32;
                             if !scaled.is_finite() || scaled <= 0.0 {
                                 return Err(INVALID);
                             }
@@ -151,6 +151,15 @@ impl Grid {
         }
         Ok(())
     }
+}
+
+// A zero size in a populated header selects the model default.
+fn override_size(entry: &Fields) -> Result<Option<f32>, StructureError> {
+    Ok(entry
+        .unique(2)?
+        .map(|size| size.float())
+        .transpose()?
+        .filter(|size| size.to_bits() != 0))
 }
 
 fn positive(size: f64) -> Result<f64, StructureError> {
@@ -184,8 +193,8 @@ fn measure(
             if index >= count || !indices.insert(index) {
                 return Err(INVALID);
             }
-            if let Some(size) = entry.unique(2)? {
-                total += positive(f64::from(size.float()?))?;
+            if let Some(size) = override_size(&entry)? {
+                total += positive(f64::from(size))?;
                 explicit += 1;
             }
         }
