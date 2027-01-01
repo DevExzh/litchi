@@ -31,6 +31,35 @@ impl Edit {
         })
     }
 
+    /// Change a table on a slide or in a group. Each member index selects a child,
+    /// starting at zero. For insertions, supply an optional size in master
+    /// units and one seed per column (one shared seed for a new column).
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous paths, unsafe layouts or seeds covered by a merge.
+    pub fn change_table_at(
+        &mut self,
+        group: super::Target,
+        members: &[usize],
+        change: crate::slide_order::TableChange,
+        size: Option<i32>,
+        texts: &[&str],
+    ) -> Result<()> {
+        use crate::slide_order::TableChange::*;
+        let insert = matches!(change, InsertRow(_) | InsertColumn(_));
+        if (!insert && (size.is_some() || !texts.is_empty()))
+            || (matches!(change, InsertColumn(_)) && texts.len() > 1)
+        {
+            return Err(crate::slide_order::Error::Refused(crate::slide_order::Refusal::InvalidElementValue {
+                element: "table", reason: "supply size or seed text only for an insertion, with a single seed for a column",
+            }).into());
+        }
+        self.stage(1, |tx| {
+            tx.change_table_at(group, members, change, size, insert.then_some(texts))
+        })
+    }
+
     /// Change the drawing properties and sibling position of a group member.
     /// Each index in `members` selects a child of the previous group, starting
     /// at `group`. Positions count from zero at the back.

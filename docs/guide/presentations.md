@@ -111,7 +111,12 @@ Add `notes` under `/slide[1]` with `text` set to one nonempty line without
 surrounding whitespace. Litchi creates the notes master if the presentation
 has none. Use `set` on `/slide[1]/notes` to edit an existing page.
 If two slides reference the same page, removing it from one slide
-leaves the page and its text attached to the other. A PPT dump restores
+leaves the page and its text attached to the other. Removing the slide
+that owns the page transfers it to the first remaining slide that refers
+to it. When a move puts another reference ahead of the owner, PPT
+removes that extra reference so PowerPoint still shows the notes on the
+original slide. To give a slide separate notes, detach the page and add
+new notes. A PPT dump restores
 single-line speaker notes as plain text.
 
 Use `duplicateFrom=1` to copy the first slide. You can also supply
@@ -254,8 +259,8 @@ with literal commas or semicolons in their cells. A connector attached
 to a drawing prevents merge replay on that slide. A free connector
 leaves merges intact.
 
-On a top-level native PPT table, inserting a row or column inside a
-merged cell extends it. A new row takes the following row’s height and
+In a native PPT table, inserting a row or column inside a merged cell
+extends it. A new row takes the following row’s height and
 a new column shares the existing table width unless you give a size.
 A new row copies horizontal merges from the following row, or the last
 row when appending. A new column copies vertical merges in the same
@@ -267,8 +272,15 @@ is covered, the whole `text` assignment is skipped.
 Removing a row or column shortens a merge. Deleting the row or column
 that holds its first cell clears its text and resets the exposed cell’s
 formatting. These edits also work on tables saved by PowerPoint with a
-second copy of the grid. Remove rotations and flips and ungroup the
-table before editing its grid.
+second copy of the grid. Remove rotations and flips from the table
+and its cells before editing the grid.
+
+To edit a table in a group, include the group in the path, for example
+`/slide[1]/group[1]/table[1]/col[2]`. Row and column sizes are measured
+on the slide. You can insert and remove rows and columns, merge and split
+cells, and resize the table while it is grouped. Ungroup it before editing
+existing cell text or formatting. PowerPoint can turn a grouped table
+into a picture when saving as PPT.
 
 To merge cells in a PPT table, set `rowspan` and `colspan` on the
 top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty
@@ -280,13 +292,21 @@ formatting cells. You can still edit text and sizes without splitting.
 While a boundary is hidden, PowerPoint may shrink text throughout the
 table if an edited cell needs more room.
 
+Setting `height` on the whole table scales the row heights proportionally.
+PowerPoint keeps each row tall enough for its text.
 To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
 one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
 columns keep their sizes.
 
-On a PowerPoint 97 or later binary slide with a timing record,
-`advanceTime` sets the automatic delay in milliseconds and `advanceClick`
-controls manual advance. You can set both in one edit. Text shapes and
+On a PowerPoint 97 or later binary slide, set `transitionSpeed` to `slow`,
+`medium` or `fast` even without a visual effect. Set `advanceTime` in
+milliseconds and use `advanceClick` to control manual advance. These
+settings can share one edit. For example, `transition=none`,
+`transitionSpeed=fast` and `advanceTime=3250` remove the effect and
+advance after 3.25 seconds. A PPT dump restores this timing on the slide
+addition when there is no effect.
+
+Text shapes and
 paragraphs accept `bold`, `italic`, `underline`, `color` and whole-point
 `size`. Top-level drawing frames with a native anchor accept `x`, `y`,
 `width` and `height`.

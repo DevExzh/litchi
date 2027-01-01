@@ -427,3 +427,6 @@ fn damage_in_another_worksheet_stops_the_edit() {
     let error = damaged.add("/Sheet1", row(0)).unwrap_err();
     assert_eq!(error.code(), Code::CorruptFile, "{error}");
 }
+
+#[path = "xlsb_grid_results/offset.rs"]
+mod offset;

@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use litchi_core::Position;
 use litchi_core::sheet::{Cell as _, Worksheet as _};
 use litchi_core::sheet::{CellValue, WorkbookTrait as _};
-use litchi_opc::constants::{content_type, relationship_type};
+use litchi_opc::constants::relationship_type;
 use litchi_opc::{BlobPart, PackURI, Part as _, TargetMode};
 use litchi_xlsb::Package;
 use litchi_xlsb::builder::chart::{Anchor, Chart};
@@ -570,25 +570,14 @@ fn package_with_calc_chain() -> Package {
 }
 
 fn package_with_vba_project() -> Package {
-    let mut opc = worksheets(&["A", "B", "C"]).into_opc();
-    let workbook = opc.main_document_part().unwrap().partname().clone();
-    let target = PackURI::new("/xl/vbaProject.bin").unwrap();
-    opc.add_part(Box::new(BlobPart::new(
-        target.clone(),
-        content_type::OFC_VBA_PROJECT.to_owned(),
-        b"opaque-vba-project".to_vec(),
-    )));
-    opc.get_part_mut(&workbook)
-        .unwrap()
-        .rels_mut()
-        .try_add_relationship(
-            relationship_type::VBA_PROJECT.to_owned(),
-            target.relative_ref(workbook.base_uri()),
-            "rIdVbaProject".to_owned(),
-            TargetMode::Internal,
-        )
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.insert_sheet(Position::new(0), "New".to_owned(), State::Visible)
         .unwrap();
-    Package::from_opc(opc).unwrap()
+    edit.commit().unwrap().into_package()
 }
 
 fn package_with_shared_workbook() -> Package {
