@@ -142,7 +142,7 @@ element_kinds! {
     Range => "range",
     /// The `reply` element (ppt, pptx).
     Reply => "reply",
-    /// The `revision` element (doc, docx, rtf).
+    /// The `revision` element (doc, docx, odm, odt, oth, rtf).
     Revision => "revision",
     /// The `row` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Row => "row",

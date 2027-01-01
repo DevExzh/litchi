@@ -104,6 +104,7 @@ pub(crate) enum Target<'f> {
     Style(Style<'f>),
     /// A part, read through the handle's part index.
     Part(Part),
+    Revision(&'f litchi_odt::parser::TrackChange),
 }
 
 /// A part: an index into the handle's part index
@@ -269,6 +270,9 @@ impl<'f> Node<'f> {
         if let Target::Style(style) = self.target {
             return Ok(style.display_name());
         }
+        if let Target::Revision(change) = self.target {
+            return Ok(Some(Cow::Borrowed(&change.content)));
+        }
         if let Target::Part(Part::Break(..)) = self.target {
             return Ok(None);
         }
@@ -407,8 +411,9 @@ impl<'f> Project<'f> for Node<'f> {
         })
     }
 
-    fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
+    fn child_count(&self, options: &ViewOptions) -> Result<Option<u32>> {
         let count = match (self.kind, self.target) {
+            (Kind::Document, _) if options.depth > 0 => 3 + self.odt.revisions()?.len(),
             (Kind::Document, _) => 3,
             (Kind::Styles, _) => self.odt.body()?.common_styles().count(),
             (_, Target::Body(..) | Target::Part(_)) => Children::view(self)?.count(),
@@ -446,6 +451,7 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Num => spec::NUM_PROPS,
             Kind::Level => spec::LEVEL_PROPS,
             Kind::Field => spec::FIELD_PROPS,
+            Kind::Revision => spec::REVISION_PROPS,
             Kind::Ruby => spec::RUBY_PROPS,
             Kind::Toc => spec::TOC_PROPS,
             Kind::Tab => spec::TAB_PROPS,

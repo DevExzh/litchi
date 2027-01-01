@@ -10685,23 +10685,23 @@ pub mod revision {
     pub const REVISION_ID: PropKey<i64> = PropKey::new("revision.id");
 
     /// `action` (enum), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const ACTION: PropKey<tokens::revision::Action> = PropKey::new("action");
 
     /// `author` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `date` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const DATE: PropKey<Text> = PropKey::new("date");
 
     /// `end` (int, read only), scoped to the `revision` element.
     /// Declared by doc.
     pub const END: PropKey<i64> = PropKey::new("end");
 
-    /// `id` (int, read only), scoped to the `revision` element.
-    /// Declared by docx.
+    /// `id` (int | string, read only), scoped to the `revision` element.
+    /// Declared by docx, odm, odt, oth.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `nativePath` (string, read only), scoped to the `revision` element.
@@ -10713,11 +10713,11 @@ pub mod revision {
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `text` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 }
 
@@ -15770,6 +15770,12 @@ pub mod odm {
         /// Declared by the format-qualified schema domain.
         pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
     }
+    pub mod revision {
+        use super::super::*;
+        /// `id` in `odm`'s `revision` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `odm`'s `row` element.
@@ -16076,6 +16082,12 @@ pub mod odt {
         /// Declared by the format-qualified schema domain.
         pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
     }
+    pub mod revision {
+        use super::super::*;
+        /// `id` in `odt`'s `revision` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `odt`'s `row` element.
@@ -16201,6 +16213,12 @@ pub mod oth {
         /// `anchor` in `oth`'s `picture` element.
         /// Declared by the format-qualified schema domain.
         pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
+    }
+    pub mod revision {
+        use super::super::*;
+        /// `id` in `oth`'s `revision` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
     }
     pub mod row {
         use super::super::*;
