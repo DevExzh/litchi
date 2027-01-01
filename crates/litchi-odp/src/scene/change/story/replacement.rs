@@ -44,6 +44,7 @@ impl Planner<'_> {
             }
             if lines.peek().is_none() {
                 for skipped in &story.paragraphs[index + 1..] {
+                    super::inline::control_notices(skipped.text(), "", &mut self.removed_inline);
                     for obj in &skipped.objects {
                         self.removed(obj)?;
                     }

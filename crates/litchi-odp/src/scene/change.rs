@@ -625,7 +625,7 @@ impl<'a> Planner<'a> {
             return Ok(());
         }
         if selected.text().contains(['\n', '\t']) {
-            self.run_controls(paragraph, selected, text)?;
+            story::inline::control_notices(selected.text(), text, &mut self.removed_inline);
         }
         if selected.kind == RunKind::Link {
             self.link_edit(selected)?.replacement = Some(text);
@@ -638,7 +638,7 @@ impl<'a> Planner<'a> {
         if paragraph
             .objects
             .iter()
-            .any(|o| !o.control() && content.contains(&o.source.start))
+            .any(|o| content.contains(&o.source.start))
         {
             return Err(dropped());
         }

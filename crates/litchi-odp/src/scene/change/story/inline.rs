@@ -5,11 +5,21 @@ use crate::scene::{
     scan::{Inline, InlineKind},
 };
 
-impl Inline {
-    pub(in crate::scene::change) fn control(&self) -> bool {
-        matches!(self.kind, InlineKind::Tab | InlineKind::Break)
+pub(in crate::scene::change) fn control_notices(old: &str, new: &str, out: &mut Vec<&'static str>) {
+    for (ch, message) in [
+        ('\t', "Text replacement removed an ODP tab (text:tab)."),
+        (
+            '\n',
+            "Text replacement removed an ODP line break (text:line-break).",
+        ),
+    ] {
+        if old.matches(ch).count() > new.matches(ch).count() && !out.contains(&message) {
+            out.push(message);
+        }
     }
+}
 
+impl Inline {
     fn covered(&self, r: &Range<usize>) -> bool {
         if self.display.is_empty() {
             r.start < self.display.start && self.display.start < r.end
@@ -22,8 +32,6 @@ impl Inline {
         Some(match self.kind {
             InlineKind::Link => "Text replacement removed an ODP hyperlink (text:a).",
             InlineKind::Field => "Text replacement removed a computed ODP field.",
-            InlineKind::Tab => "Text replacement removed an ODP tab (text:tab).",
-            InlineKind::Break => "Text replacement removed an ODP line break (text:line-break).",
             InlineKind::Note => "Text replacement removed an ODP note (text:note).",
             InlineKind::Other => return None,
         })
@@ -74,14 +82,26 @@ impl Paragraph {
     /// Whether a replacement needs the inline source index.
     #[doc(hidden)]
     pub fn rich_text(&self) -> bool {
-        !self.objects.is_empty()
+        !self.objects.is_empty() || self.text.contains(['\t', '\n'])
     }
 
     /// Report objects covered by a replacement before publishing a batch.
     /// An unknown element cannot be removed as ordinary text.
     #[doc(hidden)]
     pub fn check_inline(&self, text: Option<&str>, notices: &mut Vec<&'static str>) -> bool {
-        let edits = text.map(|t| self.differences(t)).unwrap_or_default();
+        control_notices(&self.text, text.unwrap_or_default(), notices);
+        let Some(text) = text else {
+            for o in &self.objects {
+                let Some(message) = o.notice() else {
+                    return false;
+                };
+                if !notices.contains(&message) {
+                    notices.push(message)
+                }
+            }
+            return true;
+        };
+        let edits = self.differences(text);
         let mut rest = edits.as_slice();
         for object in &self.objects {
             while rest
@@ -90,7 +110,7 @@ impl Paragraph {
             {
                 rest = &rest[1..];
             }
-            if text.is_none() || rest.first().is_some_and(|(r, _)| object.covered(r)) {
+            if rest.first().is_some_and(|(r, _)| object.covered(r)) {
                 let Some(message) = object.notice() else {
                     return false;
                 };
@@ -109,6 +129,9 @@ impl Paragraph {
         let i = self
             .objects
             .partition_point(|o| o.display.end <= range.start);
+        if self.text[range.clone()].contains(['\t', '\n']) {
+            return true;
+        }
         let Some(o) = self.objects.get(i) else {
             return false;
         };
@@ -170,15 +193,41 @@ impl Paragraph {
                 continue;
             };
             if old[changed.start..range.start] != rest[..at] {
-                edits.push((changed.start..range.start, &rest[..at]));
+                gap(&mut edits, old, changed.start..range.start, &rest[..at]);
             }
             changed.start = range.end;
             rest = &rest[at + label.len()..];
         }
         if old[changed.clone()] != *rest {
-            edits.push((changed, rest));
+            gap(&mut edits, old, changed, rest);
         }
         edits
+    }
+}
+
+// Literal XML whitespace never projects to a tab or line break. Keep
+// those characters in the gaps between edits. The indexed piece still
+// identifies the complete source element, including a separate end tag.
+fn gap<'a>(edits: &mut Vec<Edit<'a>>, old: &str, mut range: Range<usize>, mut text: &'a str) {
+    let start = range.start;
+    let mut absent = [false; 2];
+    for (i, control) in old[range.clone()].match_indices(['\t', '\n']) {
+        let missing = &mut absent[usize::from(control == "\n")];
+        if *missing {
+            continue;
+        }
+        let Some(at) = text.find(control) else {
+            *missing = true;
+            continue;
+        };
+        if old[range.start..start + i] != text[..at] {
+            edits.push((range.start..start + i, &text[..at]));
+        }
+        range.start = start + i + 1;
+        text = &text[at + 1..];
+    }
+    if old[range.clone()] != *text {
+        edits.push((range, text));
     }
 }
 
@@ -214,25 +263,6 @@ impl crate::scene::Story {
 }
 
 impl Planner<'_> {
-    pub(in crate::scene::change) fn run_controls(
-        &mut self,
-        p: &Paragraph,
-        run: &crate::scene::Run,
-        text: &str,
-    ) -> Result<()> {
-        for (control, ch) in [(InlineKind::Tab, '\t'), (InlineKind::Break, '\n')] {
-            if run.text().matches(ch).count() > text.matches(ch).count()
-                && let Some(obj) = p
-                    .objects
-                    .iter()
-                    .find(|o| o.kind == control && run.range.contains(&o.source.start))
-            {
-                self.removed(obj)?;
-            }
-        }
-        Ok(())
-    }
-
     pub(in crate::scene::change) fn replace_field(
         &mut self,
         p: &Paragraph,
@@ -305,10 +335,16 @@ impl Planner<'_> {
             matches.iter().cloned().map(|r| (r, text)).collect()
         };
         let old = p.text();
+        if matches.is_empty() {
+            control_notices(old, text, &mut self.removed_inline);
+        }
         let mut prev = 0;
         for (r, _) in &edits {
             if prev > r.start || old.get(r.clone()).is_none() {
                 return Err(invalid("invalid ODP text selection"));
+            }
+            if !matches.is_empty() {
+                control_notices(&old[r.clone()], "", &mut self.removed_inline);
             }
             prev = r.end;
         }

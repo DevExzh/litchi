@@ -19,8 +19,6 @@ pub(in crate::scene) enum InlineKind {
     Field,
     Link,
     Note,
-    Tab,
-    Break,
     Other,
 }
 
@@ -195,9 +193,7 @@ impl Scanner<'_> {
         let Some(p) = &mut self.paragraph else { return };
         if p.object_depth.is_some() {
             // Never discard a child hidden by the outer field or link.
-            if !matches!((ns, local), (Some(TEXT_NS), b"tab" | b"line-break"))
-                && let Some(outer) = p.objects.last_mut()
-            {
+            if let Some(outer) = p.objects.last_mut() {
                 outer.kind = InlineKind::Other;
             }
             return;
@@ -205,8 +201,6 @@ impl Scanner<'_> {
         let kind = match (ns, local) {
             (Some(TEXT_NS), b"a") => InlineKind::Link,
             (Some(TEXT_NS), b"note") => InlineKind::Note,
-            (Some(TEXT_NS), b"tab") => InlineKind::Tab,
-            (Some(TEXT_NS), b"line-break") => InlineKind::Break,
             (Some(TEXT_NS), name)
                 if crate::scene::change::TEXT_FIELDS
                     .iter()
@@ -260,9 +254,6 @@ impl Scanner<'_> {
                 (' ', count)
             },
         };
-        if character != ' ' {
-            self.note_object(Some(TEXT_NS), local.as_ref(), start);
-        }
         let Some(paragraph) = &mut self.paragraph else {
             return Ok(());
         };
