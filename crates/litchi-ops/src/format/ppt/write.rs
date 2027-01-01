@@ -260,6 +260,7 @@ enum TargetIdentity {
     Column(table::Address, usize),
     Row(table::Address, usize),
     Cell(table::Address, usize, usize),
+    CellRun(table::Address, (Position, Position), usize),
     Hyperlink {
         slide: usize,
         shape: usize,
@@ -557,6 +558,10 @@ fn admit_plans(
             Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
             Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
+            Plan::Element(Action::CellRun(run)) => {
+                actions = actions.saturating_add(size_of_val(run.as_ref()));
+                run.change.text.as_ref()
+            },
             Plan::Element(Action::CellText(_, _, _, text)) => Some(text),
             Plan::Element(Action::Link(_, Some(click))) => {
                 if let litchi_ppt::hyperlink::Target::Url(url) = &click.target {
@@ -1300,6 +1305,14 @@ fn append_node<'f>(
             },
         },
         Kind::Run => match (node.native_shape_target(), node.element_item()) {
+            (
+                _,
+                Some(super::elements::Element::Run {
+                    cell: Some(cell),
+                    piece,
+                    ..
+                }),
+            ) => TargetIdentity::CellRun(table::target(&node)?, *cell, piece.start),
             (Some(target), Some(super::elements::Element::Run { paragraph, run, .. })) => {
                 TargetIdentity::Run {
                     slide: target.slide().get(),

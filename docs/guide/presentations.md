@@ -180,7 +180,8 @@ group stays where it is, so move it as well when you move the drawing it
 is attached to. Use the group as the parent to add a shape, connector or
 picture. Removing one of the last two members dissolves the group and puts
 the remaining drawing in its place.
-Ungroup first to edit individual paragraphs, runs or links. For newer
+Ungroup first to edit paragraphs, runs or links in a shape. For table cells,
+use the run path below. For newer
 presets stored with a fallback outline, you can move, resize and restack
 the member. Use PowerPoint to rename it or change its appearance or text.
 These edits in the binary file would replace the preset with its outline.
@@ -276,9 +277,21 @@ and its cells before editing the grid.
 To edit a table in a group, include the group in the path, for example
 `/slide[1]/group[1]/table[1]/col[2]`. Row and column sizes are measured
 on the slide. You can insert and remove rows and columns, merge and split
-cells, and resize the table while it is grouped. Ungroup it before editing
-existing cell text or formatting. PowerPoint can turn a grouped table
-into a picture when saving as PPT.
+cells, and resize the table while it is grouped. PowerPoint can turn a
+grouped table into a picture when saving as PPT.
+
+To edit one run in a cell, append `/paragraph[1]/run[1]` to the cell path.
+For example, this changes the text and size of the first run without
+changing the next run.
+
+```sh
+litchi set deck.ppt '/slide[1]/group[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]' --prop text=Tea --prop size=19pt
+```
+
+Omit `/group[1]` for a table directly on the slide. Choose the first cell
+of a merge. If PowerPoint saved two copies with different run boundaries,
+edit the text in PowerPoint. Ungroup before editing a whole cell. Dumps
+preserve plain table text and omit individual run formatting.
 
 To merge cells in a PPT table, set `rowspan` and `colspan` on the
 top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty
