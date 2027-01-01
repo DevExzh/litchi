@@ -56,6 +56,7 @@ pub(super) fn check_parts(
     let mut changed = false;
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
     let moves = |area| shift.moves(area);
+    let mut ownership = None;
     for part in opc.iter_parts() {
         let ty = part.content_type();
         if shift.band.is_some() {
@@ -77,17 +78,10 @@ pub(super) fn check_parts(
         let drawing = grid::is_drawing(ty, part.partname().as_str());
         let vml = ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
             || part.partname().as_str().ends_with(".vml");
-        let owned_control = controls.is_some()
-            && (vml || ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE)
-            && local.contains_key(&part.partname().as_str().to_ascii_lowercase());
-        let checked = owned_control
+        let control = vml || ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE;
+        let checked = control && controls.is_some()
             || shift.context.is_some()
-                && (drawing
-                    || matches!(
-                        ty,
-                        "application/vnd.ms-office.chartex+xml"
-                            | crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
-                    ));
+                && (drawing || ty == "application/vnd.ms-office.chartex+xml");
         if shift.context.is_some()
             && matches!(
                 ty,
@@ -121,13 +115,31 @@ pub(super) fn check_parts(
                 let stationary = owner == Some(true)
                     && object_drawing != Some(part.partname())
                     && super::links::alternate(bytes);
-                if owned_control && let Some(staged) = &mut controls {
+                if control && let Some(staged) = &mut controls {
                     let mut edits = super::body::Edits::default();
-                    shift.control_links(bytes, name, true, &mut edits, 0).map_err(|_| crate::Error::GridDependency {
+                    shift.control_links(bytes, name, owner==Some(true), &mut edits, 0).map_err(|_| crate::Error::GridDependency {
                         part: part.partname().to_string(),
                         reason: "cannot shift a form control link. Check its formula in Excel first",
                     })?;
                     if !edits.0.is_empty() {
+                        // A link on another tab follows its explicit target.
+                        // The drawing and any unqualified links stay local.
+                        if owner == Some(false) {
+                            if ownership.is_none() {
+                                ownership =
+                                    Some(opc.inbound_index(litchi_opc::BrokenTarget::Report)?);
+                            }
+                            if ownership
+                                .as_ref()
+                                .and_then(|index| index.count(part.partname()))
+                                != Some(1)
+                            {
+                                return Err(crate::Error::GridDependency {
+                                    part: part.partname().to_string(),
+                                    reason: "shared control link. Separate the controls in Excel first",
+                                });
+                            }
+                        }
                         changed |=
                             staged.replace_blob(part.partname(), super::splice(bytes, edits.0)?)?;
                     }

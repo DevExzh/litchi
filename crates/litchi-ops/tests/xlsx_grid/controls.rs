@@ -133,3 +133,47 @@ fn standalone_radio_buttons_and_group_box_keep_their_vml_placement() {
         }
     }
 }
+
+#[test]
+fn explicit_control_links_follow_grid_edits_on_a_different_sheet() {
+    let book = litchi_ops::open_bytes(FORM.to_vec())
+        .unwrap()
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Other"),
+        )
+        .unwrap()
+        .file;
+    let mut source = OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
+    let parts = [
+        VML,
+        "/xl/ctrlProps/ctrlProp1.xml",
+        "/xl/ctrlProps/ctrlProp2.xml",
+        "/xl/ctrlProps/ctrlProp3.xml",
+    ];
+    for part in parts {
+        let linked = xml(&source, part)
+            .replace("$B$2", "Other!$B$2")
+            .replace("$D$9:$D$11", "Other!$D$9:$D$11");
+        source
+            .get_part_mut(&PackURI::new(part).unwrap())
+            .unwrap()
+            .set_blob(linked.into_bytes());
+    }
+    let mut input = Vec::new();
+    source.write_to(&mut input).unwrap();
+    let mut item = add("row", Some(0), Props::new());
+    item.parent = Some("/Other".into());
+    let after = check(&input, item);
+    for part in parts {
+        assert_eq!(
+            xml(&after, part),
+            xml(&source, part)
+                .replace("Other!$B$2", "Other!$B$3")
+                .replace("Other!$D$9:$D$11", "Other!$D$10:$D$12")
+        );
+    }
+    for part in [SHEET, DRAWING] {
+        assert_eq!(bytes(&after, part), bytes(&source, part));
+    }
+}

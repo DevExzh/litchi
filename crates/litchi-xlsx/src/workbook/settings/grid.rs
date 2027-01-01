@@ -406,7 +406,7 @@ impl Package {
             shift,
             &parts,
             drawing.as_ref(),
-            controls.then_some(&mut staged),
+            Some(&mut staged),
         )?;
         if context.is_some() || anchored {
             changed |= shift.related(self, &mut staged, owner, name, &mut parts)?;

@@ -149,7 +149,7 @@ fn scan(
                             .map_err(|_| "unsupported workbook alternate content")?;
                         continue;
                     }
-                    if (shift.band.is_some() || objects)
+                    if (shift.band.is_some() || objects || !selected)
                         && !workbook
                         && ns == guard::MC
                         && local.as_ref() == b"AlternateContent"
@@ -163,12 +163,12 @@ fn scan(
                         {
                             return Err(reason);
                         }
-                        if objects
+                        if (objects || !selected)
                             && depth == 1
                             && memchr::memmem::find(body, b"controls").is_some()
                         {
                             shift
-                                .control_links(body, sheet, true, &mut edits, start)
+                                .control_links(body, sheet, selected, &mut edits, start)
                                 .map_err(|_| reason)?;
                         } else {
                             shift
@@ -373,14 +373,14 @@ fn scan(
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
         }
-        if name == "controls" && objects && depth == 1 && !workbook && !empty {
+        if name == "controls" && (objects || !selected) && depth == 1 && !workbook && !empty {
             let reason = "cannot shift worksheet control links. Check the controls in Excel first";
             reader.read_to_end(tag.name()).map_err(|_| reason)?;
             shift
                 .control_links(
                     &bytes[start..bytes.len() - reader.get_ref().len()],
                     sheet,
-                    true,
+                    selected,
                     &mut edits,
                     start,
                 )
