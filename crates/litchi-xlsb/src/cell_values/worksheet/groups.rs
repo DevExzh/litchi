@@ -10,6 +10,7 @@ use crate::raw::{Header, Limits};
 
 pub(crate) enum Assignment<'a> {
     Value,
+    Remove,
     Formula(&'a str, &'a CellFormula),
 }
 
@@ -166,6 +167,21 @@ impl Draft {
         at: Reference,
         action: Assignment<'_>,
     ) -> Result<Option<bool>> {
+        // Replacing a known cell keeps the row spans and the relative
+        // positions of opaque records. An insertion or deletion cannot
+        // reconstruct those spans without knowing every column.
+        let metadata = self.source_metadata()?;
+        if metadata.reserved_rows.contains(&at.row())
+            && !matches!(action, Assignment::Remove)
+            && metadata.source_cells.contains(&at)
+            && !metadata.formula_group_metadata_invalid
+            && !metadata
+                .formula_groups
+                .iter()
+                .any(|group| group.contains(at))
+        {
+            return Ok(None);
+        }
         let Some(group) = self.group_at(at)? else {
             return Ok(None);
         };

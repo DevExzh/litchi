@@ -293,3 +293,6 @@ fn picture_control_cannot_display_plain_text() {
 
 #[path = "controls/display.rs"]
 mod display;
+
+#[path = "controls/selection.rs"]
+mod selection;

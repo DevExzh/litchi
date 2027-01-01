@@ -4000,27 +4000,18 @@
       "verb": "set",
       "element": "run",
       "context": "field-run",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "ODP field editing",
-      "reason": "page-number, date and other field runs are computed by the producer and refuse text"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "shape",
-      "context": "character-format",
-      "code": "unsupported_capability",
-      "followUp": "ODP nested text formatting",
-      "reason": "a character shortcut cannot address independent styles nested inside one run or a story without paragraphs"
+      "reason": "Page numbers, dates and other fields are computed. Edit the surrounding text or update the field in the presentation program."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "shape",
       "context": "non-paragraph-story",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "ODP rich text boxes",
-      "reason": "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings."
+      "reason": "Replacing all the text would remove a field, link or embedded object. Edit the surrounding runs instead."
     },
     {
       "subject": "operation",

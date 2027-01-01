@@ -5608,8 +5608,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use an ungrouped table without rotation or flips",
-      "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
+      "followUp": "Remove rotation or flips from the table and its cells",
+      "reason": "To insert across merged cells, use a native table with no rotation or flips on the table or its cells."
     },
     {
       "subject": "operation",
@@ -5617,8 +5617,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use an ungrouped table without rotation or flips",
-      "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
+      "followUp": "Remove rotation or flips from the table and its cells",
+      "reason": "To insert across merged cells, use a native table with no rotation or flips on the table or its cells."
     },
     {
       "subject": "operation",
@@ -5626,8 +5626,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use an ungrouped table without rotation or flips",
-      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
+      "followUp": "Remove rotation or flips from the table and its cells",
+      "reason": "To remove across merged cells, use a native table with no rotation or flips on the table or its cells."
     },
     {
       "subject": "operation",
@@ -5635,8 +5635,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use an ungrouped table without rotation or flips",
-      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
+      "followUp": "Remove rotation or flips from the table and its cells",
+      "reason": "To remove across merged cells, use a native table with no rotation or flips on the table or its cells."
     },
     {
       "subject": "operation",

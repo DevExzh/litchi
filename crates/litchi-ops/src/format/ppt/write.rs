@@ -257,22 +257,9 @@ enum TargetIdentity {
         slide: usize,
         shape: u32,
     },
-    Column {
-        slide: usize,
-        shape: usize,
-        column: usize,
-    },
-    Row {
-        slide: usize,
-        shape: usize,
-        row: usize,
-    },
-    Cell {
-        slide: usize,
-        shape: usize,
-        row: usize,
-        column: usize,
-    },
+    Column(table::Address, usize),
+    Row(table::Address, usize),
+    Cell(table::Address, usize, usize),
     Hyperlink {
         slide: usize,
         shape: usize,
@@ -1028,7 +1015,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
                     .unwrap_or(false)
                     || requested.as_text().is_some_and(|s| s == value.to_string())
             });
-        if !equal || (spec.name == "gradient" && super::styles::stale_shade(node)?) {
+        if !equal
+            || (spec.name == "gradient" && super::styles::stale_shade(node)?)
+            || (kind == Kind::Table && spec.name == "height" && table::stale_row(node)?.is_some())
+        {
             mask |= 1 << i;
         }
     }
@@ -1335,40 +1325,21 @@ fn append_node<'f>(
                 ));
             },
         },
-        Kind::Col => match (node.native_shape_target(), node.element_item()) {
-            (Some(target), Some(super::elements::Element::Column { column, .. })) => {
-                TargetIdentity::Column {
-                    slide: target.slide().get(),
-                    shape: target.shape().get(),
-                    column: *column,
-                }
-            },
-            _ => return Err(unsupported_target("nested table columns cannot be edited")),
-        },
-        Kind::Row => match (node.native_shape_target(), node.element_item()) {
-            (Some(target), Some(super::elements::Element::Row { row, .. })) => {
-                TargetIdentity::Row {
-                    slide: target.slide().get(),
-                    shape: target.shape().get(),
-                    row: *row,
-                }
-            },
-            _ => return Err(unsupported_target("nested table rows cannot be edited")),
-        },
-        Kind::Cell => match (node.native_shape_target(), node.element_item()) {
-            (Some(target), Some(super::elements::Element::Cell { row, column, .. })) => {
-                TargetIdentity::Cell {
-                    slide: target.slide().get(),
-                    shape: target.shape().get(),
-                    row: *row,
-                    column: *column,
-                }
-            },
-            _ => {
-                return Err(unsupported_target(
-                    "set ungroup=true on the enclosing group before changing this member",
-                ));
-            },
+        Kind::Col | Kind::Row | Kind::Cell => {
+            use super::elements::Element;
+            let address = table::target(&node)?;
+            match node.element_item() {
+                Some(Element::Column { column, .. }) => TargetIdentity::Column(address, *column),
+                Some(Element::Row { row, .. }) => TargetIdentity::Row(address, *row),
+                Some(Element::Cell { row, column, .. }) => {
+                    TargetIdentity::Cell(address, *row, *column)
+                },
+                _ => {
+                    return Err(unsupported_target(
+                        "select a native table row, column or cell",
+                    ));
+                },
+            }
         },
         Kind::Paragraph => {
             let (Some(target), Some(paragraph)) =
@@ -1583,10 +1554,19 @@ fn build_plans(
             if let Some(source) = &values.source {
                 plans.push(Plan::Picture(target, source.clone()));
             }
+            let mut drawing = values.drawing.clone();
+            if node.element() == Kind::Table
+                && let Some(height) = values.geometry[3]
+                && i64::from(super::elements::table(&node)?.height())
+                    == master_from_emu(height, "height")?
+                && let Some(row) = table::stale_row(&node)?
+            {
+                drawing.push(row);
+            }
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
-                drawing: values.drawing.clone(),
+                drawing,
                 flips: if connected { [None; 2] } else { values.flips },
                 anchor,
             }));

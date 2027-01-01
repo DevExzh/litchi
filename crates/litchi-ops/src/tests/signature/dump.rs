@@ -4,6 +4,21 @@ use super::{read, signed_opc};
 use crate::File;
 
 #[test]
+fn a_signed_xlsb_dump_warns_once_about_the_project() {
+    let plain = read("microsoft-office/excel/excel-recorded-macro.xlsb");
+    let signed = crate::open_bytes(signed_opc(&plain)).unwrap();
+    assert!(matches!(signed, File::Signed(_)));
+    let dump = signed.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|warning| warning.message().contains("VBA project"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn a_signed_docx_dump_carries_the_same_pictures() {
     let plain =
         read("Open-XML-SDK/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestFiles/svg.docx");

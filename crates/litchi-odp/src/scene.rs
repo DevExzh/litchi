@@ -672,6 +672,13 @@ impl Story {
         &self.paragraphs
     }
 
+    /// Whether replacing this story would discard a drawing, field, link
+    /// or other content that has no plain text equivalent.
+    #[must_use]
+    pub fn has_non_text_content(&self) -> bool {
+        !self.replaceable || self.paragraphs.iter().any(Paragraph::has_inline_objects)
+    }
+
     /// The paragraphs' text joined by `\n`.
     #[must_use]
     pub fn text(&self) -> String {
@@ -782,6 +789,13 @@ pub enum RunKind {
     Field,
 }
 
+/// A styled descendant and the source tag that owns the reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NestedStyle {
+    pub(crate) name: String,
+    pub(crate) tag: Range<usize>,
+}
+
 /// One run of a paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
@@ -796,7 +810,7 @@ pub struct Run {
     pub(crate) text: String,
     /// The link or field element inside its formatting span.
     pub(crate) wrapped: Option<WrappedInline>,
-    pub(crate) nested_styles: Box<[String]>,
+    pub(crate) nested_styles: Box<[NestedStyle]>,
     /// The start tag and style of the one span a link's content is.
     pub(crate) inner_span: Option<(Range<usize>, Option<String>)>,
 }

@@ -1,4 +1,4 @@
-//! Embedded objects and drawings recorded during the worksheet pass.
+//! Worksheet features recorded during the worksheet pass.
 
 use super::{Kind, LayoutIndex, WorksheetHandler, XLINK_NAMESPACE};
 use crate::model::protection::optional_attribute_resolved;
@@ -10,6 +10,22 @@ use quick_xml::{
 };
 
 impl WorksheetHandler {
+    pub(super) fn cell_attributes(
+        &mut self,
+        tag: &BytesStart<'_>,
+        resolver: &NamespaceResolver,
+        decoder: Decoder,
+        covered: bool,
+    ) -> litchi_core::Result<super::Attributes> {
+        let attrs = super::Attributes::from_resolved::<false>(tag, resolver, decoder, covered)?;
+        if attrs.validation
+            && let Some(sheet) = self.columns.layout.sheets.last_mut()
+        {
+            sheet.validation = true;
+        }
+        Ok(attrs)
+    }
+
     pub(super) fn object_link(
         &mut self,
         tag: &BytesStart<'_>,
@@ -114,6 +130,12 @@ impl WorksheetHandler {
 }
 
 impl LayoutIndex {
+    /// Whether any cell on this sheet refers to a validation rule.
+    #[must_use]
+    pub fn has_validations(&self, sheet: usize) -> bool {
+        self.sheets.get(sheet).is_some_and(|s| s.validation)
+    }
+
     /// Whether a sheet declares conditional formats and whether the style
     /// prelude can contain additional maps.
     #[must_use]

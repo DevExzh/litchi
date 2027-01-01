@@ -978,8 +978,8 @@ impl<'a> Edit<'a> {
     /// the removal takes out the object holding it, as the legacy host does;
     /// shared data stays. Tables, charts, groups, movies, audio
     /// and placeholders are refused (movies and audio have
-    /// `slide::media::lifecycle`); drawables referenced by builds or other
-    /// objects are refused by [`Self::commit`].
+    /// `slide::media::lifecycle`). Builds and their steps go with the drawable.
+    /// References from other objects are refused by [`Self::commit`].
     ///
     /// # Errors
     ///
