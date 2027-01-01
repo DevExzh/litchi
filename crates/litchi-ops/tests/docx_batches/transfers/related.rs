@@ -295,3 +295,28 @@ fn replacing_story_text_releases_only_the_last_use_of_a_picture() {
         .unwrap();
     assert_eq!(again.file().to_bytes().unwrap(), last.to_bytes().unwrap());
 }
+
+#[test]
+fn a_comment_picture_survives_an_equal_set_and_is_released_by_replacement() {
+    let original = include_bytes!("../../../../../test-data/ooxml/docx/testComment.docx");
+    let file = litchi_ops::open_bytes(original.as_slice()).unwrap();
+    let same = file
+        .set(
+            "/comments/comment[1]",
+            litchi_ops::Props::from_wire([("text", "comment content\n")]),
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), original);
+    let changed = check(
+        &file,
+        r#"[{"command":"set","path":"/comments/comment[1]","props":{"text":"Reviewed"}}]"#,
+    );
+    let archive = parts(&changed);
+    assert!(!archive.contains_key("word/media/image1.png"));
+    assert!(
+        archive
+            .get("word/_rels/comments.xml.rels")
+            .is_none_or(|rels| !std::str::from_utf8(rels).unwrap().contains("image1.png"))
+    );
+    assert_eq!(main_document_xml(&file), main_document_xml(&changed));
+}

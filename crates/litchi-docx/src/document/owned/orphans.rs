@@ -55,10 +55,9 @@ impl Edit<Package> {
         after: Vec<u8>,
         check: Option<crate::document::BlockReadback>,
     ) -> Result<&mut Self> {
-        if [b"drawing".as_slice(), b"pict", b"object"]
-            .iter()
-            .any(|tag| memchr::memmem::find(before, tag).is_some())
-        {
+        if std::str::from_utf8(before).is_ok_and(|xml| {
+            xml.contains("drawing") || xml.contains("pict") || xml.contains("object")
+        }) {
             self.replace_releasing_parts(name, after, check)
         } else {
             self.replace_part_with_splices(name, after, check)
