@@ -470,6 +470,7 @@ impl ChartEdit {
         number: u8,
         text: String,
     ) -> Result<()> {
+        *self.numbered_inputs.get_or_insert(0) |= 1 << number;
         let number = usize::from(number) + 1;
         if is_range_reference(&text) {
             return Err(range_refused(NUMBERED_SERIES[number - 1]));

@@ -10,10 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In DOCX, keep unchanged words beside note and comment marks, shorten ranges when removing a paragraph, accept tracked deletions with bookmarks or VML shapes, and insert runs beside embedded equations.
+- In DOCX and PPTX, list, extract, edit, remove and replay Office extended charts stored with fallback pictures. Edits warn when Office needs to refresh the picture.
 - XLS formulas keep undefined names, row and column edits support frozen and split panes, and cell fonts and fills use free palette entries or warn when a nearest colour is needed.
 - XLSX row, column and cell shifts move form and ActiveX controls, update links and editable ranges, and preserve saved views. Sheet edits can rewrite UTF-16 XML.
 - In RTF, use `/ole[N]` to inspect embedded and linked objects, extract packaged files by their stored names and remove objects with their previews.
+- In DOCX, keep unchanged words beside note and comment marks, shorten ranges when removing a paragraph, accept tracked deletions with bookmarks or VML shapes, and insert runs beside embedded equations.
 - In DOCX, wrap a run or a text match in an inline content control, insert content beside a run without skipping a wrapper, and replace paragraph text while keeping inline equations.
 - In PPT, insert, remove and resize rows and columns and merge or split cells in grouped tables. Changing the whole table’s height now scales its rows in PowerPoint.
 - In XLSB, copy a worksheet with `duplicateFrom`, rename sheets alongside UTF-16 XML and drawing text links, and remove chart sheets beside shared or array formulas.

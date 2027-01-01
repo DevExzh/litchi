@@ -168,3 +168,34 @@ fn literal_title_gets_a_visible_run_but_a_formula_stays_linked() {
         }
     }
 }
+
+#[test]
+fn office_title_cache_and_display_run_follow_the_same_edit() {
+    use litchi_ops::batch::{Options, Unsupported};
+    for link in ["", "<cx:f>Sheet1!A1</cx:f>"] {
+        let file = alter(&example(), PART, |s| {
+            let (head, rest) = s.split_once("<cx:tx>").unwrap();
+            let (_, tail) = rest.split_once("</cx:title>").unwrap();
+            format!(
+                "{head}<cx:tx><cx:txData>{link}<cx:v>Sales</cx:v></cx:txData></cx:tx><cx:txPr><a:bodyPr/><a:p><a:r><a:t>Older</a:t></a:r></a:p></cx:txPr></cx:title>{tail}"
+            )
+        });
+        for props in [
+            [("TiTle", "Sales"), ("legend", "right")],
+            [("legend", "right"), ("TiTle", "Sales")],
+        ] {
+            let action = set(Props::from_wire(props));
+            let options = Options::new().unsupported(Unsupported::Warn);
+            let result = file.apply_with(&action, &options).unwrap();
+            assert_eq!(read(result.file(), "legend"), "right");
+            let bytes = xml(result.file());
+            if link.is_empty() {
+                assert!(bytes.contains("<a:t>Sales</a:t>") && !bytes.contains("Older"));
+                assert!(!result.file().apply(&action).unwrap().value().changed);
+            } else {
+                assert_eq!(result.value().warnings[0].property_wire(), Some("TiTle"));
+                assert!(bytes.contains(link) && bytes.contains("Older"));
+            }
+        }
+    }
+}

@@ -69,12 +69,15 @@ impl Snapshot {
         };
         match kind {
             "picture" => {
-                for p in crate::picture_spans::picture_spans(bytes)? {
+                for p in
+                    crate::chart::inline::active_pictures(self.xml_bytes(), range.start, bytes)?
+                {
                     record(p.sole_run);
                 }
             },
             "chart" => {
-                for c in crate::chart::inline::chart_spans(bytes)? {
+                for c in crate::chart::inline::active_charts(self.xml_bytes(), range.start, bytes)?
+                {
                     record(c.sole_run);
                 }
             },
