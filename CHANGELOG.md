@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In RTF, list, fill, rename and remove legacy form fields, review tracked objects with their previews, find objects in comments, list labels, text boxes and field results, and copy embedded objects with their paragraphs.
 - XLSX row and column fills accept `type`, and changing an input clears dependent formula results in Latin-1, Windows-1252 and US-ASCII worksheets.
 - In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
