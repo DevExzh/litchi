@@ -489,7 +489,7 @@ pub(super) fn lower(
         target,
         &mut events,
         &|zone| order(Anchor::Equation, zone),
-        &mut doc.images,
+        (&mut doc.images, &mut extra.picture_crops),
         rec,
         budget,
     )?;
@@ -522,7 +522,7 @@ pub(super) fn lower(
                     budget,
                     (
                         stories.has_cells().then_some((i, &mut stories)),
-                        &mut doc.images,
+                        (&mut doc.images, &mut extra.picture_crops),
                     ),
                 )?),
             ),
@@ -559,7 +559,14 @@ pub(super) fn lower(
             unsupported(rec, Category::Images)?;
             continue;
         };
-        let Some(picture) = picture::collect(pic, &mut doc.images, target, rec, budget)? else {
+        let Some(picture) = picture::collect(
+            pic,
+            (&mut doc.images, &mut extra.picture_crops),
+            target,
+            rec,
+            budget,
+        )?
+        else {
             continue;
         };
         push_event(
@@ -1535,7 +1542,10 @@ fn table(
     (explicit_left, target): (bool, FileFormat),
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    (mut items, images): (Option<(usize, &mut stories::Stories)>, &mut Vec<ImageData>),
+    (mut items, images): (
+        Option<(usize, &mut stories::Stories)>,
+        picture::Pictures<'_>,
+    ),
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1658,7 +1668,8 @@ fn table(
                     }
                     if !source.picture_is_alternate(pic.index)
                         && let Some(data) = source.pictures().get(pic.index)
-                        && let Some(picture) = picture::collect(data, images, target, rec, budget)?
+                        && let Some(picture) =
+                            picture::collect(data, (images.0, images.1), target, rec, budget)?
                     {
                         push_event(
                             &mut events,
@@ -1709,7 +1720,7 @@ fn table(
                                         (explicit_left, target),
                                         rec,
                                         budget,
-                                        (None, images),
+                                        (None, (images.0, images.1)),
                                     )?),
                                 ),
                                 budget,

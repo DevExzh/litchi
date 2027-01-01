@@ -134,7 +134,7 @@ pub(super) fn check_deletions(
 
 // Direct children only. Keep all bytes outside the selected elements,
 // including whitespace, namespace declarations and unmodelled attributes.
-fn children(
+pub(super) fn children(
     namespace: &str,
     xml: &[u8],
     visit: &mut dyn FnMut(&[u8], Range<usize>) -> Result<()>,
@@ -242,7 +242,7 @@ pub(super) fn head(xml: &[u8]) -> Result<usize> {
     Ok(reader.buffer_position() as usize)
 }
 
-fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
+pub(super) fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
     let mut range = 0..0;
     children(namespace, xml, &mut |name, r| {
         if name == key {
@@ -276,7 +276,7 @@ fn without_space(run: &[u8]) -> Vec<u8> {
 }
 
 impl Writer<'_> {
-    fn wrapper(&mut self, kind: &str, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    pub(super) fn wrapper(&mut self, kind: &str, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
         let id = (self.allocate)()?;
         self.content.insert(id.to_string());
         out.extend_from_slice(format!(r#"<w:{kind} {} w:id="{id}">"#, self.attributes).as_bytes());
@@ -321,6 +321,14 @@ impl Writer<'_> {
             ));
         }
         // Keep the new run at the original address for subsequent sets.
+        let deleted = self.deleted_run(old)?;
+        if !new.is_empty() {
+            self.wrapper("ins", new, out)?;
+        }
+        self.wrapper("del", &deleted, out)
+    }
+
+    pub(super) fn deleted_run(&self, old: &[u8]) -> Result<Vec<u8>> {
         let mut deleted = Vec::new();
         let mut cursor = 0;
         children(self.namespace, old, &mut |name, r| {
@@ -356,10 +364,7 @@ impl Writer<'_> {
             Ok(())
         })?;
         deleted.extend_from_slice(&old[cursor..]);
-        if !new.is_empty() {
-            self.wrapper("ins", new, out)?;
-        }
-        self.wrapper("del", &deleted, out)
+        Ok(deleted)
     }
 }
 
@@ -403,7 +408,7 @@ pub(in crate::format::docx) fn insert(
 }
 
 impl Writer<'_> {
-    fn format(
+    pub(super) fn format(
         &mut self,
         at: usize,
         old: &[u8],

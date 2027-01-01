@@ -307,10 +307,33 @@ pub(super) fn add_table(
     .map_err(storage_error)?;
     let geometry =
         OwnerGeometry::of(&model_data, request.rows, request.columns).map_err(storage_error)?;
-    let model_references = declared(&model_object, &model_data, &|identifier| {
+    let mut model_references = declared(&model_object, &model_data, &|identifier| {
         remap.get(&identifier).copied()
     });
     let model_member = workspace.component_of(model).ok_or(Error::InvalidSource)?;
+    let model_data = if request.rows > 256 {
+        let invalid = |_| {
+            Error::Refused(crate::slide::drawable::Refusal::Unsupported {
+                reason: Unsupported::TableStorage,
+            })
+        };
+        let grid = litchi_iwa_table::structure::create::RowStorage::read(&model_data, request.rows)
+            .map_err(invalid)?;
+        let mut ids = [Vec::new(), Vec::new()];
+        for ((source, count), ids) in grid.missing().into_iter().zip(&mut ids) {
+            if count == 0 {
+                continue;
+            }
+            let member = workspace.component_of(source).ok_or(Error::InvalidSource)?;
+            *ids = workspace
+                .copy_table_storage(&member, source, count)
+                .map_err(lift)?;
+            model_references.extend_from_slice(ids);
+        }
+        grid.fill(&ids[0], &ids[1], false).map_err(invalid)?
+    } else {
+        model_data
+    };
     let clone = fresh(
         workspace,
         new_model,

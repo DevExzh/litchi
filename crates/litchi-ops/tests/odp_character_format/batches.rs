@@ -3,7 +3,7 @@ use super::{BOX, FIRST, FLAT, prop, reopen, text_fixture};
 use litchi_odf_common::flat::{Limits, Parts};
 use litchi_ops::{Code, File, Key, props};
 
-fn presentations(mode: &str, paragraphs: &str) -> [File; 2] {
+pub(super) fn presentations(mode: &str, paragraphs: &str) -> [File; 2] {
     let shape = format!(
         r#"<style:style style:name="G" style:family="graphic"><style:paragraph-properties style:writing-mode="{mode}"/></style:style><style:style style:name="It" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>"#
     );

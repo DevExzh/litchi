@@ -1717,13 +1717,13 @@ fn swap_refusals_are_typed() {
         ("/sheet[1]", "/sheet[1]/table[1]", Code::InvalidArgument),
         (
             "/sheet[1]/table[1]/row[1]",
-            "/sheet[1]/table[1]/row[2]",
-            Code::UnsupportedCapability,
+            "/sheet[1]/table[1]/col[2]",
+            Code::InvalidArgument,
         ),
         (
             "/sheet[1]/table[1]/col[1]",
-            "/sheet[1]/table[1]/col[2]",
-            Code::UnsupportedCapability,
+            "/sheet[3]/table[1]/col[2]",
+            Code::InvalidArgument,
         ),
         (
             "/sheet[1]/table[1]/A1",

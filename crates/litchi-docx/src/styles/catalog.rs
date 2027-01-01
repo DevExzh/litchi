@@ -23,6 +23,7 @@ use crate::properties;
 use super::Type;
 
 pub mod effective;
+mod import;
 
 /// The WordprocessingML namespace of ISO/IEC 29500 Strict documents.
 const STRICT_NAMESPACE: &[u8] = b"http://purl.oclc.org/ooxml/wordprocessingml/main";

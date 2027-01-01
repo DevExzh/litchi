@@ -296,26 +296,98 @@ fn link_error(
     ))
 }
 
-// Report the blocked key during admission so warning mode can apply
-// independent formatting without removing an inline object.
-pub(super) fn check_replacement(node: &Node<'_>, text: &str) -> Result<()> {
-    let blocked = match node.item() {
-        super::Item::Object(_, super::Kind::Shape) => node
-            .object()
-            .and_then(|o| o.story())
-            .is_some_and(|s| s.has_non_text_content() && s.text() != text),
-        super::Item::Paragraph(owner, index) => node
-            .scene()
-            .story(owner)
-            .and_then(|s| s.paragraphs().get(*index))
-            .is_some_and(|p| p.has_inline_objects() && p.text() != text),
-        _ => false,
+/// Rich replacements depend on the original run boundaries. An assignment
+/// after one of them must resolve against the published paragraph.
+#[inline(never)]
+pub(super) fn inline(
+    node: &Node<'_>,
+    values: &mut super::Values,
+    plan: &mut Plan,
+    props: &crate::Props<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<()> {
+    use super::{Item, Kind};
+    let Some(text) = &values.text else {
+        return Ok(());
     };
-    if blocked {
-        return Err(crate::Error::new(
-            crate::Code::UnsupportedProperty,
-            "Replacing this text would remove a field, link or embedded object. Edit the surrounding runs instead.",
-        ));
+    let (story, only) = match node.item() {
+        Item::Paragraph(s, i) => (s.clone(), Some(*i)),
+        Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..) => {
+            let Some(s) = node.own_story() else {
+                return Ok(());
+            };
+            (s, None)
+        },
+        _ => return Ok(()),
+    };
+    let Some(source) = node.scene().story(&story) else {
+        return Ok(());
+    };
+    let blocked = || {
+        let key = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("text"))
+            .map_or("text", |(key, _)| key.as_str());
+        super::add_property(
+            key,
+            "This ODP selection contains an embedded object or unrecognized inline element. Edit its surrounding runs.",
+        )
+    };
+    if only.is_none() && !source.paragraphs_only() && source.text() != *text {
+        return Err(blocked());
+    }
+    let paragraphs = source.paragraphs();
+    let selected = only.map_or(paragraphs, |i| &paragraphs[i..=i]);
+    if !selected.iter().any(|p| p.rich_text()) {
+        return Ok(());
+    }
+    plan.style_read = Some((story.clone(), only));
+    let lines = if only.is_some() {
+        vec![text.as_str()]
+    } else {
+        source.replacement_lines(text)
+    };
+    let mut same = lines.len() == selected.len();
+    for (i, p) in selected.iter().enumerate() {
+        let new = lines.get(i).copied();
+        if Some(p.text()) == new {
+            continue;
+        }
+        same = false;
+        if p.rich_text() && !p.check_inline(new, &mut plan.removals) {
+            return Err(blocked());
+        }
+        if !values.format.is_empty()
+            && p.runs()
+                .iter()
+                .any(|r| r.kind() == litchi_odp::scene::RunKind::Link && !r.accepts_link_edit())
+        {
+            return Err(link_error(node, props, limits)?);
+        }
+    }
+    if same {
+        return Ok(());
+    }
+    super::bound(
+        super::LimitKind::ExpandedTargets,
+        lines.len(),
+        limits.max_expanded_targets(),
+    )?;
+    let change = Change::ReplaceInline {
+        story: story.clone(),
+        paragraph: only,
+        text: values.text.take().expect("text assignment"),
+        matches: Vec::new(),
+    };
+    if values.format.is_empty() {
+        plan.changes.push(change);
+    } else {
+        plan.cell_text.push(change);
+        plan.changes.push(Change::FormatInline {
+            story,
+            paragraph: only,
+            properties: std::mem::take(&mut values.format),
+        });
     }
     Ok(())
 }

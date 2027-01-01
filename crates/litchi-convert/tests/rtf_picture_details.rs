@@ -78,7 +78,7 @@ fn the_visible_rectangle_uses_unscaled_goal_units() {
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
     let mut hex = String::new();
-    for b in bytes.into_inner() {
+    for b in bytes.get_ref() {
         write!(hex, "{b:02x}").unwrap();
     }
     let source = format!(
@@ -91,13 +91,13 @@ fn the_visible_rectangle_uses_unscaled_goal_units() {
             let data = pkg.part_xml("/word/document.xml").unwrap().unwrap();
             let xml = std::str::from_utf8(&data).unwrap();
             assert!(xml.contains(r#"cx="476250" cy="444500""#), "{xml}");
+            assert!(
+                xml.contains(r#"<a:srcRect l="25000" t="-12500" r="12500" b="25000"/>"#),
+                "{xml}"
+            );
         }
-        let bytes = embedded_png(out.output, target);
-        let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
-        assert_eq!(image.dimensions(), (5, 7));
-        assert_eq!(image[(0, 0)][3], 0);
-        assert_eq!(image[(0, 1)], pixels[(2, 0)]);
-        assert_eq!(image[(4, 6)], pixels[(6, 5)]);
+        assert!(warnings(&source, target).is_empty());
+        assert_eq!(embedded_png(out.output, target), *bytes.get_ref());
     }
 }
 
@@ -240,18 +240,5 @@ fn a_cropped_photograph_stays_small_and_keeps_its_color_profile() {
         .iter()
         .find_map(|name| package.part_xml(name).ok().flatten())
         .unwrap();
-    assert!(
-        data.len() < bytes.len() * 2,
-        "{} {}",
-        data.len(),
-        bytes.len()
-    );
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(&data[..]))
-        .with_guessed_format()
-        .unwrap()
-        .into_decoder()
-        .unwrap();
-    use image::ImageDecoder;
-    assert_eq!(decoder.dimensions(), (144, 120));
-    assert_eq!(decoder.icc_profile().unwrap(), Some(profile));
+    assert_eq!(&data[..], &bytes);
 }

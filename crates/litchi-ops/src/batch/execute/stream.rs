@@ -41,6 +41,19 @@ impl File {
         source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
         options: &Options,
     ) -> Result<BatchCommit> {
+        #[cfg(feature = "docx")]
+        if let File::Docx(doc) = self {
+            return docx::batch(self, doc, source, options);
+        }
+        self.run_stream(source, options)
+    }
+
+    #[inline(never)]
+    pub(super) fn run_stream<'i>(
+        &self,
+        source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
+        options: &Options,
+    ) -> Result<BatchCommit> {
         let Options {
             mode,
             unsupported,
@@ -549,6 +562,17 @@ impl File {
                     | Verb::Unknown => None,
                 };
                 if let Some(changed) = joined {
+                    #[cfg(feature = "odp")]
+                    if changed && !edit.odp_removals(index).is_empty() {
+                        results.push(ItemResult::Applied(Applied {
+                            path: None,
+                            changed,
+                            found: 0,
+                            warnings: warnings::odp_notices(edit.odp_removals(index), index)
+                                .collect(),
+                        }));
+                        continue;
+                    }
                     results.push(ItemResult::Applied(Applied {
                         path: None,
                         changed,

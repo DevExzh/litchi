@@ -149,7 +149,15 @@ body, table cells, headers, footers, notes and text boxes. For example,
 `litchi move report.docx '/body/p[2]' --to '/header[1]'` moves the second
 body paragraph to the end of the first header. Use
 `litchi swap report.docx '/header[1]/p[1]' '/footer[1]/p[1]'` to exchange
-the first paragraphs. Turn off Track Changes before moving between stories.
+the first paragraphs. Within the body, you can also swap two tables or
+exchange a table with a paragraph outside it. Within the main story,
+comments and note references travel with the selected content.
+
+With Track Changes on, move a direct paragraph of text or a whole table
+between stories, or swap two such paragraphs or two tables. Litchi records
+the deletion and insertion separately. Set `action=accept` or
+`action=reject` on `/revision` to review all changes in the document.
+Turn off tracking before transferring a drawing or a content control.
 
 Pictures and hyperlinks travel with the block. To find links in a header,
 use `litchi query report.docx 'header hyperlink'`. A hyperlink query
@@ -158,8 +166,11 @@ searches the main story.
 
 When you move a note's first paragraph, its number stays in the note.
 Keep comment ranges and footnote and endnote references in the main story.
-Word drops comments pasted into headers or text boxes. Use an inline
+Word drops comments pasted into headers, notes or text boxes. Use an inline
 picture to move a drawing into a note or text box.
+
+Replacing the text of a header, footer, note or comment removes pictures
+in the replaced runs. A picture used elsewhere stays in the document.
 
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
@@ -168,8 +179,11 @@ paragraph and make it bold, use
 `litchi move report.docx '/body/p[1]/r[1]' --to '/body/p[2]' --before '/body/p[2]/r[1]' --prop bold=true`.
 A batch uses `to`, `before` or `after`, and `props`. A failed move leaves
 the element and its properties unchanged, even in a best-effort batch.
-A move cannot be tracked. To track a run's text replacement, move the run
+A run move cannot be tracked. To track a run's text replacement, move it
 first and use a separate `set` so the insertion and deletion stay together.
+For a tracked transfer between stories, omit `--prop` and turn on Track
+Changes before the move. If a table follows the last body paragraph,
+insert before that paragraph so the new break can be reviewed.
 
 In a DOCX, `swap` exchanges two paragraphs or two runs, including those
 in table cells and rich text content controls. For example, swapping
@@ -1597,7 +1611,7 @@ Dumps carry the lists of paragraphs and styles: every definition and instance
 in use, with its levels, formats, indents, fonts and restarts. A replay gives
 a list a new number where the document already uses its old one. Dumps warn
 about what they leave out, such as picture bullets, custom number formats,
-number fonts for other scripts and links to numbering styles. Lists that share
+number fonts for other scripts and links to paragraph or numbering styles. Lists that share
 one definition but have levels of their own count separately after a replay.
 
 ## DOCX paragraph text and contents tables
@@ -1665,8 +1679,8 @@ object also removes its file and picture, unless something else uses them.
 
 ## DOCX dump replay
 
-Replay the entire batch, starting with its version declaration, on a newly
-created DOCX. Keep the final `import` item of type `wordStories` together
+Replay the entire batch, starting with its version declaration. A newly
+created DOCX gives the closest match. Keep the `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
 hold fields, bookmarks, controls, smart tags, links, pictures, embedded
 objects, shapes, nested tables and column spans at their original positions. Tracked
@@ -1674,16 +1688,34 @@ changes retain their authors, dates and deleted text. The import also
 carries headers, footers, notes and comments with their formatting and
 references. Several references to the same media part share one payload.
 
+A styled table can travel as one block with its original grid and table
+look. Word applies borders, cell margins, shading and conditional formats
+such as first-row and banded-row styles from the shared definitions.
+The dump also keeps the final page size, margins, default typography and
+Word compatibility mode when they fit. If the ordinary cell commands would
+exhaust replay history, tables and numbered paragraphs can travel together.
+
 Schema and capabilities reports identify this batch-only item as
 `batchReplay`. The separate `import` verb describes worksheet import.
-Treat the item as part of the dump. It expects a blank DOCX, the version
-declaration and only the ordinary style, numbering, body and header-mode
-commands that the dump writes first.
+You can start from a template with your own styles, fonts and language.
+Replay keeps customized definitions and fills in missing styles and
+defaults. A warning names each conflicting style retained from the
+destination. A dump with independent tables can append to an existing
+body without replacing its final section. Replay warns when it keeps the
+destination page layout. A wide table can extend beyond a narrower page.
+Use a blank document to retain the original layout or when the dump brings
+headers or footers that depend on that section.
 
 The item targets `/`. Its `props` keys can appear in any order.
 
 - `block/N` holds a Word block at its one-based position in the rebuilt
   body. `section` holds the final section properties.
+- `styles` and `theme` hold the shared Word style and DrawingML theme
+  definitions. An `absent` value for `styles`, `theme` or `settings`
+  leaves the corresponding defaults to Word. Replay can replace or
+  remove only unmodified template parts. A numbered `settings` value
+  selects the compatibility mode for a new document, with `,even` when
+  even pages have separate headers or footers.
 - `header/ID`, `footer/ID`, `footnotes/ID`, `endnotes/ID` and `comments/ID`
   hold the related XML parts. For a simple text watermark, edit `text` to
   change the shared label.

@@ -164,6 +164,9 @@ fn plan_node(
     {
         prepare_cell(node, &mut values, plan)?;
     }
+    if values.text.is_some() {
+        super::text::inline(node, &mut values, plan, props, limits)?;
+    }
     if !values.table.is_empty() {
         let target = match node.item() {
             Item::Object(object, Kind::Table) => StoryRef::object(object.clone()),
@@ -364,7 +367,19 @@ fn plan_node(
         },
         Item::Run(story, paragraph, run) => {
             if let Some(text) = values.text {
-                plan.changes.push(Change::SetRunText {
+                let p = &node
+                    .scene()
+                    .story(story)
+                    .expect("resolved run")
+                    .paragraphs()[*paragraph];
+                let field = p.computed_field(*run);
+                // A literal takes the field's position before any formatting.
+                let actions = if field {
+                    &mut plan.cell_text
+                } else {
+                    &mut plan.changes
+                };
+                actions.push(Change::SetRunText {
                     story: story.clone(),
                     paragraph: *paragraph,
                     run: *run,

@@ -142,33 +142,7 @@ pub(super) fn finish(
     }
     // Display blocks already receive their own skipped-element warning.
     if has_element(out, body, &[b"oMath"], &[b"oMathPara", b"del", b"moveFrom"]) {
-        // Inline math leaves the surrounding text. A plain first run can
-        // share the paragraph add without moving subsequent run addresses.
-        // Headers and notes need up to two operations of their own.
-        let stories = out
-            .docx_stories
-            .as_ref()
-            .map_or(0, |stories| 1 + usize::from(stories.even));
-        if out.items.len() + stories
-            > crate::transaction::SemanticLimits::default().max_operations()
-        {
-            out.items.dedup_by(|run, paragraph| {
-                if paragraph.kind.as_deref() == Some("paragraph")
-                    && paragraph.parent.as_deref() == Some("/body")
-                    && paragraph.props.is_none()
-                    && run.kind.as_deref() == Some("run")
-                    && run
-                        .props
-                        .as_ref()
-                        .is_some_and(|p| p.len() == 1 && p.get(Key::wire("text")).is_some())
-                {
-                    paragraph.props = run.props.take();
-                    true
-                } else {
-                    false
-                }
-            });
-        }
+        compact_paragraphs(out);
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped inline math in the DOCX body",
@@ -177,6 +151,44 @@ pub(super) fn finish(
     Lists::finish(out, docx)?;
     shading.emit(out);
     Ok(())
+}
+
+// A plain first run can share its paragraph add without moving any
+// subsequent addresses. Reserve the final import and document settings.
+fn compact_paragraphs(out: &mut Out) {
+    let stories = out
+        .docx_stories
+        .as_ref()
+        .map_or(0, |stories| stories.operations());
+    if out.items.len() + stories > crate::transaction::SemanticLimits::default().max_operations() {
+        // A table containing a chart can still have its own add command.
+        // Update its pending layout index while compacting the prefix.
+        let mut entries = out.docx_tables.entries.iter_mut().peekable();
+        let (mut index, mut removed) = (0, 0);
+        out.items.dedup_by(|run, paragraph| {
+            index += 1;
+            if let Some(table) = entries.next_if(|t| t.add == index) {
+                table.add -= removed;
+            }
+            if paragraph.kind.as_deref() == Some("paragraph")
+                && paragraph.parent.as_deref() == Some("/body")
+                && paragraph.props.is_none()
+                && run.kind.as_deref() == Some("run")
+                && run.props.as_ref().is_some_and(|p| {
+                    p.len() == 1
+                        && p.get(Key::wire("text"))
+                            .and_then(|v| v.as_text())
+                            .is_some_and(|t| !t.is_empty() && !t.contains(['\r', '\n']))
+                })
+            {
+                paragraph.props = run.props.take();
+                removed += 1;
+                true
+            } else {
+                false
+            }
+        });
+    }
 }
 
 #[derive(Default)]
@@ -623,30 +635,76 @@ pub(super) fn document(
         Some(_) => Selection::All,
     };
     let format = out.format;
-    let spans = prepare(out, doc, selection)?;
+    let mut styled = doc.dump_layout()?;
+    if !styled {
+        prepare(out, doc, selection)?;
+        styled = out.docx_stories.as_ref().is_some_and(|s| s.related_table());
+    }
+    if styled && selection == Selection::All && packed(out, doc, root, Selection::Styled)? {
+        return Ok(());
+    }
+    if styled && out.docx_stories.is_none() {
+        prepare(out, doc, selection)?;
+    }
     super::document(out, root, format)?;
-    // When even the required cell commands cannot fit, dropping the
-    // spans would only create more of them. Try all tables in the same
-    // checked import. Rebuild positions with the ordinary document walk.
-    if spans && !out.docx_tables.entries.is_empty() && history::tables_exceed(&out.items) {
-        let mut packed = Out::new(format);
-        packed.items.push(super::meta());
-        prepare(&mut packed, doc, Selection::Tables)?;
-        if packed.docx_stories.is_some() {
-            super::document(&mut packed, root, format)?;
-            if history::packed_fits(&packed) {
-                *out = packed;
-            }
+    // If even the required cell commands cannot fit, try all tables in
+    // the same checked import. Rebuild positions with the ordinary walk.
+    if selection == Selection::All
+        && !out.docx_tables.entries.is_empty()
+        // A mixed import would otherwise drop its extra blocks before
+        // retrying the anchors, adding even more cell commands.
+        && (out.docx_stories.as_ref().is_some_and(|s| s.selection == Selection::All)
+            && !history::packed_fits(out)
+            || history::tables_exceed(&out.items))
+    {
+        // Each list reference closes a best-effort append group. When
+        // tables alone do not suffice, keep those paragraphs with them.
+        if !packed(out, doc, root, Selection::Tables)?
+            && out.items.iter().any(|i| {
+                i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("numId")).is_some())
+            })
+        {
+            packed(out, doc, root, Selection::Report)?;
         }
+    }
+    if styled && !out.docx_stories.as_ref().is_some_and(|s| s.has_styles()) {
+        let tables = doc
+            .cached_body()
+            .is_some_and(|b| b.count(litchi_docx::BlockKind::Table) != 0)
+            || out.docx_stories.as_ref().is_some_and(|s| s.related_table());
+        let message = if tables {
+            "dump could not import DOCX table style borders, shading, cell margins, conditional formatting and default typography together"
+        } else {
+            "dump skipped the DOCX default typography"
+        };
+        warn(out, message.into());
     }
     Ok(())
 }
 
-fn prepare(
+fn packed(
     out: &mut Out,
     doc: &crate::format::docx::Docx,
-    mut selection: Selection,
+    root: &Node<'_>,
+    selection: Selection,
 ) -> Result<bool> {
+    let mut packed = Out::new(out.format);
+    packed.items.push(super::meta());
+    prepare(&mut packed, doc, selection)?;
+    if packed.docx_stories.is_some() {
+        super::document(&mut packed, root, out.format)?;
+        compact_paragraphs(&mut packed);
+        if history::packed_fits(&packed) && crate::batch::execute::permits_stories(&packed.items) {
+            *out = packed;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, mut selection: Selection) -> Result<()> {
     let mut losses = loop {
         let mut losses = Losses::default();
         match Stories::read(
@@ -677,16 +735,13 @@ fn prepare(
     }
     out.docx_notes = losses.notes();
     out.embedded.unseen = losses.charts;
-    Ok(selection == Selection::All
-        && losses.additional
-        && losses.spans
-        && out.docx_stories.is_some())
+    Ok(())
 }
 
 /// A retry rebuilds the ordinary commands at their new positions. Keep the
 /// original anchors when only the additional blocks failed to fit.
 pub(super) fn publish(out: &mut Out) -> Option<bool> {
-    let Some(stories) = out.docx_stories.take() else {
+    let Some(mut stories) = out.docx_stories.take() else {
         Frames::finish(out, out.items.len(), 0);
         return None;
     };
@@ -697,15 +752,10 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
         return Some(selection == Selection::All);
     }
     let limits = crate::transaction::SemanticLimits::default();
-    let even = usize::from(stories.even);
+    let operations = stories.operations();
     let ordinary = out.items.len();
     let bytes = stories.bytes();
-    if stories.even {
-        out.set(
-            "/",
-            crate::Props::new().with(Key::wire("evenAndOddHeaders"), true),
-        );
-    }
+    out.set("/", std::mem::take(&mut stories.settings));
     out.items.push(stories.item());
     // Independent blocks may follow commands for content whose parts
     // could not be imported. Check the batch grammar before testing size.
@@ -717,7 +767,7 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
     // Rebuilding without the original anchors would only increase the
     // number of items if the ordinary commands alone pass the limit.
     let fits = (selection == Selection::Anchors && ordinary > limits.max_operations())
-        || (ordinary + 1 + even <= limits.max_operations()
+        || (ordinary + operations <= limits.max_operations()
             && history::fits(out, ordinary, bytes, selection));
     if fits {
         Frames::finish(out, ordinary, bytes);
@@ -814,6 +864,15 @@ pub(super) fn locale(
     doc: &crate::format::docx::Docx,
     stories: Option<usize>,
 ) -> Result<()> {
+    if stories.is_some()
+        && out
+            .items
+            .last()
+            .and_then(|i| i.props.as_ref())
+            .is_some_and(|p| p.get(Key::wire("styles")).is_some())
+    {
+        return Ok(());
+    }
     let locale = match doc.dump_locale() {
         Ok(None) => return Ok(()),
         Ok(Some(locale)) => locale,

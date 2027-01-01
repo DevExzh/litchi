@@ -112,3 +112,87 @@ fn controls_move_in_parts_that_begin_with_a_byte_order_mark() {
         }
     }
 }
+
+#[test]
+fn standalone_radio_buttons_and_group_box_keep_their_vml_placement() {
+    let source = include_bytes!(
+        "../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/tdf111980_radioButtons.xlsx"
+    );
+    let before = OpcPackage::from_bytes(source, Default::default()).unwrap();
+    for (kind, anchor) in [
+        ("row", "5, 54, 1, 15, 8, 29, 3, 4"),
+        ("column", "6, 54, 0, 15, 9, 29, 2, 4"),
+    ] {
+        let book = check(source, add(kind, Some(0), Props::new()));
+        let vml = xml(&book, VML);
+        assert!(vml.contains(anchor), "{vml}");
+        assert_eq!(vml.matches("ObjectType=\"Radio\"").count(), 5);
+        assert_eq!(vml.matches("ObjectType=\"GBox\"").count(), 1);
+        for part in ["/xl/activeX/activeX1.bin", "/xl/media/image1.emf"] {
+            assert_eq!(bytes(&book, part), bytes(&before, part));
+        }
+    }
+}
+
+#[test]
+fn explicit_control_links_follow_grid_edits_on_a_different_sheet() {
+    let book = litchi_ops::open_bytes(FORM.to_vec())
+        .unwrap()
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Other"),
+        )
+        .unwrap()
+        .file;
+    let mut source = OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
+    let parts = [
+        VML,
+        "/xl/ctrlProps/ctrlProp1.xml",
+        "/xl/ctrlProps/ctrlProp2.xml",
+        "/xl/ctrlProps/ctrlProp3.xml",
+    ];
+    for part in parts {
+        let linked = xml(&source, part)
+            .replace("$B$2", "Other!$B$2")
+            .replace("$D$9:$D$11", "Other!$D$9:$D$11");
+        source
+            .get_part_mut(&PackURI::new(part).unwrap())
+            .unwrap()
+            .set_blob(linked.into_bytes());
+    }
+    let mut input = Vec::new();
+    source.write_to(&mut input).unwrap();
+    let mut item = add("row", Some(0), Props::new());
+    item.parent = Some("/Other".into());
+    let after = check(&input, item);
+    for part in parts {
+        assert_eq!(
+            xml(&after, part),
+            xml(&source, part)
+                .replace("Other!$B$2", "Other!$B$3")
+                .replace("Other!$D$9:$D$11", "Other!$D$10:$D$12")
+        );
+    }
+    for part in [SHEET, DRAWING] {
+        assert_eq!(bytes(&after, part), bytes(&source, part));
+    }
+
+    let damaged = xml(&source, SHEET).replace("shapeId=", "missingId=");
+    source
+        .get_part_mut(&PackURI::new(SHEET).unwrap())
+        .unwrap()
+        .set_blob(damaged.into_bytes());
+    let mut input = Vec::new();
+    source.write_to(&mut input).unwrap();
+    let mut item = add("row", Some(0), Props::new());
+    item.parent = Some("/Other".into());
+    let error = litchi_ops::open_bytes(input)
+        .unwrap()
+        .apply(item)
+        .unwrap_err();
+    assert!(
+        error.message().contains("Sheet1") && error.message().contains("Check Box 1"),
+        "{}",
+        error.message()
+    );
+}

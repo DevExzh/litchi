@@ -11,6 +11,8 @@
 //! first, so it resolves against the published result.
 
 mod notes;
+mod slides;
+pub(crate) use slides::slide_box;
 
 use std::collections::{HashMap, HashSet};
 
@@ -42,8 +44,18 @@ enum Footprint {
 impl Footprint {
     fn of(change: &Change) -> Option<Self> {
         Some(match change {
-            Change::SetStoryText { story, .. } => Self::Story(story.clone()),
-            Change::SetParagraphText {
+            Change::ReplaceInline {
+                story,
+                paragraph: None,
+                ..
+            }
+            | Change::SetStoryText { story, .. } => Self::Story(story.clone()),
+            Change::ReplaceInline {
+                story,
+                paragraph: Some(paragraph),
+                ..
+            }
+            | Change::SetParagraphText {
                 story, paragraph, ..
             } => Self::Paragraph(story.clone(), *paragraph),
             Change::SetRunText {
@@ -218,6 +230,7 @@ impl Index {
 
 #[derive(Clone, Copy)]
 enum Append {
+    Slides(usize),
     Drawings { shapes: usize, connectors: usize },
     GroupsBefore(usize),
     Comments(usize),
@@ -234,6 +247,7 @@ pub(crate) struct Run {
     index: Index,
     first_index: Option<usize>,
     last_set: Option<usize>,
+    removals: Vec<&'static str>,
     staged: usize,
 }
 
@@ -307,6 +321,7 @@ impl Run {
             index: Index::default(),
             first_index: None,
             last_set: None,
+            removals: Vec::new(),
             staged: 0,
         }
     }
@@ -328,6 +343,11 @@ impl Run {
             || self.append.is_none() && !self.changes.is_empty()
         {
             return None;
+        }
+        if replay
+            && (node.kind_name() == "slide" || matches!(self.append, Some((_, Append::Slides(_)))))
+        {
+            return self.append_slide(parent, node, limits, index);
         }
         let kind = match node.kind_name() {
             "notes" => return self.append_note(parent, node, limits, index),
@@ -646,6 +666,7 @@ impl Run {
     /// target already pending replaces the pending value.
     pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
         self.last_set = Some(index);
+        self.removals = plan.removals;
         let mut changed = false;
         let mut slide = None;
         let mut settings = false;
@@ -765,6 +786,14 @@ impl Run {
         })
     }
 
+    pub(crate) fn removals(&self, index: usize) -> &[&'static str] {
+        if self.last_set == Some(index) {
+            &self.removals
+        } else {
+            &[]
+        }
+    }
+
     /// Publish the run as one leaf commit.
     pub(crate) fn commit(
         self,
@@ -774,13 +803,22 @@ impl Run {
         let mut unchanged = Vec::new();
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if matches!(self.append, Some((_, Append::NoteRuns { .. })))
+        let commit = if matches!(self.append, Some((_, Append::Slides(_)))) {
+            // All page positions are now known. Attach the boxes in input
+            // order after inserting their parents in the same package edit.
+            let (pages, boxes): (Vec<_>, Vec<_>) = self
+                .changes
+                .into_iter()
+                .partition(|c| matches!(c, Change::InsertSlide { .. }));
+            super::commit_reporting(&self.base, &pages, &boxes, limits, &mut unchanged)?
+        } else if matches!(self.append, Some((_, Append::NoteRuns { .. })))
             || !self.index.formats.is_empty() && !self.index.stories.is_empty()
         {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
                 matches!(
                     change,
                     Change::SetStoryText { .. }
+                        | Change::ReplaceInline { .. }
                         | Change::SetParagraphText { .. }
                         | Change::InsertRun { .. }
                 )

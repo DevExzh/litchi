@@ -11,6 +11,13 @@ use crate::{
 use litchi_opc::{PackURI, constants::content_type as ct};
 use quick_xml::{NsReader, events::Event};
 
+#[derive(Clone, Copy)]
+enum Source {
+    Chart,
+    Table { local: bool },
+    Threads,
+}
+
 type Field = (u32, std::ops::Range<usize>);
 
 impl Shift<'_> {
@@ -77,7 +84,10 @@ impl Shift<'_> {
                 .any(|r| matches!(r.reltype().rsplit('/').next(), Some("ctrlProp" | "control")));
         for rel in rels.iter() {
             let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
-            if !matches!(kind, "table" | "drawing" | "comments" | "vmlDrawing") {
+            if !matches!(
+                kind,
+                "table" | "drawing" | "comments" | "vmlDrawing" | "threadedComment"
+            ) {
                 continue;
             }
             let name = rel.target_partname()?;
@@ -89,6 +99,7 @@ impl Shift<'_> {
             }
             let updated = match kind {
                 "comments" => relocate::shift_notes(bytes, &dest),
+                "threadedComment" => self.references(bytes, sheet, Source::Threads),
                 "vmlDrawing" => relocate::shift_boxes(
                     bytes,
                     &litchi_spreadsheet_drawing::vml::Limits::from_source_limits(opc.read_limits()),
@@ -96,7 +107,7 @@ impl Shift<'_> {
                     None,
                 ),
                 "drawing" => self.anchors(bytes),
-                _ => self.references(bytes, sheet, Some(true)),
+                _ => self.references(bytes, sheet, Source::Table { local: true }),
             }
             .map_err(|error| {
                 self.dependency(
@@ -134,7 +145,7 @@ impl Shift<'_> {
         if parts.values().any(|seen| !seen) {
             return Err(unsupported("missing worksheet or related part owner"));
         }
-        if self.band.is_none() {
+        if !self.is_cut() {
             return Ok(changed);
         }
         for part in opc
@@ -147,7 +158,15 @@ impl Shift<'_> {
                 continue;
             }
             let updated = self
-                .references(staged.blob(name)?, sheet, table.then_some(false))
+                .references(
+                    staged.blob(name)?,
+                    sheet,
+                    if table {
+                        Source::Table { local: false }
+                    } else {
+                        Source::Chart
+                    },
+                )
                 .map_err(|_| {
                     self.dependency(
                         name,
@@ -163,27 +182,37 @@ impl Shift<'_> {
         Ok(changed)
     }
 
-    fn references(self, bytes: &[u8], sheet: &str, table: Option<bool>) -> Result<Vec<u8>> {
+    fn references(self, bytes: &[u8], sheet: &str, source: Source) -> Result<Vec<u8>> {
         let changes = self
-            .scan_references(bytes, sheet, table)
+            .scan_references(bytes, sheet, source)
             .map_err(unsupported)?;
         splice(bytes, changes.0)
     }
 
     // As in the worksheet scan, build the package error just once at the boundary.
     #[inline(never)]
-    fn scan_references(self, bytes: &[u8], sheet: &str, table: Option<bool>) -> GridResult<Edits> {
-        let bad = "cannot read table or chart markup";
+    fn scan_references(self, bytes: &[u8], sheet: &str, source: Source) -> GridResult<Edits> {
+        let bad = "cannot read table, chart or comment markup";
+        let table = if let Source::Table { local } = source {
+            Some(local)
+        } else {
+            None
+        };
         let xml = std::str::from_utf8(bytes).map_err(|_| bad)?;
         let mut reader = NsReader::from_reader(bytes);
         let mut edits = Edits::default();
         let steps = [(self, Default::default())];
+        let mut stale = false;
         loop {
             let start = bytes.len() - reader.get_ref().len();
             let (ns, event) = reader.read_resolved_event().map_err(|_| bad)?;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
+                Event::End(_) => {
+                    stale = false;
+                    continue;
+                },
                 Event::Eof => break,
                 _ => continue,
             };
@@ -193,6 +222,31 @@ impl Shift<'_> {
             }
             let key = tag.local_name();
             let key = key.as_ref();
+            if matches!(source, Source::Threads) {
+                // All replies carry the same address as the fallback note.
+                if key == b"threadedComment" {
+                    if uri != crate::threaded_comments::NAMESPACE {
+                        return Err(bad);
+                    }
+                    let span = guard::attribute(bytes, start, &tag, b"ref").map_err(|_| bad)?;
+                    let raw = &xml[span.clone()];
+                    Address::from_a1(raw).map_err(|_| bad)?;
+                    let (moved, _) = self.ranges(raw, RangeKind::Reference)?;
+                    edits.replace(xml, span, moved);
+                }
+                continue;
+            }
+            if stale
+                && uri.ends_with(b"/chart")
+                && matches!(key, b"numCache" | b"strCache" | b"multiLvlStrCache")
+            {
+                if !empty {
+                    reader.read_to_end(tag.name()).map_err(|_| bad)?;
+                }
+                edits.remove(start..bytes.len() - reader.get_ref().len());
+                stale = false;
+                continue;
+            }
             if table == Some(true)
                 && matches!(
                     key,
@@ -250,6 +304,23 @@ impl Shift<'_> {
                 let pos = bytes.len() - reader.get_ref().len();
                 let value = reader.read_text(tag.name()).map_err(|_| bad)?;
                 edits.formula(xml, pos..pos + value.len(), &steps, sheet, table)?;
+                // A series can change order even when its range stays put.
+                if table.is_none()
+                    && let Some(order) = self.order()
+                    && key == b"f"
+                {
+                    let text =
+                        quick_xml::escape::unescape(std::str::from_utf8(&value).map_err(|_| bad)?)
+                            .map_err(|_| bad)?;
+                    stale = litchi_spreadsheet_drawing::grid::is_moved(
+                        &text,
+                        sheet,
+                        &|(r, c, s, d)| {
+                            let (a, b) = if self.rows { (r, s) } else { (c, d) };
+                            order.translation(a, b).is_none()
+                        },
+                    );
+                }
             }
         }
         Ok(edits)
@@ -266,7 +337,7 @@ impl Shift<'_> {
 
     pub(super) fn sibling_anchor(self, bytes: &[u8], sheet: &str) -> Result<Option<String>> {
         let mut reader = quick_xml::Reader::from_reader(bytes);
-        if self.band.is_some()
+        if self.is_cut()
             && let Ok(Event::Start(tag)) = reader.read_event()
             && matches!(
                 tag.local_name().as_ref(),
@@ -312,10 +383,50 @@ impl Shift<'_> {
                 self.marker(&body[at.clone()], span.start + at.start)
             };
             let (first, (old, from_span), start_offset) = marker("from").map_err(unsupported)?;
-            let (lo, hi) = self.bounds().ok_or_else(super::invalid)?;
-            if !(lo..=hi).contains(&first) {
+            if self
+                .bounds()
+                .is_some_and(|(lo, hi)| !(lo..=hi).contains(&first))
+            {
                 continue;
             }
+            let to = if name == b"twoCellAnchor" {
+                Some(marker("to").map_err(unsupported)?)
+            } else {
+                None
+            };
+            if let Some(order) = self.order() {
+                let mut update = |(n, span): Field, next: u32| {
+                    if n != next {
+                        edits.push((span, next.to_string()));
+                    }
+                };
+                if let Some((_, (edge, tail), end_offset)) = to {
+                    let [start, end, near, far] = order
+                        .markers(
+                            old,
+                            edge,
+                            start_offset.as_ref().map_or(0, |p| p.0),
+                            end_offset.as_ref().map_or(0, |p| p.0),
+                            mode == b"oneCell",
+                        )
+                        .map_err(unsupported)?;
+                    if end >= self.limit() {
+                        return Err(super::invalid());
+                    }
+                    update((old, from_span), start);
+                    update((edge, tail), end);
+                    if let Some(field) = start_offset {
+                        update(field, near);
+                    }
+                    if let Some(field) = end_offset {
+                        update(field, far);
+                    }
+                } else {
+                    update((old, from_span), order.point(old));
+                }
+                continue;
+            }
+            let (_, hi) = self.bounds().ok_or_else(super::invalid)?;
             let new = self.boundary(old);
             let clipped = self.point(old).is_none();
             let mut reset = |offset: Option<(u32, std::ops::Range<usize>)>| {
@@ -325,8 +436,7 @@ impl Shift<'_> {
                     edits.push((range, "0".to_owned()));
                 }
             };
-            if name == b"twoCellAnchor" {
-                let (last, (edge, tail), end_offset) = marker("to").map_err(unsupported)?;
+            if let Some((last, (edge, tail), end_offset)) = to {
                 // The trailing marker is the far boundary. Excel leaves
                 // a resizable drawing spanning other strips in place.
                 if mode != b"oneCell" && last > hi + 1 {
@@ -394,7 +504,8 @@ mod tests {
             band: Some(Rect::from_a1("B3").unwrap()),
             ..up()
         };
-        let output = String::from_utf8(shift.references(source, "Data", None).unwrap()).unwrap();
+        let output =
+            String::from_utf8(shift.references(source, "Data", Source::Chart).unwrap()).unwrap();
         assert_eq!(output.matches("$B$2:$B$7").count(), 2, "{output}");
         assert!(output.contains("$B$5:$B$7") && output.contains("$B$5</c15:f>"));
         assert!(output.contains("Other!$B$8"));
@@ -423,7 +534,7 @@ mod tests {
             let table = format!(
                 r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ref="B6:C9" {flags}/>"#
             );
-            let result = shift.references(table.as_bytes(), "Data", Some(true));
+            let result = shift.references(table.as_bytes(), "Data", Source::Table { local: true });
             if expected.is_empty() {
                 assert!(result.is_ok(), "{result:?}");
             } else {
@@ -439,13 +550,14 @@ mod tests {
     fn table_filter_chart_and_picture_follow_their_cells() {
         let table = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ref="A1:C8"><autoFilter ref="A1:C8"/></table>"#;
         assert_eq!(
-            up().references(table.as_bytes(), "Sheet1", Some(true))
+            up().references(table.as_bytes(), "Sheet1", Source::Table { local: true })
                 .unwrap(),
             table.replace("C8", "C6").as_bytes()
         );
         let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:numRef><c:f>Sheet1!$B$2:$B$7</c:f></c:numRef></c:chartSpace>"#;
         assert_eq!(
-            up().references(chart.as_bytes(), "Sheet1", None).unwrap(),
+            up().references(chart.as_bytes(), "Sheet1", Source::Chart)
+                .unwrap(),
             chart.replace("$B$7", "$B$5").as_bytes()
         );
         let drawing = r#"<wsDr><twoCellAnchor editAs="oneCell"><from><col>1</col><row>5</row></from><to><col>7</col><row>10</row></to><pic/></twoCellAnchor></wsDr>"#;

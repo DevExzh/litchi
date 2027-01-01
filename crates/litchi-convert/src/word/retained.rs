@@ -6,40 +6,11 @@ use litchi_core::Metadata;
 pub(super) struct Budget {
     pub(super) used: usize,
     format: FileFormat,
-    #[cfg(feature = "rtf")]
-    render_pixels: u64,
-    #[cfg(feature = "rtf")]
-    render_bytes: usize,
 }
 
 impl Budget {
     pub(super) fn new(format: FileFormat) -> Self {
-        Self {
-            used: 0,
-            format,
-            // About forty photographs of twelve megapixels.
-            #[cfg(feature = "rtf")]
-            render_pixels: 1024 * 1024 * 1024,
-            #[cfg(feature = "rtf")]
-            render_bytes: 64 * 1024 * 1024,
-        }
-    }
-
-    /// Take the pixels of a picture that is drawn again. Small files can
-    /// hold many huge pictures, so all of them share one allowance.
-    #[cfg(feature = "rtf")]
-    pub(super) fn render(&mut self, pixels: u64) -> bool {
-        let left = self.render_pixels.checked_sub(pixels);
-        self.render_pixels = left.unwrap_or(self.render_pixels);
-        left.is_some()
-    }
-
-    /// Take the bytes by which drawn pictures exceed their sources.
-    #[cfg(feature = "rtf")]
-    pub(super) fn grow(&mut self, bytes: usize) -> bool {
-        let left = self.render_bytes.checked_sub(bytes);
-        self.render_bytes = left.unwrap_or(self.render_bytes);
-        left.is_some()
+        Self { used: 0, format }
     }
 
     pub(super) fn charge(&mut self, bytes: usize) -> Result<()> {

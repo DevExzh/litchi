@@ -135,12 +135,13 @@ impl Edit {
         &mut self,
         props: &crate::Props<'_>,
         lists: &HashMap<i64, i64>,
-    ) -> Result<()> {
+        prefix: Option<usize>,
+    ) -> Result<Vec<crate::Error>> {
         self.admit_docx_operation()?;
         let File::Docx(base) = &self.current else {
             return Err(super::pending());
         };
-        let commit = base.import_stories(props, lists)?;
+        let (commit, warnings) = base.import_stories(props, lists, prefix)?;
         let mut step = docx_step(base, commit, false);
         for (key, value) in props.iter() {
             step.snapshot_bytes = step
@@ -149,6 +150,6 @@ impl Edit {
         }
         self.admit_published(step, Vec::new())?;
         self.operations += 1;
-        Ok(())
+        Ok(warnings)
     }
 }

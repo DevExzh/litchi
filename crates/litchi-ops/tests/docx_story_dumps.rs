@@ -400,3 +400,9 @@ fn a_control_emptied_in_a_header_footer_or_note_replays_with_its_paragraph() {
         assert_eq!(parts(&replay(&removed), part), parts(&removed, part));
     }
 }
+
+#[path = "docx_story_dumps/styles.rs"]
+mod styles;
+
+#[path = "docx_story_dumps/targets.rs"]
+mod targets;

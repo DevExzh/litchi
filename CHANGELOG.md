@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In RTF, list, fill, rename and remove legacy form fields, review tracked objects with their previews, find objects in comments, list labels, text boxes and field results, and copy embedded objects with their paragraphs.
+- In XLSX, move or swap rows and columns, update control links across sheets, and extend rules and editable ranges on insertion. Hyperlink reads and dumps support UTF-16 worksheets and UTF-8 worksheets with a byte order mark.
+- ODP and FODP text edits preserve inline objects outside the replacement and report removals. Dumps of slides with many text boxes replay in groups.
+- In DOCX, swap tables with comments or note references and track paragraph and table transfers between stories. Replacing story text releases unused pictures, and mixed note queries skip unrelated blocks.
+- In Numbers, move or swap rows and columns and edit large tables. New Pages and Keynote tables accept text and numbers beyond row 256.
+- In PPTX, remove unused slide masters and layouts, move table rows and columns without breaking merges, and split a merged range from any of its cells.
 - Keynote can move, resize and rotate slide objects, add a first table from the theme and hide placeholders alongside animations. Pages keeps comment authors when you delete a body table.
 - XLSX row and column fills accept `type`, and changing an input clears dependent formula results in Latin-1, Windows-1252 and US-ASCII worksheets.
 - In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
@@ -1097,7 +1102,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Wildcard queries now work in FODS spreadsheets and in ODS files with a UTF-8 byte-order mark. FODS supports editing and removing conditional formats and data validations.
 - New Numbers tables accept text and formulas beyond row 256 and row heights beyond row 65,536. After removing all tables, you can add one using the workbook theme.
 - DOC queries work after Word resaves a converted file, list objects in text boxes and report icon display correctly. If a tracked change blocks object removal, the error names the revision.
-- RTF files with empty picture properties open correctly. Conversions to DOCX, ODT and DOC cut cropped bitmaps to the visible part, keep photographs small and warn about hidden parts and omitted pictures.
+- RTF files with empty picture properties open correctly. Conversions between RTF, DOCX, ODT and DOC keep picture crops editable, retain the hidden areas and warn about omitted pictures.
 - PPT batches fit more embedded WAVs. Replacing a sound frees unused samples, and dump replay preserves unnamed clips.
 - XLSX sheet removal preserves unmarked UTF-16 custom XML. Removing the last chart or picture releases its empty drawing. Replacing a fill keeps extensions on surviving gradient stops.
 - Listing the equations of a DOC with very many equations takes seconds instead of minutes.
@@ -1109,6 +1114,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PowerPoint ODP files stay editable with linked notes drawings, shape text keeps its first run’s style, and you can edit accessible labels on groups, connectors, charts and pictures. ODF metadata edits preserve Word’s unknown character count.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
 - XLSB edits clear affected what-if table results and dependent formulas’ cached values until Excel recalculates them. Calculated columns now follow row and column shifts.
+- DOCX dumps preserve table styles, page layout and typography, including in large reports. Replay respects custom defaults and can append tables after existing text. Read-only documents reject batches before consuming their input.
 - DOCX dumps run faster on tables with uneven rows and preserve column spans in large reports when whole tables fit the replay limits.
 - ODT dumps run faster on long documents with comments, preserve notes and text boxes in indexed headings where possible, and identify skipped sections, fields and marks.
 - Setting `src` in XLSX, XLSB, DOCX and PPTX updates the picture Office displays and keeps the preview when the SVG is unchanged. XLSX and PPTX dumps warn and use the PNG preview when the SVG would displace another picture.

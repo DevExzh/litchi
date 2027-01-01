@@ -13,6 +13,8 @@ use std::borrow::Cow;
 pub(super) struct Admitted<'a> {
     pub blocks: Vec<Option<(&'a str, Cow<'a, str>)>>,
     pub section: Option<Cow<'a, str>>,
+    pub warnings: Vec<Error>,
+    pub merged: usize,
 }
 
 #[cold]
@@ -30,8 +32,11 @@ pub(super) fn check<'a>(
     mut opc: Option<&mut OpcPackage>,
     document: &PackURI,
     lists: Option<&std::collections::HashMap<i64, i64>>,
+    append: bool,
 ) -> Result<Admitted<'a>> {
     let mut seen = HashSet::new();
+    let mut warnings = Vec::new();
+    let mut merged = 0;
     let mut label = None;
     let mut used_label = false;
     let mut bytes = 0;
@@ -65,6 +70,13 @@ pub(super) fn check<'a>(
             }
         }
     }
+    // Capture only validates. Replay compares all three parts against
+    // the same blank package, even if earlier items customized the target.
+    let fresh = if opc.is_some() && seen.contains("styles") {
+        Some(litchi_docx::Package::new()?)
+    } else {
+        None
+    };
     let mut graph = references::Graph::default();
     let mut names = Vec::new();
     let mut section = None;
@@ -75,13 +87,35 @@ pub(super) fn check<'a>(
         let value = value.as_text().unwrap_or_default();
         match kind {
             "text" if key == "text" => continue,
+            "styles" | "theme" | "settings" if key == kind && seen.contains("styles") => {
+                let data = match value {
+                    "absent" if append => continue,
+                    "absent" => None,
+                    _ if key == "settings" => Some(Cow::Borrowed(value)),
+                    _ => Some(graph.check(key, value, lists)?),
+                };
+                merged += super::styles::install(
+                    opc.as_deref_mut().zip(fresh.as_ref()),
+                    key,
+                    data.as_deref(),
+                    &mut warnings,
+                    append,
+                )?;
+            },
             "block" | "section" => {
                 if !value.starts_with('<') || value.starts_with("<?") {
                     return Err(error(key, "expected a single XML block"));
                 }
                 let value = graph.check(key, value, lists)?;
                 if key == "section" {
-                    section = Some(value);
+                    if append {
+                        warnings.push(Error::new(
+                            Code::UnsupportedProperty,
+                            "kept the destination page layout on append. Replay on a blank document to use the original layout",
+                        ).with_property_wire(key));
+                    } else {
+                        section = Some(value);
+                    }
                 } else if kind == "block" {
                     let index = id
                         .parse::<usize>()
@@ -265,7 +299,12 @@ pub(super) fn check<'a>(
         return Err(error("text", "unused watermark text"));
     }
     graph.finish()?;
-    Ok(Admitted { blocks, section })
+    Ok(Admitted {
+        blocks,
+        section,
+        warnings,
+        merged,
+    })
 }
 
 fn allowed_link(link: &str) -> bool {

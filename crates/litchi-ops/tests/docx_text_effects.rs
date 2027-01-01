@@ -307,11 +307,12 @@ fn dumps_replay_effects_and_name_what_they_leave_out() {
         value(&replayed, "/styles/Loud", "textFill").as_deref(),
         Some("noFill")
     );
-    // The shadow, reflection, outline and fill of the Word file state more
-    // than their values say.
+    // The shared styles part keeps the shadow, reflection, outline and
+    // fill details that individual style commands cannot express.
     let word = litchi_ops::open(WORD).unwrap();
     let (warnings, replayed) = replay(&word);
-    assert!(warnings >= 4, "{warnings}");
+    assert_eq!(warnings, 0);
+    assert!(part(&word, "word/styles.xml") == part(&replayed, "word/styles.xml"));
     let style = "/styles/TextEffectsStyle";
     for (key, ..) in VALUES {
         assert_eq!(

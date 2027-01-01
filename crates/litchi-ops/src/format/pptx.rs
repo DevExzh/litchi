@@ -218,6 +218,8 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
 /// The non-slide elements `remove` deletes when the owner admits shape
 /// removal.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "slideMaster",
+    "slideLayout",
     "animation",
     "zoom",
     "model3d",

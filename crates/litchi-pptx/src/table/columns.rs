@@ -18,6 +18,7 @@
 //! every structural edit.
 
 mod merges;
+mod order;
 
 use litchi_opc::xml_attributes::start_tag::attribute_value;
 use std::ops::Range;
@@ -73,6 +74,11 @@ pub(crate) enum Change<'a> {
     /// Remove the row at a zero-based position.
     RemoveRow {
         row: usize,
+    },
+    Move {
+        axis: super::Axis,
+        from: usize,
+        to: usize,
     },
     /// Set the height of the row at a zero-based position.
     RowHeight {
@@ -394,7 +400,13 @@ pub(crate) fn edit_grid(
     if !staged
         && matches!(
             change,
-            Change::Width { .. } | Change::Remove { .. } | Change::Insert { .. }
+            Change::Width { .. }
+                | Change::Remove { .. }
+                | Change::Insert { .. }
+                | Change::Move {
+                    axis: super::Axis::Column,
+                    ..
+                }
         )
     {
         let projected = projected_columns(xml, frame, false)?;
@@ -760,6 +772,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
     // The row heights after the edit, when rows change.
     let mut next_heights: Option<Vec<i64>> = None;
     match change {
+        Change::Move { axis, from, to } => return grid.reorder(xml, axis, from, to),
         Change::Widths(requested) => {
             if requested.len() != widths.len()
                 || requested.is_empty()

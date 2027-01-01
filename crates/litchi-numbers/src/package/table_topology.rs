@@ -1,12 +1,12 @@
 //! Implementation of the public [`crate::table::topology`] transactions:
-//! inserting and removing table rows and columns.
+//! inserting, removing and reordering table rows and columns.
 //!
 //! The structural rewrite is the shared table-topology engine
 //! (`litchi_iwa_table::topology`, lifted from this module so Pages and
 //! Keynote run it too); this module keeps the Numbers selectors, the
 //! comment and cell clears of a removed axis, and the verification.
 //!
-//! An axis edit moves every cell after the edited index. One edit rewrites,
+//! An axis edit moves cells on the affected interval. One edit rewrites,
 //! in one staged working set over the exact source:
 //!
 //! - the stored rows of every storage tile (a row edit renumbers the rows
@@ -164,6 +164,9 @@ impl Refusal {
         use litchi_core::edit::RefusalKind;
         match self {
             Self::LastAxis { .. } => RefusalKind::UnsupportedTarget,
+            Self::Unsupported {
+                reason: Unsupported::Locked,
+            } => RefusalKind::Protected,
             Self::SheetNotFound { .. } | Self::TableNotFound { .. } => RefusalKind::NotFound,
             Self::PositionOutOfRange { .. } => RefusalKind::InvalidValue,
             Self::SectionFull { .. }
@@ -203,14 +206,14 @@ impl From<engine::Error> for Error {
     }
 }
 
-/// One immutable edit that stages row and column insertions and removals
+/// One immutable edit that stages row and column changes
 /// in one table, applied in order.
 pub struct Edit<'a> {
     source: &'a Package,
     sheet: usize,
     table: usize,
     geometry: Geometry,
-    operations: Vec<Operation>,
+    operations: Vec<Step>,
 }
 
 impl fmt::Debug for Edit<'_> {
@@ -225,12 +228,16 @@ impl fmt::Debug for Edit<'_> {
 }
 
 impl Edit<'_> {
-    fn stage(mut self, operation: Operation) -> Result<Self, Error> {
+    fn stage(self, operation: Operation) -> Result<Self, Error> {
         let step = engine::resolve(operation, self.geometry)?;
+        self.push(step)
+    }
+
+    fn push(mut self, step: Step) -> Result<Self, Error> {
         self.operations
             .try_reserve(1)
             .map_err(|_error| Error::Allocation { amount: 1 })?;
-        self.operations.push(operation);
+        self.operations.push(step);
         self.geometry = step.after();
         Ok(self)
     }
@@ -275,6 +282,46 @@ impl Edit<'_> {
         self.stage(Operation::RemoveColumn(deletion))
     }
 
+    /// Move a row to its final position using zero-based physical indices.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::PositionOutOfRange`] for an index outside the table.
+    pub fn move_row(self, from: usize, to: usize) -> Result<Self, Error> {
+        let step = Step::reorder(self.geometry, true, from, to, false)?;
+        self.push(step)
+    }
+
+    /// Exchange two rows using zero-based physical indices.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::PositionOutOfRange`] for an index outside the table.
+    pub fn swap_rows(self, from: usize, to: usize) -> Result<Self, Error> {
+        let step = Step::reorder(self.geometry, true, from, to, true)?;
+        self.push(step)
+    }
+
+    /// Move a column to its final position using zero-based physical indices.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::PositionOutOfRange`] for an index outside the table.
+    pub fn move_column(self, from: usize, to: usize) -> Result<Self, Error> {
+        let step = Step::reorder(self.geometry, false, from, to, false)?;
+        self.push(step)
+    }
+
+    /// Exchange two columns using zero-based physical indices.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::PositionOutOfRange`] for an index outside the table.
+    pub fn swap_columns(self, from: usize, to: usize) -> Result<Self, Error> {
+        let step = Step::reorder(self.geometry, false, from, to, true)?;
+        self.push(step)
+    }
+
     /// Validate and atomically publish the staged operations, in order.
     ///
     /// # Errors
@@ -291,14 +338,19 @@ impl Edit<'_> {
         let mut current: Option<Package> = None;
         let mut touched = 0_usize;
         let mut previews = 0_usize;
-        for operation in &self.operations {
+        for &step in &self.operations {
+            if step.is_identity() {
+                continue;
+            }
             let base = current.as_ref().unwrap_or(self.source);
-            let published = run(base, self.sheet, self.table, *operation)?;
+            let published = run(base, self.sheet, self.table, step)?;
             touched = touched.saturating_add(published.touched_components);
             previews = previews.saturating_add(published.deleted_previews);
             current = Some(published.package);
         }
-        let package = current.ok_or(Error::Refused(Refusal::NoStagedOperation))?;
+        let Some(package) = current else {
+            return Commit::unchanged(self.source);
+        };
         Commit::new(
             self.source,
             Published {
@@ -452,17 +504,13 @@ fn table_cells(
 /// verify. The structural rewrite is the shared engine
 /// (`litchi_iwa_table::topology`); the comment and cell clears are
 /// this package's own transactions.
-fn run(
-    source: &Package,
-    sheet: usize,
-    table: usize,
-    operation: Operation,
-) -> Result<Published, Error> {
+fn run(source: &Package, sheet: usize, table: usize, step: Step) -> Result<Published, Error> {
     let before = read_geometry(source, sheet, table)?;
-    let step = engine::resolve(operation, before)?;
     let target = locate(&Working::new(source)?, sheet, table)?;
-    // Check everything before clearing anything.
-    engine::check(source, &target, step, before)?;
+    // Insertions and permutations need no destructive clear before publication.
+    if step.removed().is_some() {
+        engine::check(source, &target, step, before)?;
+    }
     let (cells, inert) = match step.removed() {
         Some(_) => (
             engine::removed_cells(source, &target, step, before)?,

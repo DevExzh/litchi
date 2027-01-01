@@ -166,6 +166,17 @@ impl Docx {
         placement: Option<&Placement<'_>>,
         budget: usize,
     ) -> Result<Commit> {
+        if placement.is_none() {
+            match (left.kind, right.kind) {
+                (Kind::Table, Kind::Paragraph | Kind::Table) => {
+                    return self.swap_table(editor, left, right, budget);
+                },
+                (Kind::Paragraph, Kind::Table) => {
+                    return self.swap_table(editor, right, left, budget);
+                },
+                _ => {},
+            }
+        }
         if left.kind != right.kind {
             return Err(refusal("select two paragraphs or two runs"));
         }

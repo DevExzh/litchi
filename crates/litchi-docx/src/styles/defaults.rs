@@ -24,7 +24,7 @@ impl Catalog {
     ///
     /// Returns an error for malformed property markup.
     pub fn document_defaults(&self) -> Result<Defaults> {
-        let tree = locate(self.xml())?;
+        let tree = locate(self.xml(), 2)?;
         let Some(index) = tree.child(0, b"docDefaults") else {
             return Ok(Defaults::default());
         };
@@ -44,7 +44,7 @@ impl Catalog {
 
     pub(crate) fn with_defaults(&self, target: &Defaults) -> document::Result<Option<Vec<u8>>> {
         let xml = self.xml();
-        let tree = locate(xml)?;
+        let tree = locate(xml, 2)?;
         let defaults = tree.child(0, b"docDefaults");
         let mut changes = Vec::new();
         // CT_DocDefaults puts rPrDefault before pPrDefault. The inner markup
@@ -133,7 +133,7 @@ impl Catalog {
 }
 
 /// Keep attributes and local namespace declarations, including on empty tags.
-fn fill(xml: &[u8], element: &Element, local: &str, content: &[u8]) -> Vec<u8> {
+pub(super) fn fill(xml: &[u8], element: &Element, local: &str, content: &[u8]) -> Vec<u8> {
     let mut bytes = xml[element.start..element.tag_end].to_vec();
     if element.empty {
         bytes.truncate(bytes.len() - 2);
@@ -155,8 +155,8 @@ fn fragment(xml: &[u8], tree: &Tree, index: usize, tag: &str) -> Vec<u8> {
 
 // Keep this scan out of ordinary style lookups. A foreign element with the
 // same local name must never become the target of a defaults edit.
-fn locate(xml: &[u8]) -> Result<Tree> {
-    let mut tree = part_scan::scan_kept(xml, 2, |local| local == b"docDefaults")?;
+pub(super) fn locate(xml: &[u8], depth: usize) -> Result<Tree> {
+    let mut tree = part_scan::scan_kept(xml, depth, |local| local == b"docDefaults")?;
     for index in 0..tree.elements.len() {
         let prefix = &tree.elements[index].prefix;
         if !tree.bindings(index).iter().any(|(name, namespace)| {

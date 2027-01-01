@@ -244,6 +244,21 @@ fn a_story_link_alternative_does_not_expand_other_query_kinds() {
         assert_eq!(other, paths(kind), "{selector}");
         assert_eq!(found, links, "{selector}");
     }
+    for (kind, selector) in [("p", "footnote, p"), ("r", "footnote, r")] {
+        let mut union = paths(kind);
+        union.extend(paths("footnote"));
+        assert_eq!(paths(selector), union);
+    }
+    assert_eq!(paths("footnote:has(p), r"), paths("footnote, r"));
+    let mut expected = paths("p");
+    expected.extend(paths("footnotes"));
+    assert_eq!(paths("footnotes, p"), expected);
+    expected.extend(paths("footnote"));
+    assert_eq!(paths("footnotes, footnote, p"), expected);
+    assert_eq!(
+        paths("footnote p, r").len(),
+        paths("footnote p").len() + paths("r").len()
+    );
     let past_body = paths("p").len() + 1;
     assert_eq!(paths(&format!("p[{past_body}], hyperlink")), links);
     let mut expected = paths("p");

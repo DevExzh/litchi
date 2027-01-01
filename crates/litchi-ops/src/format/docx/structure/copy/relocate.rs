@@ -1,13 +1,16 @@
 //! Both endpoints are resolved before editing. Stage all story changes on
 //! one package so two notes or two boxes can share their physical part.
-use super::super::{cut, tracked::stories::secondary};
+use super::super::{
+    cut,
+    tracked::{self, Side, stories::secondary},
+};
 use super::{
     Commit, Docx, DocxEditor, ElementAnchor, ElementPath, Kind, Node, Owner, Paste, Placement,
     Result, block_anchor,
     identity::{Action, Copy},
     refusal, resolve_path, splice,
 };
-use litchi_docx::document::{Edit, Snapshot, raw::Tree};
+use litchi_docx::document::{Edit, ElementStep, Snapshot, raw::Tree};
 use std::sync::Arc;
 
 fn block(node: &Node<'_>) -> bool {
@@ -15,6 +18,51 @@ fn block(node: &Node<'_>) -> bool {
 }
 
 impl Docx {
+    /// A table may replace a paragraph in a different cell. Resolve both
+    /// original slots together so the first replacement cannot shift the second.
+    pub(in crate::format::docx::structure) fn swap_table(
+        &self,
+        editor: DocxEditor,
+        table: &Node<'_>,
+        other: &Node<'_>,
+        budget: usize,
+    ) -> Result<Commit> {
+        let a = super::structural_path(table)?;
+        let b = super::structural_path(other)?;
+        self.change_main(editor, budget, 1, |xml, _, source, _| {
+            let (left, left_edges, i) = source.cut_slot(&a, other.kind == Kind::Table)?;
+            if a == b {
+                return Ok(xml.clone());
+            }
+            let (right, mut edges, j) = source.cut_slot(&b, true)?;
+            if left.start < right.end && right.start < left.end {
+                return Err(refusal(
+                    "choose a paragraph or table outside the selected table",
+                ));
+            }
+            if !super::compatible_scopes(
+                &super::scope_at(source, left.start)?,
+                &super::scope_at(source, right.start)?,
+                &xml[left.clone()],
+                &xml[right.clone()],
+            ) {
+                return Err(refusal("choose blocks with the same namespace bindings"));
+            }
+            let mut incoming = xml[left.clone()].to_vec();
+            let mut outgoing = xml[right.clone()].to_vec();
+            // For neighbouring slots the left replacement already supplies
+            // the separator (or is itself a paragraph).
+            if a.split_last().map(|p| p.0) == b.split_last().map(|p| p.0) && i.abs_diff(j) == 1 {
+                edges[usize::from(i > j)] = false;
+            }
+            super::stories::separate(&mut incoming, edges, source.word_namespace());
+            if other.kind == Kind::Table {
+                super::stories::separate(&mut outgoing, left_edges, source.word_namespace());
+            }
+            splice(xml, vec![(left, outgoing), (right, incoming)], budget)
+        })
+    }
+
     pub(in crate::format::docx::structure) fn swap_stories<'f>(
         &self,
         editor: &DocxEditor,
@@ -35,6 +83,11 @@ impl Docx {
         let first = left.path(a)?;
         let second = right.path(b)?;
         let mut plan = Transfer::new(self, editor, budget)?;
+        if plan.tracking && a.kind != b.kind {
+            return Err(refusal(
+                "swap two paragraphs or two tables, or turn off Track Changes first",
+            ));
+        }
         let (left_source, into_right) = plan.extract(a, &left, &first, &right)?;
         let (right_source, into_left) = plan.extract(b, &right, &second, &left)?;
         plan.remove(&left, &first, &left_source, Some((b.kind, into_left)))?;
@@ -82,10 +135,7 @@ impl Docx {
                 let (parent, step) = path
                     .split_last()
                     .ok_or_else(|| refusal("choose a sibling block"))?;
-                if matches!(
-                    parent.steps().last(),
-                    Some(litchi_docx::document::ElementStep::Paragraph(_))
-                ) {
+                if matches!(parent.steps().last(), Some(ElementStep::Paragraph(_))) {
                     return Err(refusal(
                         "choose a block outside a paragraph as the move anchor",
                     ));
@@ -135,6 +185,7 @@ struct Transfer<'a> {
     after: Option<Arc<Vec<u8>>>,
     graph: Option<litchi_docx::opc::Edit>,
     ids: Option<super::Reserved>,
+    tracking: bool,
     budget: usize,
 }
 
@@ -142,12 +193,12 @@ impl<'a> Transfer<'a> {
     fn new(doc: &'a Docx, editor: &DocxEditor, budget: usize) -> Result<Self> {
         doc.edit_policy()?;
         let package = doc.property_package()?;
-        if package.preferences()?.flag("trackRevisions") == Some(true) {
-            return Err(refusal(
-                "Word cannot track a move between stories. Turn off Track Changes first",
-            ));
+        let tracking = package.preferences()?.flag("trackRevisions") == Some(true);
+        if tracking {
+            package.check_revision_review_policy()?;
         }
         Ok(Self {
+            tracking,
             doc,
             main: editor.transfer_source()?,
             edit: package.edit()?,
@@ -171,7 +222,11 @@ impl<'a> Transfer<'a> {
         let (snapshot, copies) = from.source(self.doc, &self.main)?;
         let (source, boundaries) = cut::story_block(&snapshot, path, self.budget)?;
         let mut plan = Copy::new(from, to);
-        plan.action = Action::Move;
+        plan.action = if self.tracking {
+            Action::Tracked
+        } else {
+            Action::Move
+        };
         plan.graph = self.graph.take();
         plan.ids = self.ids.take();
         let (bytes, _) =
@@ -185,6 +240,14 @@ impl<'a> Transfer<'a> {
             if from.part() == to.part() { copies } else { 0 },
             &mut || plan.reserve(self.doc, self.main.xml_bytes())?.take(),
         )?;
+        if self.tracking {
+            if source.xml_bytes() != snapshot.xml_bytes() || matches!(node.kind, Kind::Sdt) {
+                return Err(refusal(
+                    "move the entire range or control with Track Changes off",
+                ));
+            }
+            plan.reserve(self.doc, self.main.xml_bytes())?;
+        }
         self.ids = plan.ids;
         Ok((snapshot, bytes))
     }
@@ -192,14 +255,15 @@ impl<'a> Transfer<'a> {
     fn change(
         &mut self,
         owner: &Owner,
-        apply: &mut dyn FnMut(&Snapshot) -> Result<Arc<Vec<u8>>>,
+        apply: &mut dyn FnMut(&Snapshot, Option<&mut super::Reserved>) -> Result<Arc<Vec<u8>>>,
     ) -> Result<()> {
+        let mut reserved = self.ids.as_mut().filter(|_| self.tracking);
         if matches!(owner, Owner::Main) {
-            self.after = Some(apply(&self.edit.projected()?)?);
+            self.after = Some(apply(&self.edit.projected()?, reserved)?);
             return Ok(());
         }
         owner.stage(&mut self.edit, &mut |tree| {
-            let after = apply(tree.source())?;
+            let after = apply(tree.source(), reserved.as_deref_mut())?;
             *tree = Tree::from_xml(Arc::unwrap_or_clone(after), tree.limits())?;
             Ok(())
         })
@@ -207,10 +271,27 @@ impl<'a> Transfer<'a> {
 
     fn insert(&mut self, owner: &Owner, paste: &mut Paste<'_>) -> Result<()> {
         let mut at = None;
-        self.change(owner, &mut |snapshot| {
+        let doc = self.doc;
+        self.change(owner, &mut |snapshot, ids| {
+            let (_, _, edges) = snapshot.paste_slot(paste.step, paste.parent, paste.anchor)?;
             let (xml, raw) = paste.insert(snapshot, matches!(owner, Owner::Box(_)))?;
             if at.replace(raw).is_some_and(|p| p != raw) {
                 return Err(refusal("match both versions of the text box in Word first"));
+            }
+            if let Some(ids) = ids {
+                let step = match paste.step {
+                    ElementStep::Paragraph(_) => ElementStep::Paragraph(raw),
+                    _ => ElementStep::Table(raw),
+                };
+                let tree = Tree::from_xml(Arc::unwrap_or_clone(xml), Default::default())?;
+                return tracked::record(
+                    tree.source(),
+                    &paste.parent.child(step),
+                    Side::Add(edges),
+                    doc.property_package()?.semantic_limits(),
+                    paste.budget,
+                    &mut || ids.take().map(i64::from),
+                );
             }
             Ok(xml)
         })
@@ -228,7 +309,7 @@ impl<'a> Transfer<'a> {
         let mut position = None;
         let doc = self.doc;
         let mut alternate_links = false;
-        self.change(owner, &mut |snapshot| {
+        self.change(owner, &mut |snapshot, ids| {
             let changed = &snapshot.xml_bytes()[snapshot.copy_range(path)?] != selected;
             if changed
                 && !(matches!(owner, Owner::Box(_))
@@ -246,6 +327,21 @@ impl<'a> Transfer<'a> {
                 return Err(refusal(
                     "match the block order in both versions of the text box first",
                 ));
+            }
+            if let Some(ids) = ids {
+                let side = replacement
+                    .as_ref()
+                    .map_or(Side::Remove { keep: edges[0] }, |(_, bytes)| {
+                        Side::Exchange(bytes)
+                    });
+                return tracked::record(
+                    &source,
+                    path,
+                    side,
+                    doc.property_package()?.semantic_limits(),
+                    budget,
+                    &mut || ids.take().map(i64::from),
+                );
             }
             let bytes = match &replacement {
                 _ if let Some(label) = owner.note_label(&source, path)? => {
@@ -309,7 +405,7 @@ impl<'a> Transfer<'a> {
         let commit = self.doc.publish_parts(
             (self.main.shared_xml()?, after),
             usize::from(stories.is_empty()),
-            false,
+            self.tracking,
             stories,
             self.budget,
             (self.graph, pending),
