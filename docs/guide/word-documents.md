@@ -1947,13 +1947,14 @@ its label. In an unprotected document you can also rename a field with
 to 20 characters for a field name and 255 for each choice. A document
 protected for form filling accepts only value changes on enabled fields.
 Use Word to insert a field or change its type. A dump warns when it omits
-form controls.
+form controls. Form fields inside text boxes are not listed.
 
 ## Embedded and linked objects in RTF documents
 
 Use `/ole[N]` to address objects in source order across the body, table cells,
 headers, footers, notes, comments, list labels, text boxes and field results.
-The first object is `/ole[1]`. Check `progId` for the application and `linked` for
+An object in a text box counts once, and removing it also removes it from the
+copy of the box for older programs. The first object is `/ole[1]`. Check `progId` for the application and `linked` for
 an external reference. Tracked insertions appear in the list. Rejecting a
 deletion restores the object and its preview. Accepting a deletion or
 rejecting an insertion removes both.

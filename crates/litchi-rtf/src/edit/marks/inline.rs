@@ -300,8 +300,16 @@ impl Edit {
                 InlineChange::RemoveObjects(indices) => {
                     let objects = &package.raw().text_provenance().objects;
                     for &i in indices {
-                        let group = objects.get(i).ok_or_else(refused)?.range.clone();
-                        edits.push((group, Vec::new()));
+                        // The older copy of a text box follows all objects
+                        // of the newer one. Keep the cuts in source order.
+                        let object = objects.get(i).ok_or_else(refused)?;
+                        for range in [Some(&object.range), object.copy.as_ref()]
+                            .into_iter()
+                            .flatten()
+                        {
+                            let at = edits.partition_point(|(r, _)| r.start < range.start);
+                            edits.insert(at, (range.clone(), Vec::new()));
+                        }
                     }
                 },
                 InlineChange::Insert(..) => {},

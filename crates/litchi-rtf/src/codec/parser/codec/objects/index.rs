@@ -30,6 +30,7 @@ impl Parser<'_> {
         {
             self.text_provenance.objects.push(Source {
                 range,
+                copy: None,
                 location: Location::Body {
                     index,
                     opaque: self.opaque_nodes.len() - before.0,
@@ -67,8 +68,23 @@ impl Parser<'_> {
         };
         self.text_provenance.objects.push(Source {
             range,
+            copy: None,
             location: Location::Story(Box::new(story)),
         });
+    }
+
+    /// Word stores a text box twice. `first` and `fallback` are the object
+    /// counts before the box and before its older copy. List each object once.
+    pub(in super::super) fn pair_objects(&mut self, first: usize, fallback: usize) {
+        let objects = &mut self.text_provenance.objects;
+        if objects.len() == fallback || objects.len() - fallback != fallback - first {
+            return;
+        }
+        let (boxed, copies) = objects.split_at_mut(fallback);
+        for (object, copy) in boxed.iter_mut().skip(first).zip(copies) {
+            object.copy = Some(std::mem::take(&mut copy.range));
+        }
+        objects.truncate(fallback);
     }
 
     /// Comments and generated labels have no object event. Keep the whole

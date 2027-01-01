@@ -128,22 +128,38 @@ impl Edit {
                 let first = marks
                     .markers
                     .partition_point(|&(at, _)| (at as usize) < field.range.start);
-                for (j, &(at, end)) in marks
-                    .markers
-                    .iter()
-                    .enumerate()
-                    .skip(first.saturating_sub(1))
-                {
-                    if at as usize >= field.range.end {
+                // Word closes the run of the preceding text between the
+                // bookmark and its field.
+                let mut edge = field.open;
+                for j in (0..first).rev() {
+                    let Ok(pair) = bookmark_groups(&source, &package, j) else {
+                        break;
+                    };
+                    let between = source.tokens.get(pair.0.close + 1..edge);
+                    if !between.is_some_and(|t| {
+                        t.iter()
+                            .all(|t| matches!(t, Token::OpenBrace | Token::CloseBrace))
+                    }) {
                         break;
                     }
-                    if marks.bookmarks().get(j).is_some_and(|m| m.name == name) {
-                        let pair = bookmark_groups(&source, &package, j)?;
-                        if j >= first
-                            || (pair.0.range.end == field.range.start
-                                && end as usize >= field.range.end)
-                        {
-                            mark = Some(pair);
+                    if marks.bookmarks().get(j).is_some_and(|m| m.name == name)
+                        && marks
+                            .markers
+                            .get(j)
+                            .is_some_and(|&(_, end)| end as usize >= field.range.end)
+                    {
+                        mark = Some(pair);
+                        break;
+                    }
+                    edge = pair.0.open;
+                }
+                if mark.is_none() {
+                    for (j, &(at, _)) in marks.markers.iter().enumerate().skip(first) {
+                        if at as usize >= field.range.end {
+                            break;
+                        }
+                        if marks.bookmarks().get(j).is_some_and(|m| m.name == name) {
+                            mark = Some(bookmark_groups(&source, &package, j)?);
                             break;
                         }
                     }
@@ -342,23 +358,34 @@ impl FormUpdate<'_> {
         if protect == Some(false) {
             controls.push_str(r"\ffprot");
         }
-        let groups = source
+        let mut groups = source
             .groups
             .iter()
             .skip(first + 1)
-            .take_while(|g| g.open < dest.close);
-        for g in groups {
-            match g.word.as_slice() {
-                b"ffname" if name.is_some() => edits.push(Splice {
-                    range: g.range.clone(),
-                    bytes: format!(r"{{\*\ffname\uc1 {}}}", escape(name.take().ok_or(UNSAFE)?)),
-                }),
-                b"ffl" if items.is_some() => edits.push(Splice {
-                    range: g.range.clone(),
-                    bytes: String::new(),
-                }),
-                _ => {},
+            .take_while(|g| g.open < dest.close)
+            .peekable();
+        let mut replaced = 0;
+        while let Some(g) = groups.next() {
+            if g.open < replaced {
+                continue;
             }
+            // Replace a text and its Unicode copy together.
+            let word = match groups.peek() {
+                Some(inner) if g.word == b"upr" => &inner.word,
+                _ => &g.word,
+            };
+            let bytes = match word.as_slice() {
+                b"ffname" if name.is_some() => {
+                    format!(r"{{\*\ffname\uc1 {}}}", escape(name.take().ok_or(UNSAFE)?))
+                },
+                b"ffl" if items.is_some() => String::new(),
+                _ => continue,
+            };
+            replaced = g.close;
+            edits.push(Splice {
+                range: g.range.clone(),
+                bytes,
+            });
         }
         if let Some(s) = name {
             let _ = write!(controls, r"{{\*\ffname\uc1 {}}}", escape(s));

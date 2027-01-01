@@ -849,6 +849,9 @@ impl Parser<'_> {
             let to_cow = |value: Option<String>| {
                 value.map(|text| Cow::Borrowed(self.arena.alloc_str(&text)))
             };
+            // The range counts body text. Cells, headers, footers, notes and
+            // other field results keep only the position in their own text.
+            let outside_body = field_in_table || enclosing_destination != Destination::DocumentBody;
             let form_field = super::super::super::form_field::FormField {
                 field_type,
                 text_type: builder.text_type,
@@ -878,13 +881,13 @@ impl Parser<'_> {
                     self.arena
                         .alloc_slice_copy(data_field.as_deref().unwrap_or_default()),
                 ),
-                result_text: Cow::Borrowed(self.arena.alloc_str(if field_in_table {
+                result_text: Cow::Borrowed(self.arena.alloc_str(if outside_body {
                     ""
                 } else {
                     result_text
                 })),
                 position: field_position,
-                range_end: if field_in_table {
+                range_end: if outside_body {
                     field_position
                 } else {
                     self.body_text_len

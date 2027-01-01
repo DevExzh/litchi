@@ -9,6 +9,8 @@ use std::{ops::Range, sync::OnceLock};
 #[derive(Debug, Clone)]
 pub(crate) struct Source {
     pub(crate) range: Range<usize>,
+    /// The same object in the older copy of a text box.
+    pub(crate) copy: Option<Range<usize>>,
     pub(crate) location: Location,
 }
 

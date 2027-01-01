@@ -233,6 +233,23 @@ fn word_repeats_section_settings_after_objects_in_notes_and_text_boxes() {
 }
 
 #[test]
+fn both_copies_of_a_text_box_hold_one_object() {
+    let input = format!(
+        r"{{\rtf1\ansi a{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt box {PACKAGE}{LINK}{{text}}\par}}}}{{\shprslt{{\*\do\dobxcolumn\dobypara\dodhgt1\dptxbx{{\dptxbxtext box {PACKAGE}{LINK}{{text}}\par}}\dpx0\dpy0\dpxsize900\dpysize900}}}}}}b\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 2);
+    assert_eq!(
+        f.remove("/ole[1]").unwrap().to_bytes().unwrap(),
+        input.replace(PACKAGE, "").as_bytes()
+    );
+    let none = f.apply(remove("/ ole")).unwrap();
+    assert_eq!(none.file().query("ole").unwrap().count(), 0);
+    let undone = none.patch().inverse().apply(none.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), input.as_bytes());
+}
+
+#[test]
 fn tracked_objects_follow_the_run_including_preview_controls() {
     use litchi_ops::{Props, view::Mode};
     for (mark, accept_keeps) in [
