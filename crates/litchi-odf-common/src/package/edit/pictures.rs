@@ -185,7 +185,15 @@ pub(super) fn subtract_references(
         if part == ODF_MANIFEST || !xml_minifier::audit::package::is_xml_part(&part, media) {
             continue;
         }
-        let base = part.rsplit_once('/').map(|(base, _)| base);
+        // Relationship targets are relative to the owner, one level
+        // above its _rels directory.
+        let base = part.rsplit_once('/').map(|(base, name)| {
+            if name.ends_with(".rels") {
+                base.strip_suffix("/_rels").unwrap_or(base)
+            } else {
+                base
+            }
+        });
         let xml = package.get_file(&part)?;
         references(&xml, &mut |value| {
             let href = value.trim().split(['#', '?']).next().unwrap_or_default();

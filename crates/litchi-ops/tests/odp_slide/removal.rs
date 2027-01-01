@@ -108,6 +108,7 @@ fn shared_object_preview_and_unknown_members_have_independent_owners() {
         ("ObjectReplacements/Object%201", false, true),
         ("Object 10/", false, false),
         ("vendor", true, true),
+        ("relationship", true, false),
     ] {
         let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
         writer
@@ -118,6 +119,13 @@ fn shared_object_preview_and_unknown_members_have_independent_owners() {
             r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:styles xlink:href="{link}"/></office:document-styles>"#
         );
         writer.add_file("styles.xml", styles.as_bytes()).unwrap();
+        if link == "relationship" {
+            writer.add_file_with_media_type(
+                "word/_rels/document.xml.rels",
+                br#"<Relationships><Relationship Target="../Object%201/content.xml"/></Relationships>"#,
+                "application/vnd.openxmlformats-package.relationships+xml",
+            ).unwrap();
+        }
         if link == "vendor" {
             let opaque = br#"<links><ref>Object&#32;1</ref><ref><![CDATA[ObjectReplacements/Object 1]]></ref></links>"#;
             writer
