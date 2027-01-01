@@ -545,3 +545,23 @@ fn implicit_declarations_cannot_silently_drop_a_name_comment() {
             .any(|w| w.message().contains("defined names"))
     );
 }
+
+#[test]
+fn defining_a_name_later_completes_the_formula_that_uses_it() {
+    let source = set(&fixture(None, 0.0, false), "FutureTax*2").unwrap();
+    let name = |name: &str| {
+        litchi_ops::NewNode::wire("definedname")
+            .prop(Key::wire("name"), name.to_owned())
+            .prop(Key::wire("ref"), "Data!$A$2")
+    };
+    let added = source.add("/", name("FUTURETAX")).unwrap();
+    let file = added.file;
+    let path = added.path.to_string();
+    assert_eq!(property(&file, &path, "name").as_deref(), Some("FUTURETAX"));
+    assert_eq!(
+        property(&file, "/Sum/A1", "formula").as_deref(),
+        Some("FUTURETAX*2")
+    );
+    // Now that the name has a definition, a second one is a duplicate.
+    assert!(file.add("/", name("FutureTax")).is_err());
+}
