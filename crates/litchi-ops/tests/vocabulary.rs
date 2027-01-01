@@ -747,6 +747,10 @@ fn scoped_ident(element: &str, name: &str) -> String {
     {
         return name.split('.').map(screaming).collect::<Vec<_>>().join("_");
     }
+    // row::TYPE already denotes a Word revision.
+    if (element, name) == ("row", "type") {
+        return "CELL_TYPE".to_owned();
+    }
     // sheet::SORT already controls protection.sort.
     if (element, name) == ("sheet", "sort") {
         return "ROW_SORT".to_owned();
@@ -1149,6 +1153,9 @@ fn cell_padding_keys_keep_their_published_meanings() {
 fn table_formatting_keeps_spreadsheet_and_word_keys() {
     use litchi_ops::{PropKey, keys, vocab::Text};
     let _: [PropKey<Text>; 3] = [keys::height::EXACT, keys::row::EXACT, keys::table::INDENT];
+    assert_eq!(keys::row::TYPE.name(), "revision.type");
+    assert_eq!(keys::row::CELL_TYPE.name(), "type");
+    assert_eq!(keys::column::TYPE.name(), "type");
     assert_eq!(keys::cell::BOLD.name(), "font.bold");
     assert_eq!(keys::cell::ITALIC.name(), "font.italic");
     assert_eq!(keys::cell::SIZE.name(), "font.size");

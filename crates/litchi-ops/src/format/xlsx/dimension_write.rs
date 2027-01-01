@@ -57,6 +57,7 @@ pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &{
         super::spec::COLUMN_PROPS[5],
         super::spec::BAND_PROPS[0],
         super::spec::BAND_PROPS[1],
+        super::spec::BAND_PROPS[2],
     ]
 };
 
