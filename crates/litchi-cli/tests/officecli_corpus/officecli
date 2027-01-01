@@ -12,21 +12,12 @@
 #   OFFICECLI_LINE     the calling script line (exported by a DEBUG trap)
 #
 # Each record is a directory `<log>/<sequence>` holding `line`, `argv`
-# (NUL-separated OfficeCLI arguments), `status`, `stderr` and, when the line
-# needed a documented translation, `translated` (the delta's id).
+# (NUL-separated OfficeCLI arguments), `status` and `stderr`.
 #
 # Translation (anything not listed passes through unchanged):
 #   open, close         resident-mode verbs: no-ops here,
 #                       recorded with status `skip`
 #   batch FILE          without --input/--commands reads stdin: `--input -`
-#   add F / --type slide
-#                       without a layout: OfficeCLI picks the deck's first
-#                       layout, Litchi requires a name, so the
-#                       first layout of Litchi's blank deck is named
-#                       (`layout=Title Slide`); the layout-type aliases
-#                       `blank` and `title` become the layout names
-#                       `Blank` and `Title Slide` (OfficeCLI matches layout
-#                       types too). Tagged `D4`.
 #   set, add, batch     gain `--unsupported warn`: OfficeCLI
 #                       applies the supported properties of a command and
 #                       warns about the rest by default, Litchi only when
@@ -62,32 +53,6 @@ case "${1-}" in
         done
         if [ "$stdin" -eq 1 ]; then
             args+=(--input -)
-        fi
-        ;;
-    add)
-        kind='' layout=-1
-        for ((i = 0; i < ${#args[@]}; i++)); do
-            case "${args[i]}" in
-                --type) kind=${args[i + 1]-} ;;
-                --type=*) kind=${args[i]#--type=} ;;
-                --prop) case "${args[i + 1]-}" in layout=*) layout=$((i + 1)) ;; esac ;;
-            esac
-        done
-        if [ "$kind" = slide ] || [ "$kind" = Slide ]; then
-            if [ "$layout" -lt 0 ]; then
-                args+=(--prop 'layout=Title Slide')
-                printf 'D4' >"$record/translated"
-            else
-                alias=''
-                case "${args[layout]}" in
-                    layout=blank) alias='layout=Blank' ;;
-                    layout=title) alias='layout=Title Slide' ;;
-                esac
-                if [ -n "$alias" ]; then
-                    args[layout]=$alias
-                    printf 'D4' >"$record/translated"
-                fi
-            fi
         fi
         ;;
 esac

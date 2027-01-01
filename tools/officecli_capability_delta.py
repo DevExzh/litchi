@@ -151,7 +151,7 @@ UNMATCHED: dict[str, set[str]] = {
 # OfficeCLI elements outside the unified read surface, with the reason.
 OUT_OF_SCOPE: dict[str, str] = {
     "raw": "the raw XML layer: the `raw`, `raw-set`, `add-part` and `validate` commands, not an element",
-    "sort": "a set-only action that reorders rows, not an element (priority tier P1: sort)",
+    "sort": "a set-only action that reorders rows (`set --prop sort=...`), not an element",
     "markdown": "an add-time import format, not an element of the document",
 }
 
@@ -191,7 +191,7 @@ READ_STATUS = 4
 WRITE_STATUS = 7
 
 # Element and read statuses that are gaps, and write statuses that are gaps.
-ELEMENT_GAPS = ("gap", "missing", "unlisted", "pending", "out of scope")
+ELEMENT_GAPS = ("gap", "missing", "unlisted", "pending")
 READ_GAPS = ("gap", "element gap", "missing", "unlisted", "pending", "raw-only")
 WRITE_GAPS = ("gap", "partial", "pending")
 # A `missing` row (untriaged) that the dispositions classify is `unlisted`:
@@ -1153,8 +1153,8 @@ def render_disposition_summary(deltas: list[FormatDelta], dispositions: Disposit
         "",
         "## Dispositions",
         "",
-        f"Every gap row (an element that is not supported or folded; a property whose read or",
-        f"write status is a gap) is classified by `{DISPOSITIONS.as_posix()}`:",
+        f"Every gap row (an element in a gap status, not an out-of-scope pseudo-element; a",
+        f"property whose read or write status is a gap) is classified by `{DISPOSITIONS.as_posix()}`:",
         "",
         "| Disposition | Meaning |",
         "|---|---|",
