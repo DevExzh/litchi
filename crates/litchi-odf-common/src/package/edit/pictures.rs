@@ -195,6 +195,9 @@ pub(super) fn subtract_references(
             }
         });
         let xml = package.get_file(&part)?;
+        if !can_name(&xml, paths) {
+            continue;
+        }
         references(&xml, &mut |value| {
             let href = value.trim().split(['#', '?']).next().unwrap_or_default();
             if href.is_empty() || href.contains(':') {
@@ -236,6 +239,35 @@ pub(super) fn subtract_references(
         }
     }
     Ok(())
+}
+
+/// Whether a part needs parsing to rule out a link to one of `paths`.
+/// Embedded documents can be large and rarely name the candidates. Spellings
+/// that hide a name from a plain search always need the parser.
+fn can_name(xml: &[u8], paths: &HashSet<String>) -> bool {
+    let escaped = |at: usize| {
+        xml.get(at + 1..at + 3)
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    };
+    paths.len() > 8
+        || memchr::memchr(0, xml).is_some()
+        || memchr::memchr_iter(b'%', xml).any(escaped)
+        || ["&#", "<![CDATA[", "<!DOCTYPE"]
+            .iter()
+            .any(|hidden| memchr::memmem::find(xml, hidden.as_bytes()).is_some())
+        || paths.iter().any(|path| {
+            // Every link to the member or directory ends in its own name or
+            // continues below it. Attribute values can fold white space.
+            let name = path.trim_end_matches('/').rsplit('/').next();
+            let word = name
+                .unwrap_or_default()
+                .split_whitespace()
+                .max_by_key(|word| word.len())
+                .unwrap_or_default();
+            !word.is_ascii()
+                || word.contains(['&', '<', '>', '"', '\''])
+                || memchr::memmem::find(xml, word.as_bytes()).is_some()
+        })
 }
 
 // Extension parts can store paths in character data as well as attributes.
@@ -286,6 +318,32 @@ fn references(xml: &[u8], visit: &mut dyn FnMut(&str)) -> Result<()> {
             Event::Eof if depth == 0 => return Ok(()),
             Event::DocType(_) | Event::Eof => return Err(malformed()),
             _ => {},
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_name;
+
+    #[test]
+    fn only_parts_that_can_name_a_candidate_are_parsed() {
+        let paths = |path: &str| [path.to_owned()].into();
+        let object = paths("Object 1/");
+        assert!(!can_name(b"<a width='100%' b='&amp;'>text</a>", &object));
+        for xml in [
+            "<a b='../Object 1'/>",
+            "<a b='Object\n1/content.xml'/>",
+            "<a b='%4fbject%201'/>",
+            "<a b='&#79;bject 1'/>",
+            "<a>Obj<![CDATA[ect 1]]></a>",
+            "<!DOCTYPE a><a b='&o;'/>",
+            "<\0a\0",
+        ] {
+            assert!(can_name(xml.as_bytes(), &object), "{xml}");
+        }
+        for path in ["Pictures/\u{e4}.png", "Pictures/a&b.png", "Pictures/ "] {
+            assert!(can_name(b"<a/>", &paths(path)), "{path}");
         }
     }
 }

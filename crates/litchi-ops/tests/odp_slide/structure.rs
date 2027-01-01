@@ -49,6 +49,8 @@ pub(super) fn exercise(file: &File, items: &[BatchItem<'_>]) -> File {
                 .unwrap(),
             file.to_bytes().unwrap()
         );
+        let redone = batch.patch().apply(file).unwrap();
+        assert_eq!(redone.to_bytes().unwrap(), batch.file().to_bytes().unwrap());
     }
     litchi_ops::open_bytes(single.to_bytes().unwrap()).unwrap()
 }
