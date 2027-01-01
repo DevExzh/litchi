@@ -17,7 +17,7 @@ impl Docx {
             Insertion::parse_for(props, Action::Set)?;
             return Err(Error::new(
                 Code::UnsupportedProperty,
-                "move cannot track revisions. Omit revision properties to move without tracking",
+                "omit revision properties on move. To track a paragraph or table transfer between stories, turn on Track Changes first",
             )
             .with_property_wire(key.as_str()));
         }
