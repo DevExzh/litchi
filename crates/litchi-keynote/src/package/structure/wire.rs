@@ -111,6 +111,28 @@ impl Fields {
         before - self.fields.len()
     }
 
+    /// Patch repeated embedded messages in their original field order.
+    pub(in crate::package) fn edit_messages(
+        &mut self,
+        number: u32,
+        wire: WireLimits,
+        edit: &mut dyn FnMut(&mut Self) -> Result<(), StructureError>,
+    ) -> Result<(), StructureError> {
+        for entry in self
+            .fields
+            .iter_mut()
+            .filter(|entry| entry.number == number)
+        {
+            let mut inner = Self::parse(entry.message()?, wire)?;
+            edit(&mut inner)?;
+            let data = inner.encode();
+            if data != entry.payload() {
+                *entry = field(number, LENGTH_DELIMITED, &data);
+            }
+        }
+        Ok(())
+    }
+
     /// Drop matching submessages without re-encoding surviving fields.
     pub(in crate::package) fn remove_matching(
         &mut self,

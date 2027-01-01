@@ -77,13 +77,6 @@ pub(super) fn select_media(
         else {
             return Err(Error::InvalidSource);
         };
-        if movie_component != component_name {
-            // A slide-owned drawable is a same-component invariant in the
-            // native graph.  Skipping a foreign component would shift the
-            // source-order selector and make a later edit target the wrong
-            // semantic media item.
-            return Err(Error::InvalidSource);
-        }
         budget.charge_wire_fields(movie.messages.len())?;
         budget.charge_wire_work(movie.messages.len().max(1))?;
         let matches = movie
@@ -95,6 +88,13 @@ pub(super) fn select_media(
             return Err(Error::InvalidSource);
         }
         if matches == 1 {
+            if movie_component != component_name {
+                // Keynote keeps the media of a slide in its component; only
+                // tables live elsewhere. Skipping foreign media would shift
+                // the source-order selector and make a later edit target
+                // the wrong item.
+                return Err(Error::InvalidSource);
+            }
             push_u64(&mut movies, drawable_identifier, budget)?;
         }
     }

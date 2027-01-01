@@ -56,6 +56,11 @@ omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
 cells. Excel recalculates them on open with automatic calculation enabled.
 In manual mode, recalculate the workbook in Excel.
 
+In XLSX, changing an input clears stored results of dependent formulas,
+including formulas in worksheets encoded in UTF-16, ISO-8859-1,
+Windows-1252 or US-ASCII. Litchi saves changed worksheets as UTF-8 and
+keeps the original bytes of untouched worksheets.
+
 To set XLS cell colors, use `font.color=#123456` or `fill=#332255`.
 Litchi uses a free entry in the workbook's 56-color palette when needed.
 If all entries are in use, the command warns which nearest color it used.
@@ -562,8 +567,14 @@ Enter a formula as it should appear in the first selected cell on each
 sheet. With the same bounds, `formula=B2*$A$1` on column F writes
 `B2*$A$1` in F2 and `B8*$A$1` in F8. Read the results on the individual
 cells. You can set layout properties such as `width` or `height` in the
-same command. For a different span, or to write dates, true/false values or
-numbers as text with `type`, select an explicit cell range.
+same command.
+
+Use `type` with `value` to choose how Excel stores it. For example,
+`type=string` keeps the leading zeros in `value=007`. Other choices include
+`number`, `boolean` and `date`. Giving only `type` converts the existing
+values individually and leaves empty cells alone. Replace formulas with
+values before converting them. For more than 65,536 cells, split the fill
+into smaller ranges such as `/Sheet1/C2:C5000`.
 
 The fill replaces headings and hidden cells in the span too. It is refused
 without any change if it would write into the covered part of a merged
