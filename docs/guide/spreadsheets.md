@@ -587,8 +587,10 @@ end unless you give an insertion position.
 The copy keeps cells, formatting, formulas, local names, merges, validation
 rules, notes, drawings and charts. A workbook name that refers only to the
 source sheet becomes a local name on the copy unless a local definition
-already takes precedence. Ordinary tables receive new names and
-IDs. Use Excel to copy a worksheet with a VBA code name, linked tables,
+already takes precedence. Tables receive new names and IDs. The copy
+has its own query outputs, including those in tables, and uses the original
+workbook connections and their parameters. Use Excel to copy a worksheet
+with a VBA code name, XML mappings, a table linked directly to a connection,
 pivot reports or embedded objects. Turn off shared-workbook revision
 tracking before changing the tab order.
 
