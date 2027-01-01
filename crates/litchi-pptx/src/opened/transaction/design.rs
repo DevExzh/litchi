@@ -1,5 +1,7 @@
 //! The drawing verbs share a shape tree and relationship owner across
 //! slide, master and layout parts. Slide operations still use the slide list.
+mod removal;
+
 use super::{Edit, invalid};
 use crate::{Result, slide::Selector};
 use litchi_core::Position;
@@ -21,15 +23,12 @@ impl Edit {
     #[doc(hidden)]
     pub fn master_drawings(&mut self, master: Position, layout: Option<Position>) -> Result<usize> {
         self.ensure_ready()?;
-        let (part_name, content_type) = match layout {
-            Some(n) => (self.layout_part(master, n)?, ct::PML_SLIDE_LAYOUT),
-            None => (self.master_part(master)?, ct::PML_SLIDE_MASTER),
-        };
-        crate::parts::validate_content_type(self.working.get_part(&part_name)?, content_type)?;
-        self.design = Some(DrawingPart {
-            part_name,
-            content_type,
-        });
+        let part = self.design_part(master, layout)?;
+        crate::parts::validate_content_type(
+            self.working.get_part(&part.part_name)?,
+            part.content_type,
+        )?;
+        self.design = Some(part);
         Ok(usize::MAX)
     }
 
@@ -64,6 +63,15 @@ impl Edit {
         let Some(slot) = scene.shape(position)?.placeholder() else {
             return Ok(Vec::new());
         };
+        self.design_users(part, Some(slot))
+    }
+
+    fn design_users(
+        &self,
+        part: &DrawingPart,
+        slot: Option<crate::shape::Placeholder<'_>>,
+    ) -> Result<Vec<usize>> {
+        let package = self.working_ref()?;
         let presentation = crate::presentation::Presentation::new_with_semantic_limits(
             crate::parts::PresentationPart::from_package(package)?,
             package,
@@ -80,8 +88,11 @@ impl Edit {
             } else {
                 layout.master()?.part().part().partname() == &part.part_name
             };
-            if used
-                && slide
+            if !used {
+                continue;
+            }
+            if let Some(slot) = slot
+                && !slide
                     .shapes()?
                     .roots()
                     .filter_map(|s| s.placeholder())
@@ -94,8 +105,9 @@ impl Edit {
                         }
                     })
             {
-                users.push(index + 1);
+                continue;
             }
+            users.push(index + 1);
         }
         Ok(users)
     }
