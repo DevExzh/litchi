@@ -204,6 +204,21 @@ fn a_symbol_keeps_its_markup_where_the_new_text_has_it() {
 }
 
 #[test]
+fn a_replaced_symbol_leaves_the_words_beside_a_marker_alone() {
+    let marker = r#"<w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/>"#;
+    let file = body(&format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">see </w:t></w:r><w:r>{SYMBOL}</w:r><w:r><w:t xml:space="preserve"> where</w:t></w:r>{marker}<w:r><w:t xml:space="preserve"> it is</w:t></w:r></w:p>"#
+    ));
+    let edited = set(&file, "/body/p[1]", "see X where it is");
+    assert_eq!(text(&edited, "/body/p[1]"), "see X where it is");
+    let xml = xml(&edited);
+    assert!(
+        xml.contains(&format!(" where</w:t></w:r>{marker}")),
+        "{xml}"
+    );
+}
+
+#[test]
 fn symbols_in_batches_and_in_their_long_form_are_replaced() {
     let long =
         r#"<w:p><w:r><w:t>a</w:t><w:sym w:font="Wingdings" w:char="F0FE"></w:sym></w:r></w:p>"#;
