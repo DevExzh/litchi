@@ -493,7 +493,6 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
     assert_eq!(creation_gaps, 2);
 
     for (verb, element, context) in [
-        ("set", "cell", "non-scalar-properties"),
         ("set", "cell", "existing-formula-cells"),
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),

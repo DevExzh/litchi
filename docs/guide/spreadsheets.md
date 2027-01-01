@@ -30,6 +30,10 @@ Deleting a populated line removes its cells. A formula that loses its
 entire input gets a `#REF!` reference. Select a line outside an array
 formula or what-if table to avoid splitting its results.
 
+Insert or remove a line within an XLS frozen heading to resize it.
+At least one line stays frozen. To unfreeze the sheet, set `freeze=none`.
+Split panes keep their screen positions.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
@@ -57,9 +61,17 @@ including formulas in worksheets encoded in UTF-16, ISO-8859-1,
 Windows-1252 or US-ASCII. Litchi saves changed worksheets as UTF-8 and
 keeps the original bytes of untouched worksheets.
 
+To set XLS cell colors, use `font.color=#123456` or `fill=#332255`.
+Litchi uses a free entry in the workbook's 56-color palette when needed.
+If all entries are in use, the command warns which nearest color it used.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
+
+In XLS, a formula such as `FutureTax+1` keeps the name even if it has
+no definition. Excel evaluates the missing name as `#NAME?`. Set
+`ref=5` on `/namedrange[FutureTax]` to define it for all formulas using it.
 
 In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
 classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`

@@ -576,6 +576,17 @@ impl<'a> Parser<'a> {
                 {
                     body_block_reservation_eligible = false;
                 },
+                // The specialized readers need revision scopes only in
+                // documents whose token stream contains revision marks.
+                Token::Control(
+                    ControlWord::Revised(true)
+                    | ControlWord::Deleted(true)
+                    | ControlWord::Unknown("crauth" | "oldpprops", _),
+                ) => {
+                    self.text_provenance
+                        .tracking
+                        .get_or_insert_with(Default::default);
+                },
                 Token::Binary(_) if contexts.len() == 1 => ordinary_body_cacheable = false,
                 Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},
             }
