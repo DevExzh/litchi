@@ -10,7 +10,7 @@ element_kinds! {
     Audio => "audio",
     /// The `autofilter` element (ods, xls, xlsb, xlsx).
     AutoFilter => "autofilter",
-    /// The `axis` element (docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `axis` element (doc, docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Axis => "axis",
     /// The `body` element (doc, docx, odm, odt, oth, pages, rtf).
     Body => "body",
@@ -22,7 +22,7 @@ element_kinds! {
     Break => "break",
     /// The `cell` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Cell => "cell",
-    /// The `chart` element (docx, keynote, numbers, odc, odm, odp, ods, odt, oth, pages, ppt, pptx, xls, xlsb, xlsx).
+    /// The `chart` element (doc, docx, keynote, numbers, odc, odm, odp, ods, odt, oth, pages, ppt, pptx, xls, xlsb, xlsx).
     Chart => "chart",
     /// The `col` element (numbers, odp, ppt, pptx).
     Col => "col",
@@ -156,7 +156,7 @@ element_kinds! {
     Sdt => "sdt",
     /// The `section` element (doc, docx, odm, odt, oth, pages, pptx, rtf).
     Section => "section",
-    /// The `series` element (docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `series` element (doc, docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Series => "series",
     /// The `settings` element (docx).
     Settings => "settings",
