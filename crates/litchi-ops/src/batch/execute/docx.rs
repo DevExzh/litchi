@@ -352,6 +352,25 @@ pub(super) fn batch<'i>(
                 Some("table") => added[1] += 1,
                 _ => {},
             }
+        } else if item.command == "import" {
+            // Later commands can address the blocks of the import as well.
+            for (key, value) in item.props.iter().flat_map(|props| props.iter()) {
+                let Some(xml) = value
+                    .as_text()
+                    .filter(|_| key.as_str().starts_with("block/"))
+                else {
+                    continue;
+                };
+                let tag = xml
+                    .split([' ', '>', '/', '\n', '\t', '\r'])
+                    .next()
+                    .unwrap_or_default();
+                match tag.rsplit([':', '<']).next() {
+                    Some("p") => added[0] += 1,
+                    Some("tbl") => added[1] += 1,
+                    _ => {},
+                }
+            }
         } else if matches!(item.command.as_str(), "add" | "set" | "remove") {
             for path in [&mut item.parent, &mut item.path].into_iter().flatten() {
                 let (head, offset, count) = if path.starts_with("/body/tbl[") {

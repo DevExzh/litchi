@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits};
 
-use super::{Catalog, Result, Tree};
+use super::{Catalog, Entry, Result, StyleChange, Tree, qualified};
 use crate::part_scan::Element;
 use crate::styles::defaults;
 
@@ -85,8 +85,28 @@ impl Part<'_> {
 }
 
 impl Catalog {
+    /// The element of `kept` with the list of the incoming style, unless the
+    /// style has a list of its own. Numbered headings depend on it.
+    fn numbered(&self, kept: &Entry, source: &Self, entry: &Entry) -> Option<Vec<u8>> {
+        let numbering = source.paragraph_properties(entry).ok()?.numbering?;
+        let mut paragraph = self.paragraph_properties(kept).ok()?;
+        if kept.kind != entry.kind || paragraph.numbering.replace(numbering).is_some() {
+            return None;
+        }
+        // Edit the style alone: a full sheet may have thousands of them.
+        let root = self.tree.root().ok()?;
+        let open = &self.xml[root.start..root.tag_end];
+        let close = format!("</{}>", qualified(&root.prefix, "styles"));
+        let style = bytes(self.xml(), &self.tree.elements[kept.element]);
+        let sheet = Self::from_xml([open, style, close.as_bytes()].concat().into()).ok()?;
+        let change = StyleChange::default().with_paragraph(paragraph);
+        let changed = sheet.with_changed(kept.id(), &change).ok()??;
+        Some(changed[open.len()..changed.len() - close.len()].to_vec())
+    }
+
     /// Complete the destination style sheet during a Word story import.
     /// The callback names each conflicting definition kept from the destination.
+    /// Such a style still joins the incoming list if it has none.
     ///
     /// # Errors
     /// Returns an error if either style sheet cannot be read or a namespace
@@ -107,20 +127,6 @@ impl Catalog {
         };
         let scope = target.bindings(0, &incoming, 0)?;
         let root = self.tree.root()?;
-        let mut start = root.tag_end;
-        let mut children = Vec::new();
-        if let Some(from) = incoming.tree.child(0, b"docDefaults") {
-            if let Some(at) = target.tree.child(0, b"docDefaults") {
-                let old = &target.tree.elements[at];
-                children.extend_from_slice(&self.xml[start..old.start]);
-                children.extend(target.complete(at, &incoming, from)?);
-                start = old.end;
-            } else {
-                let new = bytes(source.xml(), &incoming.tree.elements[from]);
-                children.extend_from_slice(&scope.make_self_contained(new, &Limits::default())?);
-            }
-        }
-        children.extend_from_slice(&self.xml[start..root.close]);
         let mut ids = HashMap::new();
         let mut names = HashMap::new();
         for (i, entry) in self.entries.iter().enumerate() {
@@ -130,20 +136,43 @@ impl Catalog {
             }
         }
         let mut seen = HashSet::new();
+        let mut added = Vec::new();
+        let mut changed = Vec::new();
         for entry in &source.entries {
             let id = entry.id();
             let new = bytes(source.xml(), &source.tree.elements[entry.element]);
             if let Some(&at) = ids.get(id).or_else(|| names.get(entry.name()?)) {
                 let kept = &self.entries[at];
-                if new != bytes(self.xml(), &self.tree.elements[kept.element])
-                    && seen.insert(kept.id())
-                {
+                let old = &self.tree.elements[kept.element];
+                if new != bytes(self.xml(), old) && seen.insert(kept.id()) {
                     conflict(kept.id());
+                    if let Some(style) = self.numbered(kept, source, entry) {
+                        changed.push((old.start, old.end, style));
+                    }
                 }
             } else if seen.insert(id) {
+                added.extend_from_slice(&scope.make_self_contained(new, &Limits::default())?);
+            }
+        }
+        let mut children = Vec::new();
+        if let Some(from) = incoming.tree.child(0, b"docDefaults") {
+            if let Some(at) = target.tree.child(0, b"docDefaults") {
+                let old = &target.tree.elements[at];
+                changed.push((old.start, old.end, target.complete(at, &incoming, from)?));
+            } else {
+                let new = bytes(source.xml(), &incoming.tree.elements[from]);
                 children.extend_from_slice(&scope.make_self_contained(new, &Limits::default())?);
             }
         }
+        changed.sort_unstable_by_key(|(start, ..)| *start);
+        let mut start = root.tag_end;
+        for (from, to, xml) in changed {
+            children.extend_from_slice(&self.xml[start..from]);
+            children.extend(xml);
+            start = to;
+        }
+        children.extend_from_slice(&self.xml[start..root.close]);
+        children.extend(added);
         if children == self.xml[root.tag_end..root.close] {
             return Ok(None);
         }

@@ -441,3 +441,113 @@ fn a_rejected_destination_leaves_the_dump_ready_for_retry() {
         }
     }
 }
+
+#[test]
+fn numbered_headings_keep_their_numbers_beside_customized_defaults() {
+    let heading = Props::from_wire([("text", "Scope"), ("style", "Heading1")]);
+    let mut source = sample("microsoft-office/word/word-tables-layout.docx");
+    for (parent, kind, props) in [
+        ("/body", "paragraph", heading),
+        (
+            "/body",
+            "paragraph",
+            Props::from_wire([("text", "Use"), ("listStyle", "numbered")]),
+        ),
+    ] {
+        source = source
+            .add(parent, NewNode::wire(kind).with_props(props).unwrap())
+            .unwrap()
+            .file;
+    }
+    let (_, list) = xml(&source, MAIN)
+        .rsplit_once("<w:numId w:val=\"")
+        .map(|(_, rest)| ((), rest.split_once('"').unwrap().0.to_owned()))
+        .unwrap();
+    let source = source
+        .set(
+            "/styles/Heading1",
+            Props::from_wire([("numId", list.as_str()), ("numLevel", "0")]),
+        )
+        .unwrap();
+    let dump = source.dump().unwrap();
+    let font = blank()
+        .set("/", Props::from_wire([("docDefaults.font", "Georgia")]))
+        .unwrap();
+    let own = font
+        .set("/styles/Heading1", Props::from_wire([("numId", "0")]))
+        .unwrap();
+    for mode in BOTH {
+        for (target, numbered) in [(&font, true), (&own, false)] {
+            let (file, _) = checked(target, dump.items(), mode);
+            let styles = xml(&file, STYLES);
+            let (_, style) = styles.split_once("w:styleId=\"Heading1\"").unwrap();
+            let (style, _) = style.split_once("</w:style>").unwrap();
+            let used = style.split_once("<w:numId w:val=\"").unwrap().1;
+            assert_eq!(!used.starts_with("0\""), numbered, "{style}");
+        }
+    }
+}
+
+#[test]
+fn edits_after_the_import_address_its_blocks_and_not_the_existing_text() {
+    let node = |kind: &'static str, props: &[(&'static str, &'static str)]| {
+        NewNode::wire(kind)
+            .with_props(Props::from_wire(props.iter().copied()))
+            .unwrap()
+    };
+    let fill = |file: File, cell: &str| {
+        let file = file
+            .add("/body", node("paragraph", &[("text", "first")]))
+            .unwrap()
+            .file
+            .add("/body", node("table", &[("rows", "1"), ("cols", "1")]))
+            .unwrap()
+            .file;
+        file.set(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            Props::from_wire([("text", cell)]),
+        )
+        .unwrap()
+    };
+    let source = fill(
+        blank()
+            .set("/", Props::from_wire([("docDefaults.font", "Georgia")]))
+            .unwrap(),
+        "incoming",
+    )
+    .set(
+        "/body/tbl[1]",
+        Props::from_wire([("style", "TableNormal"), ("align", "center")]),
+    );
+    let source = source
+        .unwrap()
+        .add("/body", node("paragraph", &[("text", "marked")]))
+        .unwrap()
+        .file
+        .add("/body/p[2]", node("bookmark", &[("name", "Here")]))
+        .unwrap()
+        .file;
+    let target = fill(blank(), "existing")
+        .add("/body", node("paragraph", &[("text", "last")]))
+        .unwrap()
+        .file;
+    let dump = source.dump().unwrap();
+    let set = |path: &'static str, text: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([("text", text)]));
+        item
+    };
+    let mut items = dump.items().to_vec();
+    assert_eq!(items.last().unwrap().command, "import");
+    items.push(set("/body/p[2]", "edited"));
+    items.push(set("/body/tbl[1]/tr[1]/tc[1]", "changed"));
+    for mode in BOTH {
+        let (file, _) = checked(&target, &items, mode);
+        let main = xml(&file, MAIN);
+        for kept in ["existing", "last", "edited", "changed"] {
+            assert_eq!(main.matches(kept).count(), 1, "{kept}: {main}");
+        }
+        assert!(!main.contains("marked") && !main.contains("incoming"));
+    }
+}
