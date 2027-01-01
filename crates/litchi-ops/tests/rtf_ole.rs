@@ -218,7 +218,7 @@ fn word_repeats_section_settings_after_objects_in_notes_and_text_boxes() {
     let f = open_bytes(input.as_bytes()).unwrap();
     assert_eq!(f.query("section").unwrap().count(), 1);
     assert_eq!(prop(&f, "/section[1]", "columns"), "2");
-    assert_eq!(f.query("ole").unwrap().count(), 1);
+    assert_eq!(f.query("ole").unwrap().count(), 2);
     let commit = f.apply(remove("/ole[1]")).unwrap();
     assert_eq!(
         commit.file().to_bytes().unwrap(),
@@ -229,5 +229,111 @@ fn word_repeats_section_settings_after_objects_in_notes_and_text_boxes() {
     assert_eq!(
         open_bytes(bare.into_bytes()).unwrap_err().code(),
         Code::CorruptFile
+    );
+}
+
+#[test]
+fn tracked_objects_follow_the_run_including_preview_controls() {
+    use litchi_ops::{Props, view::Mode};
+    for (mark, accept_keeps) in [
+        (r"\revised\revauth1\threaded", true),
+        (r"\deleted\revauthdel1", false),
+    ] {
+        let preview = mark.trim_end_matches(r"\threaded");
+        let object = PACKAGE.replace("package}", &format!(r"{{{preview} package}}}}"));
+        let input = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}A{{{mark} x{object}y}}B{{\*\unknown private}}\par}}"
+        );
+        let f = open_bytes(input.as_bytes()).unwrap();
+        assert_eq!(f.query("ole").unwrap().count(), usize::from(accept_keeps));
+        assert_eq!(f.query("revision").unwrap().count(), 1);
+        let dump = f.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("revision"))
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let copy = litchi_ops::create(litchi_core::FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(
+                copy.file().view(Mode::Text).unwrap(),
+                f.view(Mode::Text).unwrap()
+            );
+            for (action, keep) in [("accept", accept_keeps), ("reject", !accept_keeps)] {
+                let mut item = BatchItem::new("set");
+                item.path = Some("/revision[1]".into());
+                item.props = Some(Props::from_wire([("action", action)]));
+                let changed = f.batch([item], mode).unwrap();
+                let g = changed.file();
+                let bytes = g.to_bytes().unwrap();
+                let s = std::str::from_utf8(&bytes).unwrap();
+                assert_eq!(g.query("ole").unwrap().count(), usize::from(keep));
+                assert_eq!(
+                    g.view(Mode::Text).unwrap(),
+                    if keep { "AxyB\n" } else { "AB\n" }
+                );
+                assert_eq!(s.contains("616263"), keep);
+                assert!(
+                    !s.contains("threaded")
+                        && !s.contains("revauth")
+                        && !s.contains("revised")
+                        && !s.contains("deleted")
+                );
+                assert!(s.contains(r"{\*\unknown private}"));
+                assert_eq!(
+                    changed
+                        .patch()
+                        .inverse()
+                        .apply(g)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    input.as_bytes()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn object_locations_exclude_metadata_and_preserve_sibling_text() {
+    let input = format!(
+        r"{{\rtf1\ansi A\chatn{{\*\annotation left{PACKAGE}\sectd\sftnbj right}}{{\listtext first{LINK}\tab}}{{\*\do\dptxbx{{\dptxbxtext box{PACKAGE}end}}}}{{\field{{\*\fldinst EMBED Package}}{{\fldrslt head{LINK}tail}}}}B\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 4);
+    assert_eq!(prop(&f, "/ole[2]", "name"), "Book");
+    assert_eq!(prop(&f, "/ole[3]", "name"), "report.txt");
+    for (path, expected) in [
+        ("/comments/comment[1]", "leftright"),
+        ("/body/textbox[1]", "boxpackageend"),
+        ("/field[1]", "headcachedtail"),
+    ] {
+        assert_eq!(
+            f.get(path).unwrap().view().text().unwrap().as_deref(),
+            Some(expected)
+        );
+    }
+    let dump = f.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("/ole"))
+            .count(),
+        1
+    );
+    let g = f.remove("/ ole").unwrap();
+    assert_eq!(
+        g.to_bytes().unwrap(),
+        input.replace(PACKAGE, "").replace(LINK, "").as_bytes()
+    );
+    let sole =
+        open_bytes(format!(r"{{\rtf1\ansi{{\pntext {PACKAGE}}}Body\par}}").into_bytes()).unwrap();
+    assert_eq!(
+        sole.remove("/ole[1]").unwrap().to_bytes().unwrap(),
+        br"{\rtf1\ansi Body\par}"
     );
 }

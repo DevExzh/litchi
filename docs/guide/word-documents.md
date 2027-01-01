@@ -1860,8 +1860,11 @@ form controls.
 ## Embedded and linked objects in RTF documents
 
 Use `/ole[N]` to address objects in source order across the body, table cells,
-headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
-application and `linked` for an external reference.
+headers, footers, notes, comments, list labels, text boxes and field results.
+The first object is `/ole[1]`. Check `progId` for the application and `linked` for
+an external reference. Tracked insertions appear in the list. Rejecting a
+deletion restores the object and its preview. Accepting a deletion or
+rejecting an insertion removes both.
 
 ```sh
 litchi query report.rtf ole
