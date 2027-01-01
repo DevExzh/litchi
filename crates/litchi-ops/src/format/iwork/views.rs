@@ -201,10 +201,11 @@ fn stats(file: &Iwork, items: &[(At, &Item)]) -> StatsJson {
     };
     #[cfg(feature = "numbers")]
     for part in &file.built().parts {
-        let cells = match part {
-            super::Part::Table(cells) => cells,
-            #[cfg(any(feature = "pages", feature = "keynote"))]
-            _ => continue,
+        #[cfg(not(any(feature = "pages", feature = "keynote")))]
+        let super::Part::Table(cells) = part;
+        #[cfg(any(feature = "pages", feature = "keynote"))]
+        let super::Part::Table(cells) = part else {
+            continue;
         };
         for (kind, count) in axes(cells) {
             if count != 0 {
