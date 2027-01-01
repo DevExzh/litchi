@@ -54,6 +54,10 @@
           "pathSegment": "ruby"
         },
         {
+          "element": "formfield",
+          "pathSegment": "formfield"
+        },
+        {
           "element": "revision",
           "pathSegment": "revision"
         }
@@ -514,6 +518,10 @@
         {
           "element": "break",
           "pathSegment": "break"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
         }
       ],
       "properties": {
@@ -1033,6 +1041,10 @@
         {
           "element": "break",
           "pathSegment": "break"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
         }
       ],
       "properties": {
@@ -6129,6 +6141,155 @@
     },
     {
       "format": "oth",
+      "element": "formfield",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "stable": [
+          "/formfield[@name=X]"
+        ],
+        "positional": [
+          "/formfield[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "aliases": [
+            "value"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "items": {
+          "type": "list",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "result": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "oth",
+      "element": "sdt",
+      "parent": [
+        "paragraph",
+        "heading"
+      ],
+      "elementAliases": [
+        "contentcontrol"
+      ],
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/sdt[M]",
+          "/body/h[N]/sdt[M]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "alias": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "items": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tag": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lock": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "placeholder": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "oth",
       "element": "revision",
       "parent": "document",
       "operations": {
@@ -6208,24 +6369,10 @@
     },
     {
       "subject": "element",
-      "element": "formfield",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: ODT form controls as formfield nodes and their writes",
-      "reason": "the ODT body index skips office:forms and its controls"
-    },
-    {
-      "subject": "element",
       "element": "settings",
       "code": "unsupported_capability",
       "followUp": "ODT body index",
       "reason": "the ODT body index does not model this element yet"
-    },
-    {
-      "subject": "element",
-      "element": "sdt",
-      "code": "unsupported_path",
-      "followUp": "none: content controls are DOCX-only",
-      "reason": "OpenDocument text has no structured document tags"
     },
     {
       "subject": "element",

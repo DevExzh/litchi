@@ -52,6 +52,7 @@ pub(super) mod defaults;
 pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
+mod controls;
 mod definitions;
 pub(crate) mod find;
 mod formatting;
@@ -750,6 +751,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         if nodes.iter().all(|node| node.kind == Kind::Toc) {
             return toc::modify(file, &nodes, Some(&props), limits);
+        }
+        if nodes.iter().all(controls::is_control) {
+            return controls::modify(file, &nodes, Some(&props), limits);
         }
         return set_parts(file, &nodes, &props, limits);
     }
@@ -1716,6 +1720,9 @@ pub(crate) fn remove_with_limits<'p>(
                 .collect::<Result<Vec<_>>>()?;
             edit.remove_object_frames(&frames).map_err(odf_error)?;
             return finish(file, edit, nodes.len(), limits);
+        }
+        if nodes.iter().all(controls::is_control) {
+            return controls::modify(file, &nodes, None, limits);
         }
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);

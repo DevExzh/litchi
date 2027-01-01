@@ -133,6 +133,7 @@ pub(crate) enum Part {
     /// An equation (index among the handle's equations).
     Equation(u32),
     Object(u32),
+    Control(u32),
     /// A table column (table, column ordinal).
     Column(NodeId, u32),
 }
@@ -295,6 +296,10 @@ impl<'f> Node<'f> {
             | Kind::Comment => leaf.text().map(Some).map_err(super::core_error),
             _ => Ok(None),
         }
+    }
+
+    pub(crate) fn has_controls(&self) -> Result<bool> {
+        Ok(self.odt.body()?.has_controls())
     }
 
     /// The OfficeCLI type name.
@@ -460,6 +465,7 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Equation => spec::EQUATION_PROPS,
             Kind::Chart => spec::CHART,
             Kind::Ole => spec::OLE,
+            Kind::FormField | Kind::Sdt => spec::SPEC.elements[self.kind as usize].props,
             Kind::Column => spec::COLUMN_PROPS,
             Kind::Body | Kind::Styles => return Ok(Format::empty()),
         };

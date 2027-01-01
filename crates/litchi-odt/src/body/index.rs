@@ -26,6 +26,8 @@ enum Open {
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
     Excluded,
+    Forms,
+    Control(u32),
     /// `text:s`, `text:tab` or `text:line-break` written with an end tag.
     Space,
     /// `office:automatic-styles` of `content.xml`.
@@ -42,6 +44,7 @@ struct Builder<'x> {
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
+    controls: Vec<super::controls::Source>,
     comment_ends: Vec<(u32, std::ops::Range<u32>)>,
     revisions: Option<Box<super::revisions::Index>>,
     indexes: Vec<std::ops::Range<u32>>,
@@ -77,6 +80,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         nodes: Vec::new(),
         numbered: Vec::new(),
         list_ids: Vec::new(),
+        controls: Vec::new(),
         comment_ends: Vec::new(),
         native_ids: Vec::new(),
         revisions: None,
@@ -139,6 +143,8 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         lists: Default::default(),
         comments: Default::default(),
         comment_runs: Default::default(),
+        controls: builder.controls,
+        control_values: Default::default(),
         comment_ends: builder.comment_ends,
         links: Default::default(),
         rebound_prefixes: Default::default(),
@@ -216,9 +222,10 @@ impl Builder<'_> {
         for open in self.stack.iter().rev() {
             match open {
                 Open::Node(id) => return Some((*id, direct)),
-                Open::Excluded => return None,
+                Open::Excluded | Open::Forms => return None,
                 Open::Body => return Some((0, direct)),
                 Open::Plain
+                | Open::Control(_)
                 | Open::HeaderRows
                 | Open::Space
                 | Open::Numbered(_)
@@ -233,7 +240,10 @@ impl Builder<'_> {
 
     fn in_body(&self) -> bool {
         self.stack.iter().any(|open| matches!(open, Open::Body))
-            && !self.stack.iter().any(|open| matches!(open, Open::Excluded))
+            && !self
+                .stack
+                .iter()
+                .any(|open| matches!(open, Open::Excluded | Open::Forms))
     }
 
     fn character_data(&mut self, start: u32, end: u32, formatting: bool, last_space: bool) {
@@ -304,6 +314,9 @@ impl Builder<'_> {
             } else {
                 Open::CommentEnd(index as u32)
             });
+        }
+        if ns == Ns::Office && local == b"forms" {
+            return Ok(Open::Forms);
         }
         if excluded(ns, local) {
             if ns == Ns::Text && local == b"tracked-changes" && !empty {
@@ -389,6 +402,27 @@ impl Builder<'_> {
             }
         }
         let Some(kind) = self.kind(ns, local, start, end) else {
+            if (ns == Ns::Draw && local == b"control")
+                || (ns == Ns::Loext && local == b"content-control")
+            {
+                let mut owner = 0;
+                if ns == Ns::Loext {
+                    let Some((mut id, _)) = self.container() else {
+                        return Ok(Open::Plain);
+                    };
+                    while matches!(self.nodes[id as usize].kind, Kind::Span | Kind::Hyperlink) {
+                        id = self.nodes[id as usize].parent;
+                    }
+                    if !matches!(
+                        self.nodes[id as usize].kind,
+                        Kind::Paragraph | Kind::Heading
+                    ) {
+                        return Ok(Open::Plain);
+                    }
+                    owner = id;
+                }
+                return Ok(self.control(owner, start, end, empty));
+            }
             if ns == Ns::Text
                 && matches!(
                     local,
@@ -429,6 +463,18 @@ impl Builder<'_> {
         Ok(if empty { Open::Plain } else { Open::Node(id) })
     }
 
+    fn control(&mut self, owner: u32, start: u32, end: u32, empty: bool) -> Open {
+        let i = self.controls.len() as u32;
+        self.controls.push(super::controls::Source {
+            parent: super::NodeId(owner),
+            start,
+            open_end: end,
+            close: end,
+            end,
+        });
+        if empty { Open::Plain } else { Open::Control(i) }
+    }
+
     fn open_outside(
         &mut self,
         resolved: Option<(Ns, &[u8])>,
@@ -440,6 +486,13 @@ impl Builder<'_> {
             return self.inside_style(None, start, end);
         };
         match (ns, local) {
+            (Ns::Form, local) if self.stack.last() == Some(&Open::Forms) => {
+                if local == b"form" {
+                    Open::Forms
+                } else {
+                    self.control(0, start, end, empty)
+                }
+            },
             (Ns::Text, b"changed-region") if self.stack.last() == Some(&Open::Excluded) => {
                 if let Some(index) = &mut self.revisions {
                     index.regions.push(start..end);
@@ -644,7 +697,15 @@ impl Builder<'_> {
                     self.segment = None;
                 }
             },
-            Open::Excluded => {},
+            Open::Control(i) => {
+                let source = &mut self.controls[i as usize];
+                source.close = start;
+                source.end = end;
+                if self.in_body() {
+                    self.segment = None;
+                }
+            },
+            Open::Excluded | Open::Forms => {},
         }
     }
 }
@@ -661,7 +722,7 @@ fn excluded(ns: Ns, local: &[u8]) -> bool {
                 | b"user-field-decls"
                 | b"dde-connection-decls"
                 | b"note-citation"
-        ) | (Ns::Office, b"forms" | b"binary-data")
+        ) | (Ns::Office, b"binary-data")
             | (Ns::Draw, b"object" | b"object-ole")
             | (Ns::Svg, b"title" | b"desc")
             | (Ns::Dc, _)

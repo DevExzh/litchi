@@ -8,6 +8,16 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Change a Writer control or remove it with its drawing anchor.
+    #[doc(hidden)]
+    pub fn edit_control(
+        &mut self,
+        index: usize,
+        update: Option<&crate::body::controls::Update>,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.edit_control(body, index, update))
+    }
+
     /// Review the selected changed regions by their original ODT IDs.
     ///
     /// # Errors

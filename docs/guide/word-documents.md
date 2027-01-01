@@ -1119,6 +1119,31 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## Writer controls in ODT and FODT
+
+Use `query formfield` to list text boxes, check boxes and drop-downs in
+form definition order. Select one by position or by its unique name.
+Set `text` (also `value`) on text boxes and combo boxes, `checked` on
+check boxes and `result` on drop-downs. The first item has index zero.
+You can also select a list item by its unique label with `text`.
+These edits leave Writer’s reset defaults alone.
+
+```sh
+litchi set survey.odt '/formfield[@name=City]' --prop text=Paris
+litchi set survey.odt '/formfield[2]' --prop checked=true
+litchi set survey.odt '/body/p[3]/sdt[1]' --prop text=Green
+```
+
+Use `query sdt` for Writer’s inline content controls. Set `text` for
+plain text, a combo box or a drop-down label, and `checked` for a check
+box. Date and picture controls are listed, but set them in Writer.
+Controls in headers and footers are not listed. Use `name` to rename a
+form field and `alias` to rename an inline control. Edit bound fields, locked values or complex content in Writer.
+Removing a form field removes its drawing anchor. Removing an inline
+control also removes its displayed value. A dump warns about controls
+because it cannot recreate them. Word can show the inline text but
+drops the interactive controls when saving the ODT file.
+
 ## Embedded objects in ODT
 
 Use `/body/chart[N]` for a packaged chart and `/body/ole[N]` for another

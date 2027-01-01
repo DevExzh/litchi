@@ -3,6 +3,7 @@
 //! capability report read.
 
 mod character;
+pub(super) mod controls;
 mod paragraph;
 mod styles;
 
@@ -106,6 +107,10 @@ pub enum Kind {
     Chart,
     /// A packaged object in a body frame.
     Ole,
+    /// A form control declared in the body.
+    FormField,
+    /// A Writer content control in a paragraph or heading.
+    Sdt,
     /// A tracked change in declaration order (`/revision[N]`).
     Revision,
 }
@@ -159,6 +164,8 @@ impl Kind {
             Self::Break => "break",
             Self::Chart => "chart",
             Self::Ole => "ole",
+            Self::FormField => "formfield",
+            Self::Sdt => "sdt",
         }
     }
 
@@ -249,6 +256,8 @@ impl ElementKind for Kind {
             "break" => Self::Break,
             "chart" => Self::Chart,
             "ole" => Self::Ole,
+            "formfield" => Self::FormField,
+            "sdt" => Self::Sdt,
             _ => return None,
         })
     }
@@ -294,6 +303,8 @@ impl ElementKind for Kind {
             Self::Break => "break",
             Self::Chart => "chart",
             Self::Ole => "ole",
+            Self::FormField => "formfield",
+            Self::Sdt => "sdt",
         }
     }
 
@@ -847,6 +858,7 @@ const PARAGRAPH_CHILDREN: &[Kind] = &[
     K::Frame,
     K::Tab,
     K::Break,
+    K::Sdt,
 ];
 
 const fn element(
@@ -891,6 +903,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 K::Field,
                 K::Toc,
                 K::Ruby,
+                K::FormField,
                 K::Revision,
             ],
             &["/"],
@@ -1285,6 +1298,8 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/body/ole[N]"],
             OLE,
         ),
+        controls::FORM_FIELD,
+        controls::SDT,
         ElementSpec {
             identities: &["id", "type"],
             ..element(
@@ -1300,19 +1315,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
     ],
     gaps: &[
         read_gap("group"),
-        GapSpec {
-            subject: Subject::ElementWire("formfield"),
-            code: crate::Code::UnsupportedCapability,
-            follow_up: "follow-up: ODT form controls as formfield nodes and their writes",
-            reason: "the ODT body index skips office:forms and its controls",
-        },
         read_gap("settings"),
-        GapSpec {
-            subject: Subject::ElementWire("sdt"),
-            code: crate::Code::UnsupportedPath,
-            follow_up: "none: content controls are DOCX-only",
-            reason: "OpenDocument text has no structured document tags",
-        },
         GapSpec {
             subject: Subject::ElementWire("watermark"),
             code: crate::Code::UnsupportedCapability,
@@ -1403,7 +1406,6 @@ pub(crate) const ABSENT: &[&str] = &[
     "instrText",
     "permStart",
     "ptab",
-    "sdt",
     "series",
     "theme",
 ];
@@ -1417,6 +1419,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "endnote",
     "footer",
     "footnote",
+    "formfield",
     "frame",
     "h",
     "header",
@@ -1429,6 +1432,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "r",
     "revision",
     "ruby",
+    "sdt",
     "section",
     "style",
     "tab",
@@ -1475,6 +1479,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "comment",
     "endnote",
     "footnote",
+    "formfield",
     "frame",
     "h",
     "hyperlink",
@@ -1484,6 +1489,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "p",
     "picture",
     "r",
+    "sdt",
     "section",
     "style",
     "tab",

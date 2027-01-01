@@ -32,6 +32,8 @@
 //! # }
 //! ```
 
+#[doc(hidden)]
+pub use edit::controls;
 mod edit;
 mod fields;
 mod index;
@@ -218,6 +220,8 @@ pub struct Tree {
     rebound_prefixes: std::sync::OnceLock<bool>,
     comments: std::sync::OnceLock<Box<edit::comment::Index>>,
     comment_runs: edit::comment::RunIndex,
+    controls: Vec<controls::Source>,
+    control_values: std::sync::OnceLock<Vec<controls::Control>>,
     comment_ends: Vec<(u32, Range<u32>)>,
     revisions: Option<Box<revisions::Index>>,
     story_changes: bool,

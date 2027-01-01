@@ -13,6 +13,7 @@
 
 mod cell;
 pub(super) mod comment;
+pub mod controls;
 mod defaults;
 pub(super) mod drawing;
 pub(super) mod edges;
@@ -345,6 +346,7 @@ pub(crate) struct BodyEdits {
     field_ranges: Option<Vec<Range<usize>>>,
     rubies: Option<Box<ruby::Rubies>>,
     ruby_edits: Vec<Splice>,
+    control_edits: Vec<Splice>,
     reviews: Vec<(Range<usize>, AuthoredXmlFragment)>,
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
@@ -2108,6 +2110,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.declare_list_fonts(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    splices.append(&mut edits.control_edits);
     if edits.generated.comment_extension {
         comment::bind_extension(body, &mut splices);
     }
