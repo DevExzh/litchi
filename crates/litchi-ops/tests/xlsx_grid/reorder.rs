@@ -229,7 +229,7 @@ fn whole_line_names_breaks_and_frozen_headings_follow_a_cut_like_excel() {
     assert!(part(&after, "/xl/worksheets/sheet1.xml").contains(r#"<brk id="20""#));
 
     let book = new()
-        .set("/Sheet1/A1:A5", props! {Key::wire("value")=>1})
+        .set("/Sheet1/A1", props! {Key::wire("value")=>1})
         .unwrap()
         .set("/Sheet1", props! {Key::wire("freeze")=>"A2"})
         .unwrap();
