@@ -14,7 +14,9 @@ fn reorder(
     item.index = index;
     let opts = Options::new().unsupported(Unsupported::Warn);
     let bytes = file.to_bytes().unwrap();
-    let after = file.apply_with(&item, &opts).unwrap();
+    let after = file
+        .apply_with(&item, &opts)
+        .unwrap_or_else(|e| panic!("{path}: {}", e.message()));
     assert!(after.value().changed && after.value().warnings.is_empty());
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let commit = file.batch_with([&item], &opts.mode(mode)).unwrap();
@@ -108,8 +110,20 @@ fn part(file: &File, path: &str) -> String {
 
 #[test]
 fn merges_notes_and_their_boxes_move_as_a_unit() {
-    let original = include_bytes!("../../../../test-data/ooxml/xlsx/universal-content.xlsx");
-    let book = litchi_ops::open_bytes(original.to_vec()).unwrap();
+    let book = new()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set("/Sheet1/E2:F3", props! {Key::wire("merge")=>true})
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("comment")
+                .prop(Key::wire("ref"), "H3")
+                .prop(Key::wire("text"), "note"),
+        )
+        .unwrap()
+        .file;
+    let original = book.to_bytes().unwrap();
     let after = reorder(&book, "/Sheet1/row[1]", None, Some(4));
     assert!(part(&after, "/xl/worksheets/sheet1.xml").contains(r#"mergeCell ref="E1:F2""#));
     assert!(part(&after, "/xl/comments1.xml").contains(r#"ref="H2""#));

@@ -14,10 +14,14 @@ fn utf16_hyperlinks_use_the_sheet_relationships_and_replay() {
         .unwrap()
         .to_bytes()
         .unwrap();
-    for (encoding, encode, mark) in [
-        ("UTF-16LE", u16::to_le_bytes, true),
-        ("UTF-16BE", u16::to_be_bytes, false),
-    ] {
+    for (encoding, mark) in [("UTF-16LE", true), ("UTF-16BE", false)] {
+        let encode = |u: u16| {
+            if mark {
+                u.to_le_bytes()
+            } else {
+                u.to_be_bytes()
+            }
+        };
         let mut input = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
         let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..input.len() {
