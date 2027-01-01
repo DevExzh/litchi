@@ -216,6 +216,18 @@ fn whole_line_names_breaks_and_frozen_headings_follow_a_cut_like_excel() {
     let after = reorder(&book, "/Sheet1/row[18]", Some("/Sheet1/row[7]"), None);
     assert!(part(&after, "/xl/worksheets/sheet1.xml").contains(r#"<brk id="19""#));
 
+    // So does a row inserted directly at the break.
+    let after = book
+        .add(
+            "/Sheet1",
+            NewNode::wire("row").at(litchi_ops::Placement::Position(litchi_core::Position::new(
+                19,
+            ))),
+        )
+        .unwrap()
+        .file;
+    assert!(part(&after, "/xl/worksheets/sheet1.xml").contains(r#"<brk id="20""#));
+
     let book = new()
         .set("/Sheet1/A1:A5", props! {Key::wire("value")=>1})
         .unwrap()

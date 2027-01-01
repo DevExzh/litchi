@@ -827,6 +827,9 @@ fn scan(
                             },
                             // A manual break stays above the line below it.
                             Some(order) => order.point(n + 1).checked_sub(1),
+                            None if shift.insert && !pane => {
+                                shift.point(n + 1).and_then(|d| d.checked_sub(1))
+                            },
                             None => shift.point(n),
                         }
                         .filter(|&d| d < shift.limit())
