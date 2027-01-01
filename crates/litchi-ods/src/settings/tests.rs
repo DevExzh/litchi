@@ -392,6 +392,11 @@ fn sheet_view_freezes_only_fixed_splits_and_ignores_other_views() {
         view.sheet("A & B").expect("sheet override").frozen(),
         (0, 3)
     );
+    // The view values stay in place behind a byte order mark.
+    let marked = format!("\u{feff}{xml}");
+    let marked =
+        super::View::parse(&marked, litchi_odf_common::XmlStreamLimits::default()).unwrap();
+    assert_eq!(format!("{marked:?}"), format!("{view:?}"));
 }
 
 #[test]

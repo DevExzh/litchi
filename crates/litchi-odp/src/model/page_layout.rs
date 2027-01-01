@@ -554,6 +554,7 @@ fn take_finished_target(open_target: &mut Option<(usize, usize)>, depth: usize) 
 fn mutation_sites(xml: &str, name: &str) -> Result<(Option<XmlSpan>, StylesSite)> {
     parse(xml)?;
     let mut reader = NsReader::from_str(xml);
+    let offsets = litchi_odf_common::core::private::XmlOffsets::new(xml);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
     let mut stack = Vec::<Frame>::new();
@@ -570,8 +571,7 @@ fn mutation_sites(xml: &str, name: &str) -> Result<(Option<XmlSpan>, StylesSite)
         let namespace = namespace_kind(&resolved)?;
         match event {
             Event::Start(ref element) => {
-                let end = usize::try_from(reader.buffer_position())
-                    .map_err(|_err| make_error("presentation page-layout XML position overflow"))?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = decode_name(element.local_name().as_ref(), "element")?;
                 let depth = stack.len() + 1;
@@ -586,8 +586,7 @@ fn mutation_sites(xml: &str, name: &str) -> Result<(Option<XmlSpan>, StylesSite)
                 stack.push(Frame { namespace, local });
             },
             Event::Empty(ref element) => {
-                let end = usize::try_from(reader.buffer_position())
-                    .map_err(|_err| make_error("presentation page-layout XML position overflow"))?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = decode_name(element.local_name().as_ref(), "element")?;
                 if namespace == NamespaceKind::Style
@@ -609,8 +608,7 @@ fn mutation_sites(xml: &str, name: &str) -> Result<(Option<XmlSpan>, StylesSite)
                 }
             },
             Event::End(_) => {
-                let end = usize::try_from(reader.buffer_position())
-                    .map_err(|_err| make_error("presentation page-layout XML position overflow"))?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let depth = stack.len();
                 let frame = stack
@@ -952,6 +950,12 @@ mod tests {
         assert!(!replaced.contains("style:display-name=\"First\""));
         assert_eq!(remove_xml(&replaced, "layout1").unwrap(), original);
         assert_eq!(remove_xml(&original, "missing").unwrap(), original);
+
+        // A leading byte order mark does not move the edited range.
+        let marked = set_xml(&format!("\u{feff}{inserted}"), &layout).unwrap();
+        assert_eq!(marked, format!("\u{feff}{replaced}"));
+        let removed = remove_xml(&marked, "layout1").unwrap();
+        assert_eq!(removed, format!("\u{feff}{original}"));
     }
 
     #[test]
