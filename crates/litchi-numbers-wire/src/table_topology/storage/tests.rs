@@ -64,3 +64,39 @@ fn perpendicular_runs_split_and_shorten() {
     assert_eq!(shortened, expected);
     assert_eq!(stroke_runs(&layer, 5, AxisEdit::Insert(4)).unwrap(), None);
 }
+
+#[test]
+fn intervals_cover_exactly_the_permuted_indices() {
+    for from in 0..7 {
+        for to in 0..7 {
+            for swap in [false, true] {
+                let order = super::Reorder { from, to, swap };
+                for lo in 0..7 {
+                    for hi in lo..7 {
+                        let mut indices = (lo..=hi).map(|i| order.apply(i)).collect::<Vec<_>>();
+                        indices.sort_unstable();
+                        let contiguous = indices.windows(2).all(|pair| pair[0] + 1 == pair[1]);
+                        assert_eq!(
+                            order.interval(lo, hi),
+                            contiguous.then(|| (indices[0], *indices.last().unwrap())),
+                            "{order:?} {lo}..={hi}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_a_border_splits_the_run_and_retains_its_fields() {
+    let mut layer = run(1, 3);
+    layer.extend(run(5, 1));
+    let edit = AxisEdit::Reorder(super::Reorder {
+        from: 2,
+        to: 6,
+        swap: false,
+    });
+    let moved = stroke_runs(&layer, 7, edit).unwrap().unwrap();
+    assert_eq!(moved, [run(1, 1), run(2, 1), run(4, 1), run(6, 1)].concat());
+}

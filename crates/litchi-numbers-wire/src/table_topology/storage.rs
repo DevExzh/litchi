@@ -13,6 +13,9 @@ use super::wire::{
 };
 use super::{Error, Result, reserve};
 
+mod reorder;
+pub use reorder::Reorder;
+
 /// Rows one native header bucket covers.
 pub const HEADER_BUCKET_ROWS: u64 = 65_536;
 /// The "no cell" marker of a cell-offset table.
@@ -26,6 +29,8 @@ pub enum AxisEdit {
     Insert(u32),
     /// The row or column at `index` is removed.
     Remove(u32),
+    /// Move or exchange two physical positions.
+    Reorder(Reorder),
 }
 
 impl AxisEdit {
@@ -39,6 +44,7 @@ impl AxisEdit {
             Self::Remove(index) if value == index => None,
             Self::Remove(index) if value > index => Some(value - 1),
             Self::Remove(_) => Some(value),
+            Self::Reorder(order) => Some(order.apply(value)),
         })
     }
 }
@@ -112,7 +118,7 @@ pub fn tile_rows(tile: &[u8], key: u32, size: u32, edit: AxisEdit) -> Result<Opt
             Ok(None)
         })?;
     }
-    Ok(Some(output))
+    reorder::ordered(output, 5, edit).map(Some)
 }
 
 /// Splice one cell-offset table (`2` bytes per column) for a column edit.
@@ -134,6 +140,7 @@ fn splice_offsets(offsets: &[u8], columns: u32, edit: AxisEdit) -> Result<Option
         return Err(Error::Unsupported);
     }
     match edit {
+        AxisEdit::Reorder(_) => return Err(Error::Invalid),
         AxisEdit::Insert(index) => {
             let index = usize::try_from(index).map_err(|_error| Error::Invalid)?;
             if index >= entries {
@@ -292,6 +299,14 @@ fn remove_slot(
     if spare {
         cells.push(None);
     }
+    encode_slots(storage, cells, unit)
+}
+
+fn encode_slots(
+    storage: &[u8],
+    cells: Vec<Option<(usize, usize)>>,
+    unit: usize,
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut new_storage = Vec::new();
     reserve(&mut new_storage, storage.len())?;
     let mut new_offsets = Vec::new();
@@ -353,6 +368,9 @@ pub fn pre_bnc_remove_column(
 }
 
 fn row_columns(row: &[u8], columns: u32, edit: AxisEdit) -> Result<Option<Vec<u8>>> {
+    if let AxisEdit::Reorder(order) = edit {
+        return order.columns(row, columns);
+    }
     let columns_usize = usize::try_from(columns).map_err(|_error| Error::Invalid)?;
     if let AxisEdit::Remove(index) = edit {
         let column = usize::try_from(index).map_err(|_error| Error::Invalid)?;
@@ -568,7 +586,10 @@ pub fn header_bucket(
         })?;
         bytes_field(2, &header).map(Some)
     })?;
-    Ok(changed.then_some(output))
+    if !changed {
+        return Ok(None);
+    }
+    reorder::ordered(output, 2, edit).map(Some)
 }
 
 /// Whether a `TST.HeaderStorageBucket.Header` holds only its index, a zero
@@ -685,6 +706,7 @@ impl UidAxis {
 
     fn apply(&mut self, edit: AxisEdit) -> Result<()> {
         match edit {
+            AxisEdit::Reorder(order) => order.uids(self)?,
             AxisEdit::Insert(index) => {
                 // A fresh identity above every existing one keeps the list
                 // sorted, as the host editor allocates it.
@@ -856,6 +878,7 @@ fn stroke_runs(layer: &[u8], length: u32, edit: AxisEdit) -> Result<Option<Vec<u
             })
         };
         let replacement = match edit {
+            AxisEdit::Reorder(order) => order.stroke(field.payload, start, end)?,
             AxisEdit::Insert(index) if index <= start => Some(bytes_field(
                 2,
                 &patch(field.payload, start + 1, run_length)?,
@@ -891,7 +914,10 @@ fn stroke_runs(layer: &[u8], length: u32, edit: AxisEdit) -> Result<Option<Vec<u
     if changed && runs == 0 {
         return Err(Error::Unsupported);
     }
-    Ok(changed.then_some(output))
+    if !changed {
+        return Ok(None);
+    }
+    reorder::ordered(output, 2, edit).map(Some)
 }
 
 /// The stroke-sidecar rewrite of one axis edit: the sidecar's new payload
@@ -921,6 +947,7 @@ pub fn strokes<'p>(
         return Err(Error::Unsupported);
     }
     let (rows_after, columns_after) = match (row_axis, edit) {
+        (_, AxisEdit::Reorder(_)) => (rows, columns),
         (true, AxisEdit::Insert(_)) => (rows + 1, columns),
         (true, AxisEdit::Remove(_)) => (rows - 1, columns),
         (false, AxisEdit::Insert(_)) => (rows, columns + 1),
