@@ -242,3 +242,26 @@ fn replacement_and_formatting_keep_the_impress_outline() {
         props.reverse();
     }
 }
+
+#[test]
+fn replacement_accepts_an_indented_flat_list() {
+    // Impress indents the list elements of flat presentations.
+    let raw = source()
+        .replace("<text:list", "\n  <text:list")
+        .replace("</text:list", "\n  </text:list")
+        .replace("<text:p>", "\n    <text:p>");
+    for file in presentations(&raw) {
+        for (text, expected) in [
+            ("First\nTop", &[0, 1][..]),
+            (
+                "First\nTop\nSub\nBack\nOne\nTwo\nThree",
+                &[0, 1, 2, 1, 1, 1, 1],
+            ),
+        ] {
+            let after = exercise(&file, &[replace(BOX, text)]);
+            let (lines, found): (Vec<_>, Vec<_>) = levels(&after, 0).into_iter().unzip();
+            assert_eq!(lines.join("\n"), text);
+            assert_eq!(found, expected);
+        }
+    }
+}
