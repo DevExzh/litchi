@@ -144,7 +144,7 @@ const PICTURE_PROPS: &[PropSpec] = &[
     add_only("src", ValueType::Text),
 ];
 
-const FRAME_PROPS: &[PropSpec] = &[
+static FRAME_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     writable("x", POSITION),
     writable("y", POSITION),
@@ -154,7 +154,7 @@ const FRAME_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
-const AUDIO_PROPS: &[PropSpec] = &[
+static AUDIO_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     writable("x", POSITION),
     writable("y", POSITION),

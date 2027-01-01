@@ -163,13 +163,27 @@ fn audio_moves_without_resizing_or_moving_its_neighbor() {
         if order {
             props = props.with(Key::wire("x"), "10pt");
         }
-        props = props.with(Key::wire("width"), "30pt");
+        let spelling = if order { "Width" } else { "width" };
+        props = props.with(Key::wire(spelling), "30pt");
         if !order {
             props = props.with(Key::wire("x"), "10pt");
         }
-        let error = source.set(path, props).unwrap_err();
+        let error = source.set(path, &props).unwrap_err();
         assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
-        assert_eq!(error.property_wire(), Some("width"));
+        assert_eq!(error.property_wire(), Some(spelling));
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            use litchi_ops::batch::{Options, Unsupported};
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let commit = source.batch_with([&item], &options).unwrap();
+            let ItemResult::Applied(applied) = &commit.value()[0] else {
+                panic!("the valid position should apply");
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(spelling));
+            assert_eq!(frame(commit.file(), path)[0], "10pt");
+        }
         assert_eq!(source.to_bytes().unwrap(), expected);
     }
 }

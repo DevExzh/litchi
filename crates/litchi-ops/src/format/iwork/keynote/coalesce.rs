@@ -31,7 +31,7 @@ fn coalescible(kind: &str, key: &str) -> bool {
         (kind, key),
         ("slide", "hidden") | ("placeholder" | "notes" | "shape" | "paragraph", "text")
     ) || (super::write::frame::supported(kind, key)
-        && !matches!((kind, key), ("audio", "width" | "height" | "rotation")))
+        && (kind != "audio" || matches!(key, "x" | "y")))
 }
 
 /// The tree item a set of `props` on `target` stages, when a run can stage

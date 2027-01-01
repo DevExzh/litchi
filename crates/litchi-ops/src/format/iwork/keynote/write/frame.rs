@@ -79,8 +79,14 @@ pub(super) fn frame_of(node: &Node<'_>) -> Option<Geometry> {
     Some(geometry)
 }
 
+fn canonical(key: &str) -> Option<&'static str> {
+    ["x", "y", "width", "height", "rotation"]
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case(key))
+}
+
 pub(in crate::format::iwork::keynote) fn supported(kind: &str, key: &str) -> bool {
-    matches!(key, "x" | "y" | "width" | "height" | "rotation")
+    canonical(key).is_some()
         && matches!(
             kind,
             "placeholder"
@@ -96,7 +102,7 @@ pub(in crate::format::iwork::keynote) fn supported(kind: &str, key: &str) -> boo
 }
 
 pub(super) fn updated(mut frame: Geometry, key: &str, value: &PropValue<'_>) -> Result<Geometry> {
-    match key {
+    match canonical(key).unwrap_or_default() {
         "x" => frame.x = points(value, "x", false)?,
         "y" => frame.y = points(value, "y", false)?,
         "width" => frame.width = points(value, "width", frame.width != 0.0)?,
@@ -173,7 +179,7 @@ impl super::Pending {
             .frames
             .get(&(slide, drawable))
             .map_or(original, |(frame, _)| *frame);
-        let next = updated(current, key, value)?;
+        let next = updated(current, key, value).map_err(|error| error.with_property_wire(key))?;
         if next == current || (!legacy && same(next, current)) {
             return Ok(false);
         }
@@ -182,7 +188,7 @@ impl super::Pending {
                 "unlock the object in Keynote before changing its frame",
             ));
         }
-        if item.type_name() == "audio" && !matches!(key, "x" | "y") {
+        if item.type_name() == "audio" && !matches!(canonical(key), Some("x" | "y")) {
             return Err(unsupported(
                 "audio controls have no visible frame to resize or rotate, use x or y to move them",
             ));
