@@ -233,6 +233,22 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Odt, mode: Mode, out: &mut W) -> Resu
             for block in blocks(body) {
                 writeln!(out, "[{}] {}", block.path, block_text(block.node)?).map_err(sink)?;
             }
+            let changes = doc.revisions()?;
+            if let Some(problem) = doc.revision_warning() {
+                writeln!(out, "⚠ {}", problem.message()).map_err(sink)?;
+            }
+            for (i, change) in changes.iter().enumerate() {
+                writeln!(
+                    out,
+                    "[/revision[{}]] {} {} {} {}",
+                    i + 1,
+                    super::revision::property(change, 0).unwrap_or_default(),
+                    change.author.as_deref().unwrap_or_default(),
+                    change.date.as_deref().unwrap_or_default(),
+                    change.content
+                )
+                .map_err(sink)?;
+            }
         },
         Mode::Outline => {
             let stats = stats(body)?;
