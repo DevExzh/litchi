@@ -579,6 +579,30 @@ fn validate_slide_elements(
     Ok(())
 }
 
+/// Delete a validated subset in document order, preserving inter-entry trivia.
+pub(super) fn remove_slide_bindings(
+    xml: &[u8],
+    slides: &[Slide],
+    selected: &[bool],
+) -> Result<Vec<u8>> {
+    let entries = slide_id_elements(xml, false, None)?;
+    let bindings: Vec<_> = slides
+        .iter()
+        .map(|s| (s.id, s.relationship_id.as_str()))
+        .collect();
+    validate_slide_elements(&entries, &bindings, None)?;
+    let mut updated = Vec::with_capacity(xml.len());
+    let mut start = 0;
+    for (entry, &delete) in entries.iter().zip(selected) {
+        if delete {
+            updated.extend_from_slice(span_bytes(xml, start..entry.span.start)?);
+            start = entry.span.end;
+        }
+    }
+    updated.extend_from_slice(span_bytes(xml, start..xml.len())?);
+    Ok(updated)
+}
+
 pub(crate) fn remove_slide(xml: &[u8], current: &[Slide], id: u32) -> Result<Vec<u8>> {
     remove_slide_binding(
         xml,

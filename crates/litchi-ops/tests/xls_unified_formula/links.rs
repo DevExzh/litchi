@@ -258,7 +258,7 @@ fn shifting_inputs_keeps_future_functions_and_name_bindings() {
 #[test]
 fn unsupported_functions_do_not_suggest_a_different_reference() {
     let source = fixture(None, 0.0, false);
-    for formula in ["SEQUENCE(3)", "LET(x,1,x+1)", "UnknownRate+1"] {
+    for formula in ["SEQUENCE(3)", "LET(x,1,x+1)"] {
         let error = set(&source, formula).unwrap_err();
         assert_eq!(error.property_wire(), Some("FoRmUlA"));
         assert_ne!(
@@ -472,4 +472,96 @@ fn projected_bahttext_keeps_its_add_in_operand() {
     assert!(reader.defined_name_records().is_empty());
     let stored = reader.xls_worksheet(0).unwrap().get_cell(0, 0).unwrap();
     assert_eq!(stored.formula_bytes().unwrap()[0], 0x39);
+}
+
+#[test]
+fn missing_names_keep_their_spelling_and_ordinal_until_defined() {
+    use litchi_ops::{BatchItem, Props};
+    for source in [create(FileFormat::Xls).unwrap(), fixture(None, 0.0, false)] {
+        let before = source.to_bytes().unwrap();
+        let path = "/sheet[1]/B8";
+        let formula = "IFERROR(FutureTax+税率+futuretax,0)";
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::new().with(Key::wire("FoRmUlA"), formula));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let step = source.batch([item.clone()], mode).unwrap();
+            let bytes = step.file().to_bytes().unwrap();
+            let changed = open_bytes(bytes.clone()).unwrap();
+            let rendered = property(&changed, path, "formula").unwrap();
+            assert_eq!(rendered, "IFERROR(FutureTax+税率+FutureTax,0)");
+            let same = changed
+                .set(path, props! {Key::wire("formula")=>rendered.as_str()})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(&bytes)).unwrap();
+            let names = reader.defined_names();
+            let last = &names[names.len() - 2..];
+            assert_eq!(last[0].name, "FutureTax");
+            assert_eq!(last[1].name, "税率");
+            assert!(
+                last.iter()
+                    .all(|n| !n.hidden && n.formula_tokens.is_empty())
+            );
+            let dump = changed.dump().unwrap();
+            let copy = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(
+                property(copy.file(), path, "formula"),
+                Some(rendered.clone())
+            );
+            let defined = changed
+                .set("/namedrange[FutureTax]", props! {Key::wire("ref")=>"4"})
+                .unwrap();
+            assert_eq!(property(&defined, path, "formula"), Some(rendered));
+            assert_eq!(
+                step.patch()
+                    .inverse()
+                    .apply(&changed)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+    }
+}
+
+#[test]
+fn implicit_declarations_cannot_silently_drop_a_name_comment() {
+    let book = set(&fixture(None, 0.0, false), "FutureTax+1").unwrap();
+    let annotated = book
+        .set(
+            "/namedrange[FutureTax]",
+            props! {Key::wire("comment")=>"awaiting a definition"},
+        )
+        .unwrap();
+    let dump = annotated.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("defined names"))
+    );
+}
+
+#[test]
+fn defining_a_name_later_completes_the_formula_that_uses_it() {
+    let source = set(&fixture(None, 0.0, false), "FutureTax*2").unwrap();
+    let name = |name: &str| {
+        litchi_ops::NewNode::wire("definedname")
+            .prop(Key::wire("name"), name.to_owned())
+            .prop(Key::wire("ref"), "Data!$A$2")
+    };
+    let added = source.add("/", name("FUTURETAX")).unwrap();
+    let file = added.file;
+    let path = added.path.to_string();
+    assert_eq!(property(&file, &path, "name").as_deref(), Some("FUTURETAX"));
+    assert_eq!(
+        property(&file, "/Sum/A1", "formula").as_deref(),
+        Some("FUTURETAX*2")
+    );
+    // Now that the name has a definition, a second one is a duplicate.
+    assert!(file.add("/", name("FutureTax")).is_err());
 }

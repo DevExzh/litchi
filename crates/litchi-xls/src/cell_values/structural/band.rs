@@ -10,6 +10,7 @@ mod features;
 mod lines;
 mod lists;
 mod objects;
+mod panes;
 mod results;
 mod rule;
 mod shared;

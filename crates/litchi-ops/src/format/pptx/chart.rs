@@ -112,17 +112,28 @@ enum SetTarget {
 }
 
 impl super::node::Node<'_> {
+    pub(crate) fn chart_xml(&self) -> Result<Option<Vec<u8>>> {
+        let Item::Tree(tree) = self.item() else {
+            return Ok(None);
+        };
+        let Some(slide) = tree.container.slide() else {
+            return Ok(None);
+        };
+        let Some(payload) = litchi_pptx::shape::raw::payload(tree.handle.view())
+            .map_err(crate::extract::damaged)?
+        else {
+            return Ok(None);
+        };
+        let id = payload.relationship_id().map_err(crate::extract::damaged)?;
+        self.file().slide_chart_xml(slide as usize, &id)
+    }
+
     pub(crate) fn dump_chart(&self) -> Option<shared::dump::Embedded> {
         let Item::Tree(tree) = self.item() else {
             return None;
         };
         let view = tree.handle.view();
-        let payload = litchi_pptx::shape::raw::payload(view).ok()??;
-        let id = payload.relationship_id().ok()?;
-        let xml = self
-            .file()
-            .slide_chart_xml(tree.container.slide()? as usize, &id)
-            .ok()??;
+        let xml = self.chart_xml().ok()??;
         let frame = view.common().bounds()?;
         let mut props = Props::new();
         for (key, n) in [
@@ -367,6 +378,15 @@ impl Pptx {
                 },
                 _ => None,
             };
+            if tree.handle.scene().is_rewritten()
+                && litchi_drawingml::chart::chartex::is_chartex(&edited.xml)
+                && let Some(part) = super::eager_slide_part(self, &base, slide as usize)?
+                && let Some(payload) = litchi_pptx::shape::raw::payload(tree.handle.view())
+                    .map_err(crate::extract::damaged)?
+            {
+                let id = payload.relationship_id().map_err(crate::extract::damaged)?;
+                shared::defaults::preview(part.part.blob(), &id, litchi_core::FileFormat::Pptx);
+            }
             native.set_chart(slide as usize, position, edited.xml, workbook)?;
         }
         let (target, patch) = native.commit()?.into_parts();

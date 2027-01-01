@@ -164,15 +164,28 @@ impl Edit {
 
 /// Fenwick tree of remaining direct shapes. The requested ordinal is in
 /// the current slide, but every splice needs an original scene position.
-struct Remaining(Vec<usize>);
+pub(super) struct Remaining(Vec<usize>);
 
 impl Remaining {
-    fn new(len: usize) -> Self {
+    pub(super) fn new(len: usize) -> Self {
         // Initially each interval contains all its positions.
         Self((0..=len).map(|i| i & i.wrapping_neg()).collect())
     }
 
-    fn remove(&mut self, mut ordinal: usize) -> Option<usize> {
+    pub(super) fn rank(&self, mut before: usize) -> usize {
+        let mut rank = 0;
+        while before > 0 {
+            rank += self.0[before];
+            before &= before - 1;
+        }
+        rank
+    }
+
+    pub(super) fn contains(&self, index: usize) -> bool {
+        self.rank(index + 1) != self.rank(index)
+    }
+
+    pub(super) fn get(&self, mut ordinal: usize) -> Option<usize> {
         let mut start = 0;
         let mut step = self.0.len().next_power_of_two();
         while step != 0 {
@@ -184,8 +197,12 @@ impl Remaining {
             }
             step >>= 1;
         }
+        (start + 1 < self.0.len()).then_some(start)
+    }
+
+    pub(super) fn remove(&mut self, ordinal: usize) -> Option<usize> {
+        let start = self.get(ordinal)?;
         let mut i = start + 1;
-        self.0.get(i)?;
         while i < self.0.len() {
             self.0[i] -= 1;
             i += i & i.wrapping_neg();

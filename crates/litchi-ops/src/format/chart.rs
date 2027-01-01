@@ -2290,6 +2290,9 @@ pub(crate) struct ChartEdit {
     pub(crate) series_names: Vec<(u32, Option<String>)>,
     pub(crate) series_values: Vec<(u32, Vec<f64>)>,
     pub(crate) series_colors: Vec<(u32, Option<Argb>)>,
+    /// Chart-level series assignments. A set bit marks the combined
+    /// `seriesN` spelling for names and values. Absent for series nodes.
+    pub(crate) numbered_inputs: Option<u32>,
     pub(crate) axis_titles: Vec<(u32, Option<String>)>,
     /// `(axis id, minimum, maximum)`: the complete new range.
     pub(crate) axis_ranges: Vec<(u32, Option<f64>, Option<f64>)>,
@@ -2593,6 +2596,7 @@ impl ChartEdit {
         field: SeriesField,
         text: Option<String>,
     ) -> Result<()> {
+        self.numbered_inputs.get_or_insert(0);
         let property = dotted_key(number, field);
         let index = summary
             .series
@@ -2909,6 +2913,12 @@ impl ChartEdit {
         let reason = self.rebuild_format.map(admission::property);
         let original = &parsed.spec;
         let foreign = !authored && original.variant().kind.is_extended();
+        let new_title = self.title.clone().flatten().filter(|_| foreign);
+        let header = if foreign {
+            self.header(xml, original)?
+        } else {
+            None
+        };
         let refused_key = foreign.then(|| self.rebuild_key(original)).flatten();
         let mut spec = self.rebuild.unwrap_or_else(|| parsed.spec.clone());
         if let Some(title) = self.title {
@@ -2975,10 +2985,25 @@ impl ChartEdit {
             {
                 return Err(admission::invalid_spec(error, &self.requested));
             }
-            admission::check(&spec, &self.requested)?;
+            // The header is already patched. Its title can take a font too.
+            match new_title {
+                Some(title) => {
+                    admission::check(&spec.clone().with_title(title), &self.requested)?;
+                },
+                None => admission::check(&spec, &self.requested)?,
+            }
             admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
-            return extended::patch(xml, original, &spec, refused_key, reason, self.formatting);
+            let source = header.as_ref().map_or(xml, |edited| edited.xml.as_slice());
+            return Ok(extended::patch(
+                source,
+                original,
+                &spec,
+                refused_key,
+                reason,
+                self.formatting,
+            )?
+            .or(header));
         }
         if !self.requested.is_empty() {
             admission::validate(&spec, &self.requested)?;
