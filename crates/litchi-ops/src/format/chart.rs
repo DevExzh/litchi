@@ -2913,6 +2913,7 @@ impl ChartEdit {
         let reason = self.rebuild_format.map(admission::property);
         let original = &parsed.spec;
         let foreign = !authored && original.variant().kind.is_extended();
+        let new_title = self.title.clone().flatten().filter(|_| foreign);
         let header = if foreign {
             self.header(xml, original)?
         } else {
@@ -2984,7 +2985,13 @@ impl ChartEdit {
             {
                 return Err(admission::invalid_spec(error, &self.requested));
             }
-            admission::check(&spec, &self.requested)?;
+            // The header is already patched. Its title can take a font too.
+            match new_title {
+                Some(title) => {
+                    admission::check(&spec.clone().with_title(title), &self.requested)?;
+                },
+                None => admission::check(&spec, &self.requested)?,
+            }
             admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
             let source = header.as_ref().map_or(xml, |edited| edited.xml.as_slice());

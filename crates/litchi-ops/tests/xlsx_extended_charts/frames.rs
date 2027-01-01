@@ -153,6 +153,16 @@ fn picture_after_a_chart_is_not_the_fallback() {
         let after = xml.find("</m:Fallback>").unwrap();
         format!("{}{}{}", &xml[..before], &xml[start..end], &xml[after..])
     });
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_markdown::ToMarkdown;
+        let alone = source::alter(&file, "/word/document.xml", |xml| {
+            xml.replace("<w:t>Before</w:t>", "")
+                .replace("<w:t>After</w:t>", "")
+        });
+        let text = alone.to_markdown().unwrap();
+        assert_eq!(text.matches("](<data:image/").count(), 2, "{text}");
+    }
     let picture = "/body/p[1]/picture[1]";
     let changed = file
         .set(picture, Props::from_wire([("width", "4cm")]))
@@ -174,12 +184,55 @@ fn picture_after_a_chart_is_not_the_fallback() {
     );
 }
 
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_shows_the_picture_of_each_slide_chart() {
+    let text = slides()
+        .export_markdown(&Default::default(), &Default::default())
+        .unwrap()
+        .text;
+    let (_, charts) = text.split_once("WATERFALL").unwrap();
+    let (waterfall, sunburst) = charts.split_once("SUNBURST").unwrap();
+    for slide in [waterfall, sunburst] {
+        assert_eq!(slide.matches("](<data:image/png").count(), 1);
+    }
+}
+
+#[test]
+fn dump_names_the_totals_and_levels_it_cannot_add() {
+    let file = slides();
+    let dump = file.dump().unwrap();
+    for (slide, loss) in [(7, "waterfall subtotals"), (8, "parent categories")] {
+        let named = dump
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains(&format!("/slide[{slide}] ")))
+            .filter(|w| w.message().contains(loss))
+            .count();
+        assert_eq!(named, 1, "{loss}");
+    }
+}
+
+#[test]
+fn an_automatic_title_takes_its_text_and_font_together() {
+    let path = "/slide[7]/chart[1]";
+    let file = slides()
+        .set(
+            path,
+            Props::from_wire([("title.size", "20"), ("title", "Flow")]),
+        )
+        .unwrap();
+    assert_eq!(value(&file, path, "title"), "Flow");
+    assert_eq!(value(&file, path, "title.size"), "20pt");
+}
+
 #[test]
 fn removing_a_shared_choice_leaves_sibling_content_alone() {
     let shared = source::alter(&word(), "/word/document.xml", |s| {
         s.replace("</m:Choice>", "<w:t>More</w:t></m:Choice>")
     });
-    assert!(shared.remove("/body/p[1]/chart[1]").is_err());
+    let error = shared.remove("/body/p[1]/chart[1]").unwrap_err();
+    assert_ne!(error.code(), Code::CorruptFile);
 }
 
 #[test]

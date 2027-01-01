@@ -58,6 +58,56 @@ pub(super) fn value(spec: &Spec, field: Field) -> Option<Value<'static>> {
     })
 }
 
+/// Name what a rebuilt chart shows differently, beyond its styling.
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(super) fn losses(
+    source: &super::Summary,
+    rebuilt: &super::Summary,
+    xml: &[u8],
+    lost: &mut String,
+) {
+    let (Some(old), Some(new)) = (source.spec(), rebuilt.spec()) else {
+        return;
+    };
+    let header = &xml[..memchr::memmem::find(xml, b"plotArea").unwrap_or(0)];
+    if old.title().is_none() && memchr::memmem::find(header, b":title").is_some() {
+        lost.push_str(", automatic title");
+    }
+    let totals = |spec: &Spec| {
+        let mut points = spec.appearance().subtotals.clone().unwrap_or_default();
+        points.sort_unstable();
+        points.dedup();
+        points
+    };
+    if totals(old) != totals(new) {
+        lost.push_str(", waterfall subtotals");
+    }
+    let (a, b) = (old.appearance(), new.appearance());
+    if a.bins != b.bins {
+        lost.push_str(", histogram bins");
+    }
+    if a.quartile_method != b.quartile_method {
+        lost.push_str(", the quartile method");
+    }
+    if a.parent_labels != b.parent_labels {
+        lost.push_str(", parent label positions");
+    }
+    // Each further level groups the labels of the one before it.
+    let mut rest = xml;
+    while let Some(at) = memchr::memmem::find(rest, b"strDim ") {
+        rest = &rest[at + 1..];
+        let end = memchr::memmem::find(rest, b"strDim>").unwrap_or(rest.len());
+        if memchr::memmem::find_iter(&rest[..end], b"lvl ptCount")
+            .nth(1)
+            .is_some()
+        {
+            lost.push_str(", parent categories");
+            break;
+        }
+        rest = &rest[end..];
+    }
+}
+
 pub(super) fn merge(spec: &mut Spec, format: Formatting) {
     fn area(old: &mut Area, change: Area) {
         if change.fill.is_some() {

@@ -1959,9 +1959,12 @@ impl Edit {
                 let mut range = span.drawing.clone();
                 if span.chart.is_extended() && crate::chart::inline::has_alternate_chart(&before) {
                     let raw = located.start + range.start..located.start + range.end;
-                    let block = litchi_drawingml::chart::chartex::frame::removal(self.projected.xml_bytes(), raw)
-                        .filter(|block| block.start >= located.start && block.end <= located.end)
-                        .ok_or_else(|| invalid("the chart shares a compatibility branch. Separate its drawings in Word before removal"))?;
+                    let block = litchi_drawingml::chart::chartex::frame::removal(
+                        self.projected.xml_bytes(),
+                        raw,
+                    )
+                    .filter(|block| block.start >= located.start && block.end <= located.end)
+                    .ok_or_else(|| refusal(Refusal::DrawingAlternateContent))?;
                     range = block.start - located.start..block.end - located.start;
                 }
                 let range = span.sole_run.clone().unwrap_or(range);
