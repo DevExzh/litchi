@@ -14,7 +14,7 @@
 //!   so one refused line does not end the replay;
 //! - `tests/officecli_corpus/officecli` comes first on `PATH` as `officecli`:
 //!   it translates the call (resident `open`/`close` become no-ops, `batch`
-//!   reads stdin, a bare slide gets a layout), passes
+//!   reads stdin), passes
 //!   `--unsupported warn` to `set`, `add` and `batch` as OfficeCLI applies
 //!   the supported properties by default, runs `litchi` and
 //!   records the call; a call that skipped properties is `warned`, and one
@@ -369,7 +369,6 @@ struct Record {
     argv: Vec<String>,
     status: String,
     stderr: String,
-    translated: Option<String>,
 }
 
 fn records(log: &Path) -> Vec<Record> {
@@ -401,7 +400,6 @@ fn records(log: &Path) -> Vec<Record> {
                 // A missing status means litchi never returned.
                 status: read("status").unwrap_or_else(|| "lost".to_owned()),
                 stderr: read("stderr").unwrap_or_default(),
-                translated: read("translated"),
             }
         })
         .collect()
@@ -570,12 +568,7 @@ impl Record {
         let (result, detail) = if status == "skip" {
             ("skip".to_owned(), String::new())
         } else if status == "0" {
-            let detail = self
-                .translated
-                .as_deref()
-                .map(|id| format!("translated:{}", id.trim()))
-                .unwrap_or_default();
-            ("ok".to_owned(), detail)
+            ("ok".to_owned(), String::new())
         } else if self.stderr.contains("panicked at") {
             ("panic".to_owned(), String::new())
         } else if status == "9" && warned(&self.stderr) {
@@ -639,7 +632,7 @@ const HEADER: &str = "\
 # result (ok, skip, usage, warned, error code),
 # detail (property, the skipped properties of a warned call,
 # `<property>;skipped:<properties>` for a call that failed after skipping,
-# offending argument or translated:<delta>), last path step.
+# or offending argument), last path step.
 # Skipped properties are listed in full, in report order; a run of names
 # sharing a first dotted segment is written `<head>.{<rest>,...}`.
 ";
