@@ -2,7 +2,7 @@
 use std::fmt::Write as _;
 
 use super::{BoundedXml, Escaped, Node, Spec};
-use crate::chart::authoring::{Line, line_xml};
+use crate::chart::authoring::{Kind, Line, line_xml};
 use crate::chart::edit::formatting::Font;
 use crate::color::Rgb;
 use crate::text::TextSize;
@@ -91,7 +91,10 @@ pub(super) fn end_axis(xml: &mut BoundedXml, spec: &Spec, numeric: bool) {
         if text.axis != Font::default() {
             xml.push_str("<cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr");
             properties(xml, &text.axis);
-            xml.push_str("</a:defRPr></a:pPr></a:p></cx:txPr>");
+            // Office takes the tick label font from the end of the paragraph.
+            xml.push_str("</a:defRPr></a:pPr><a:endParaRPr");
+            properties(xml, &text.axis);
+            xml.push_str("</a:endParaRPr></a:p></cx:txPr>");
         }
     }
     xml.push_str("</cx:axis>");
@@ -117,7 +120,7 @@ fn font(parent: &Node) -> Option<Font> {
                 .peekable();
             let empty = text.peek().is_none() && parent.name != "title";
             text.map(move |r| r.drawing_child("rPr").or(defaults))
-                .chain(empty.then_some(defaults))
+                .chain(empty.then(|| p.drawing_child("endParaRPr").or(defaults)))
                 .map(move |run| run.map(|r| run_font(r, defaults)))
         });
     let mut font = runs.next()??;
@@ -174,19 +177,49 @@ pub(super) fn read(spec: &mut Spec, chart: &Node, plot: &Node) {
             spec.extended_text_mut().title = font;
         }
     }
+    for axis in plot.all("axis") {
+        let Some(title) = axis.child("title") else {
+            continue;
+        };
+        let tx = title.child("tx");
+        let linked = tx
+            .and_then(|n| n.child("txData"))
+            .and_then(|n| n.child("f"))
+            .is_some();
+        let body = tx
+            .and_then(|n| n.child("rich"))
+            .or_else(|| title.child("txPr"));
+        let mut runs = body
+            .into_iter()
+            .flat_map(|body| &body.children)
+            .filter(|p| p.drawing && p.name == "p")
+            .flat_map(|p| &p.children)
+            .filter(|n| n.drawing && matches!(n.name.as_str(), "r" | "fld"));
+        let first = runs.next();
+        if linked && first.is_none() {
+            spec.extended_settings_mut().linked_axis_without_run = true;
+        }
+        if linked || first.is_some_and(|n| n.name == "fld") || runs.next().is_some() {
+            let value = usize::from(axis.child("valScaling").is_some());
+            spec.extended_settings_mut().fixed_titles[value] = true;
+        }
+    }
     let mut axes = plot.all("axis");
     if let Some(first) = axes.next().and_then(font)
         && axes.all(|a| font(a).as_ref() == Some(&first))
     {
         spec.extended_text_mut().axis = first;
     }
-    if let Some(code) = plot
+    let pareto = spec.variant().kind == Kind::Pareto;
+    if let Some(fmt) = plot
         .all("axis")
-        .find(|a| a.child("valScaling").is_some() && a.child("units").is_none())
+        .find(|a| a.child("valScaling").is_some() && !(pareto && a.child("units").is_some()))
         .and_then(|a| a.child("numFmt"))
-        .and_then(|n| n.attribute("formatCode"))
+        && let Some(code) = fmt.attribute("formatCode")
     {
-        spec.extended_text_mut().number_format = Some(code.to_owned());
+        let settings = spec.extended_settings_mut();
+        settings.text.number_format = Some(code.to_owned());
+        settings.linked_number_format = matches!(fmt.attribute("sourceLinked"), Some("1" | "true"));
     }
 }
 

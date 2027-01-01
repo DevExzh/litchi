@@ -246,6 +246,18 @@ impl<'a> Parser<'a> {
         ) || Self::character_border_style(control).is_some()
     }
 
+    // A font or insertion mark can precede the deletion in the same group.
+    fn deleted_math_fragment(&self) -> bool {
+        for token in self.tokens.iter().skip(self.pos + 1) {
+            match token {
+                Token::Control(ControlWord::Deleted(true)) => return true,
+                Token::Control(c) if Self::math_character_control(c) => {},
+                _ => break,
+            }
+        }
+        false
+    }
+
     /// Parse a math run group (`\mr`); `self.pos` is at its opening brace.
     ///
     /// Character formatting controls inside the run are passive and skipped;
@@ -257,6 +269,7 @@ impl<'a> Parser<'a> {
         let mut letters = Vec::new();
         let mut deleted =
             self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
+        let mut removed = false;
         let mut text = String::new();
         let mut font = self.current_state()?.formatting.font_ref;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
@@ -268,6 +281,10 @@ impl<'a> Parser<'a> {
                     break;
                 },
                 Some(Token::OpenBrace) if self.is_math_marker() => self.skip_group()?,
+                Some(Token::OpenBrace) if self.deleted_math_fragment() => {
+                    self.skip_group()?;
+                    removed = true;
+                },
                 Some(Token::OpenBrace) => {
                     if properties.is_some()
                         || !matches!(
@@ -290,10 +307,11 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
                 Some(Token::Control(ControlWord::Deleted(on))) => {
-                    if !text.is_empty() {
-                        return Err(crate::Error::UnsupportedContent(
-                            "revision change within one math run",
-                        ));
+                    if *on && !text.is_empty() {
+                        // Word keeps the preceding letters and suppresses the
+                        // rest of this run until its group closes.
+                        self.skip_until_close_brace()?;
+                        break;
                     }
                     deleted = *on;
                     self.pos += 1;
@@ -387,6 +405,7 @@ impl<'a> Parser<'a> {
                 )?);
             }
         }
+        let deleted = deleted || (removed && text.is_empty());
         self.finish_math_run(text, properties, normal_text, deleted)
     }
 

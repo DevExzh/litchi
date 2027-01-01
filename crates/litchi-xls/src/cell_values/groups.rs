@@ -1,5 +1,8 @@
 //! Formula membership follows PtgExp and PtgTbl. Excel's shared formula
 //! rectangles can have holes and can even overlap other shared groups.
+mod write;
+pub use write::FormulaGroup;
+
 use super::{
     CellRange, Edit, Error, FormulaCache, Reference, Result, Storage, StructuralChange, Value,
     record_group, structural::Caches,
@@ -91,7 +94,7 @@ impl Edit {
             let Some((kind, anchor)) = pointer(raw) else {
                 continue;
             };
-            if records.as_deref().and_then(pointer).is_some() {
+            if kind == SHARED && records.as_deref().is_some_and(is_shared) {
                 continue;
             }
             edits.push((*sheet, kind, anchor, *reference));

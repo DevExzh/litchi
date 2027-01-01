@@ -278,6 +278,8 @@ const SPECS: &[Spec] = &[
             // Sections, bookmarks, fields, a table of contents,
             // tab stops, a shape and a text box (hand-written).
             "unified-ops/acceptance-fixtures/parts.rtf",
+            "microsoft-office/word/word-review-controls.rtf",
+            "rtf/review/permissions.rtf",
             "equations/word/forms.rtf",
         ],
     },
@@ -2182,18 +2184,30 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
         FileFormat::Odt | FileFormat::Oth | FileFormat::Odm
     ) {
         use litchi_odf_common::constants::get_mime_type_from_extension;
-        use litchi_odf_common::core::{PackageWriter, StreamingArchiveLimits};
+        use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
 
-        let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+        let mime = get_mime_type_from_extension(spec.extension).unwrap();
+        let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+        let parts = test_data().join("odf/writer-objects");
+        let manifest = std::fs::read_to_string(parts.join("manifest.xml"))
+            .unwrap()
+            .replace("{mime}", mime);
+        writer.write_stored("mimetype", mime.as_bytes()).unwrap();
         writer
-            .set_mimetype(get_mime_type_from_extension(spec.extension).unwrap())
+            .write_stored("META-INF/manifest.xml", manifest.as_bytes())
             .unwrap();
-        let content = concat!(
-            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">"#,
-            "<office:body><office:text><text:p><text:ruby><text:ruby-base>山</text:ruby-base>",
-            "<text:ruby-text>やま</text:ruby-text></text:ruby></text:p></office:text></office:body></office:document-content>",
-        );
-        writer.add_file("content.xml", content.as_bytes()).unwrap();
+        for (name, source) in [
+            ("content.xml", parts.join("content.xml")),
+            ("Chart/content.xml", parts.join("chart.xml")),
+            (
+                "Book.xls",
+                test_data().join("ole/xls/SimpleWithColours.xls"),
+            ),
+        ] {
+            writer
+                .write_stored(name, &std::fs::read(source).unwrap())
+                .unwrap();
+        }
         let file = open_bytes(writer.finish_to_bytes().unwrap()).unwrap();
         assert_eq!(file.format(), Some(spec.format));
         fixtures.push(Fixture {

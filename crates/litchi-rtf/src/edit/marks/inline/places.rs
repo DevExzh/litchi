@@ -1,8 +1,8 @@
 //! Where objects go in the source, and how many others precede each place.
 
 use super::{
-    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, field, holds_no_text,
-    picture, refused, source_text,
+    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, holds_no_text, picture,
+    refused, source_text,
 };
 use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
@@ -102,10 +102,14 @@ impl InlinePlaces {
         let mut breaks = Vec::new();
         let mut visibility = Vec::new();
         let paragraphs = paragraphs(&source, package, &mut breaks, &mut visibility)?;
-        let groups = field::groups(&source, package).ok();
-        let mut fields = groups.is_some().then(Vec::new);
-        let mut links = fields.clone();
-        for (field, group) in package.fields().iter().zip(groups.unwrap_or_default()) {
+        let mut fields = Some(Vec::new());
+        let mut links = Some(Vec::new());
+        for (index, field) in package.fields().iter().enumerate() {
+            let Some(group) = source.field(index) else {
+                fields = None;
+                links = None;
+                break;
+            };
             let body = field.owner == crate::FieldOwner::Body;
             if body && field.field_type == crate::FieldType::Hyperlink {
                 links.get_or_insert_default().push(group.range.end);

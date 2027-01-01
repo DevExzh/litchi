@@ -15,6 +15,16 @@ pub struct Settings {
     /// The plot within the axes.
     pub plot: Area,
     adjusted: [Adjusted; 2],
+    /// Whether the category and primary value axes are hidden, in that order.
+    pub hidden: [bool; 2],
+    /// Whether Excel takes the value axis format from the source cells.
+    pub linked_number_format: bool,
+    /// Category and value axis titles whose text depends on a formula or multiple runs.
+    pub fixed_titles: [bool; 2],
+    /// A linked axis title has no text run that can be styled without replacing its formula.
+    pub linked_axis_without_run: bool,
+    // Positive finite values have a unique bit representation, preserving Eq.
+    minor_unit: Option<u64>,
     /// The title follows a cell formula and cannot safely be replaced by a literal run.
     pub linked_title: bool,
 }
@@ -28,6 +38,25 @@ struct Adjusted {
 }
 
 impl Settings {
+    /// The explicit spacing between minor ticks on the primary value axis.
+    pub fn minor_unit(&self) -> Option<f64> {
+        self.minor_unit.map(f64::from_bits)
+    }
+
+    /// Set the spacing between minor ticks on the primary value axis.
+    ///
+    /// # Errors
+    /// Returns an error if the interval is not finite and positive.
+    pub fn set_minor_unit(&mut self, unit: f64) -> Result<()> {
+        if !unit.is_finite() || unit <= 0.0 {
+            return Err(crate::Error::Invalid(
+                "the minor unit must be positive".into(),
+            ));
+        }
+        self.minor_unit = Some(unit.to_bits());
+        Ok(())
+    }
+
     /// Drop assignments that exactly match the stored chart and plot paints.
     pub fn retain_area_changes(&self, chart: &mut Area, plot: &mut Area) {
         for ((area, stored), adjusted) in [(chart, &self.chart), (plot, &self.plot)]

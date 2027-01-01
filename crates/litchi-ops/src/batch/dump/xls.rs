@@ -1,6 +1,7 @@
 //! XLS workbook settings and document properties in replay order.
 
 pub(super) mod filters;
+mod groups;
 pub(super) mod names;
 pub(super) mod tables;
 pub(super) mod widths;

@@ -92,7 +92,10 @@ impl Results {
             return Ok(());
         }
         if self.sheet == self.target && band.touches(full) && !band.whole(full) {
-            return Err(refused("shift would split a data table"));
+            return Err(rules::split_group(
+                "a data table",
+                Area::new(r, c, full.last_row, full.last_column),
+            ));
         }
         let inputs = match *table.kind() {
             DataTableKind::OneVariable { input, .. } => [input, DataTableInputCell::Deleted],

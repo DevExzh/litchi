@@ -109,8 +109,23 @@ impl<'a> Parser<'a> {
                                 self.record_table_paragraph_break(table_level)?;
                             }
                             self.append_table_text(b"\n", table_level)?;
+                        } else if matches!(control, ControlWord::Par) {
+                            self.append_table_text(b"\n", table_level)?;
                         }
                     } else {
+                        if matches!(control, ControlWord::Par)
+                            && self.current_state()?.revision_type
+                                == Some(crate::RevisionType::Deletion)
+                        {
+                            let state = self.current_state()?;
+                            let owner = if state.revision_overlap {
+                                None
+                            } else {
+                                state.revision_event_id
+                            };
+                            self.text_provenance.pending_deleted_mark =
+                                Some((self.body_text_len, owner));
+                        }
                         text_buffer.push(b'\n');
                     }
                 }
@@ -318,6 +333,8 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 self.pending_annotation.mark = true;
+                self.pending_annotation.deleted =
+                    self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
                 self.pos += 1;
             },
             ControlWord::Revised(_)
@@ -338,10 +355,27 @@ impl<'a> Parser<'a> {
                     },
                     _ => None,
                 };
-                if matches!(control, ControlWord::Revised(false))
-                    && let Some(id) = self.current_state()?.revision_event_id
+                let state = self.current_state()?;
+                let repeated = starting.is_some() && state.revision_type.is_some();
+                if state.revision_type == Some(crate::RevisionType::Insertion)
+                    && matches!(
+                        control,
+                        ControlWord::Revised(false) | ControlWord::Deleted(true)
+                    )
+                    && let Some(id) = state.revision_event_id
+                    && self
+                        .states
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .and_then(|s| s.revision_event_id)
+                        != Some(id)
                 {
                     self.record_revision_end(id)?;
+                }
+                if repeated {
+                    self.pos += 1;
+                    return self.apply_control_word(control);
                 }
                 if starting == Some(crate::RevisionType::Deletion) && self.current_state()?.in_table
                 {
@@ -449,6 +483,7 @@ impl<'a> Parser<'a> {
         let mut prefix_end = None;
         while let Some(token) = self.tokens.get(self.pos) {
             self.text_origin = self.pos;
+            let origin = self.pos;
             if prefix_end.is_some_and(|end| self.pos >= end) {
                 self.current_state_mut()?.in_table = false;
                 self.current_cell_text_tokens = None;
@@ -465,7 +500,7 @@ impl<'a> Parser<'a> {
                 && let Some(end) = self.first_cell_prefix()
             {
                 self.flush_text_buffer(&mut text_buffer)?;
-                self.start_table_if_needed();
+                self.start_table_if_needed()?;
                 self.current_state_mut()?.in_table = true;
                 if let Some(table) = self.text_provenance.table_starts.last_mut() {
                     table.leading_text = Some(crate::model::provenance::LeadingText {
@@ -557,6 +592,9 @@ impl<'a> Parser<'a> {
                     }
                     self.pos += 1;
                 },
+            }
+            if self.text_provenance.tracking.is_some() {
+                self.body_change(origin);
             }
         }
 
@@ -828,6 +866,9 @@ impl<'a> Parser<'a> {
         if !self.flushed_body_text && !block.text.trim().is_empty() {
             self.flushed_body_text = true;
         }
+        if self.text_provenance.tracking.is_some() {
+            self.change_text(&block.text);
+        }
         self.blocks.push(block);
         Ok(())
     }
@@ -941,6 +982,15 @@ impl<'a> Parser<'a> {
         start: usize,
         end: usize,
     ) -> crate::Result<()> {
+        if state.revision_type == Some(crate::RevisionType::Deletion)
+            || state.in_table
+            || state.table_nesting_level >= 2
+        {
+            self.change_text(text);
+        }
+        if state.revision_overlap {
+            return Ok(());
+        }
         let Some(revision_type) = state.revision_type else {
             return Ok(());
         };

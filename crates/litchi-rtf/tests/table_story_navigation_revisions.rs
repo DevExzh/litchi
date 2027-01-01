@@ -89,7 +89,6 @@ fn nested_cell_and_body_metadata_remain_independent() {
 #[test]
 fn rejects_missing_metadata_conflicts_and_active_destinations() {
     for source in [
-        r"{\rtf1{\*\revtbl{A;}}\trowd\cellx1000{\intbl{\revised\deleted\revauth0 x}\cell}\row}",
         r"{\rtf1\trowd\cellx1000{\intbl{\xe x{\field danger}}\cell}\row}",
         r"{\rtf1\trowd\cellx1000{\intbl{\tc\tcl10 bad}\cell}\row}",
     ] {

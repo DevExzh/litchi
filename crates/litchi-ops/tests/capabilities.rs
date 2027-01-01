@@ -7,6 +7,10 @@ mod docx;
 #[path = "support/equations.rs"]
 mod equations;
 
+#[cfg(not(feature = "eval"))]
+#[path = "capabilities/without_eval.rs"]
+mod without_eval;
+
 use litchi_core::FileFormat;
 #[cfg(any(feature = "docx", feature = "ppt", feature = "pptx"))]
 use litchi_ops::Code;
@@ -104,6 +108,8 @@ fn capability_goldens_follow_enabled_formats() {
         }
         #[cfg(not(feature = "equation"))]
         equations::project(&mut expected_value, format);
+        #[cfg(not(feature = "eval"))]
+        without_eval::project(&mut expected_value, format);
         assert_eq!(actual_value, expected_value, "{golden_name}");
     }
 }
@@ -188,7 +194,6 @@ fn xls_capabilities_expose_write_surface() {
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),
         ("move", "sheet", "native-dependency-closure"),
-        ("add", "row", "native-dependency-closure"),
     ] {
         assert!(
             caps.gaps().any(|gap| {
