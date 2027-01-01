@@ -40,7 +40,7 @@ fn unsupported() -> crate::package::error::Error {
 }
 
 impl Shift<'_> {
-    fn applies(&self, index: u16, local: Option<bool>) -> Result<bool> {
+    pub(super) fn applies(&self, index: u16, local: Option<bool>) -> Result<bool> {
         let xti = self
             .context
             .external_sheets

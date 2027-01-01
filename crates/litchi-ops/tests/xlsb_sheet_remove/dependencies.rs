@@ -218,3 +218,51 @@ fn excel_formula_groups_survive_deletion_of_a_peer_or_their_input_sheet() {
         }
     }
 }
+
+#[test]
+fn direct_parameter_tracks_its_cell_and_retains_a_deleted_address() {
+    let bytes = with_parameter(1);
+    let source = open_owner(&bytes, false);
+    let original = part(&bytes, CONNECTIONS);
+    let formula = original
+        .windows(17)
+        .position(|p| p.starts_with(&[9, 0, 0, 0, 0x3a, 1, 0, 4]))
+        .unwrap();
+    for (path, row, col, token) in [
+        ("/Sheet1/row[2]", 3, 1, 0x3a),
+        ("/Sheet1/col[A]", 4, 0, 0x3a),
+        ("/Sheet1/row[5]", 4, 1, 0x3c),
+        ("/Sheet1/col[B]", 4, 1, 0x3c),
+    ] {
+        let mut expected = original.clone();
+        expected[formula + 4] = token;
+        expected[formula + 7] = row;
+        expected[formula + 11] = col;
+        let saved = remove(&bytes, path);
+        assert_eq!(part(&saved, CONNECTIONS), expected);
+        if token == 0x3c {
+            let again = open_owner(&saved, false).remove("/Sheet1/row[1]").unwrap();
+            assert_eq!(part(&again.to_bytes().unwrap(), CONNECTIONS), expected);
+        }
+    }
+    let mut insert = super::BatchItem::new("add");
+    insert.parent = Some("/Sheet1".into());
+    insert.index = Some(0);
+    insert.kind = Some("row".into());
+    let mut column = insert.clone();
+    column.kind = Some("column".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source
+            .batch([insert.clone(), column.clone()], mode)
+            .unwrap();
+        let mut expected = original.clone();
+        expected[formula + 7] = 5;
+        expected[formula + 11] = 2;
+        assert_eq!(
+            part(&result.file().to_bytes().unwrap(), CONNECTIONS),
+            expected
+        );
+        let undo = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), bytes);
+    }
+}

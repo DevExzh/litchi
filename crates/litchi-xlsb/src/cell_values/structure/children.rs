@@ -347,25 +347,14 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
         // Excel stores a cell parameter as a single absolute PtgRef3d
         // with an empty ancillary stream. BrtExternSheet keeps its slot
         // even when its target becomes the deleted-sheet marker.
-        if parameter.parameter_type == ParameterType::CellReference
-            && let Some(ParameterValue::CellFormula(bytes)) = &parameter.value
-            && bytes.len() == 17
-            && let Ok((formula, 17)) =
-                crate::formula::FormulaStreams::parse(bytes, book.raw_limits_value())
-            && let (tokens, []) = formula.parts()
-            && let Ok(
-                [
-                    super::Token::CellRef3d {
-                        sheet_index,
-                        row_relative: false,
-                        col_relative: false,
-                        ..
-                    },
-                ],
-            ) = super::Parser::new(tokens, book.raw_limits_value())
-                .parse()
-                .as_deref()
-            && parameter_target(book, *sheet_index)
+        if let Some(
+            super::Token::CellRef3d { sheet_index, .. }
+            | super::Token::ReferenceError {
+                sheet_index: Some(sheet_index),
+                ..
+            },
+        ) = parameter.cell_token(book.raw_limits_value())
+            && parameter_target(book, sheet_index)
         {
             continue;
         }

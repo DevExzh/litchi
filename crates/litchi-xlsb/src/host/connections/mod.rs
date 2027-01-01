@@ -25,6 +25,7 @@ pub use model::{
     TextQualifier, UnknownRecord, WebProperties, WebTableItem,
 };
 pub use parse::parse_connections_part;
+pub(crate) use parse::parse_param;
 pub use transaction::{Commit, Diagnostics, Edit, Error, LimitKind, Patch, Snapshot};
 
 pub type Result<T> = crate::package::error::Result<T>;
