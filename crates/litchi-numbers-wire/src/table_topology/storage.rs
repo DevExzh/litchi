@@ -8,12 +8,13 @@
 //! `table_delete` and `stroke_layers` storage phases.
 
 use super::wire::{
-    Field, bytes_field, fields, push_bytes_field, push_varint_field, rebuild, repeated_bytes,
-    repeated_varints, single_bytes, single_varint, varint, varint_field,
+    bytes_field, fields, push_bytes_field, push_varint_field, rebuild, repeated_bytes,
+    single_bytes, single_varint, varint, varint_field,
 };
 use super::{Error, Result, reserve};
 
 mod reorder;
+mod uid;
 pub use reorder::Reorder;
 
 /// Rows one native header bucket covers.
@@ -655,19 +656,6 @@ struct UidAxis {
 }
 
 impl UidAxis {
-    fn read(payload: &[u8], first: u32) -> Result<Self> {
-        let mut sorted = Vec::new();
-        for record in repeated_bytes(payload, first)? {
-            reserve(&mut sorted, 1)?;
-            sorted.push(decode_uuid(record)?);
-        }
-        Ok(Self {
-            sorted,
-            index_for_uid: repeated_varints(payload, first + 1)?,
-            uid_for_index: repeated_varints(payload, first + 2)?,
-        })
-    }
-
     fn write(&self, output: &mut Vec<u8>, first: u32) -> Result<()> {
         for uuid in &self.sorted {
             encode_uuid(output, first, *uuid)?;
@@ -677,17 +665,6 @@ impl UidAxis {
         }
         for value in &self.uid_for_index {
             push_varint_field(output, first + 2, *value)?;
-        }
-        Ok(())
-    }
-
-    fn check(&self, length: u32) -> Result<()> {
-        let length = usize::try_from(length).map_err(|_error| Error::Invalid)?;
-        if self.sorted.len() != length
-            || self.index_for_uid.len() != length
-            || self.uid_for_index.len() != length
-        {
-            return Err(Error::Unsupported);
         }
         Ok(())
     }
@@ -778,21 +755,14 @@ impl UidMap {
     /// Decode `payload`, refusing a map this module would not re-encode
     /// byte for byte or whose lengths disagree with the table.
     pub fn read(payload: &[u8], rows: u32, columns: u32) -> Result<Self> {
-        if fields(payload)?
-            .iter()
-            .any(|field: &Field<'_>| !(1..=6).contains(&field.number))
-        {
-            return Err(Error::Unsupported);
-        }
+        let mut rest = payload;
         let map = Self {
-            columns: UidAxis::read(payload, 1)?,
-            rows: UidAxis::read(payload, 4)?,
+            columns: uid::read(&mut rest, 1, columns)?,
+            rows: uid::read(&mut rest, 4, rows)?,
         };
-        if map.encode()? != payload {
+        if !rest.is_empty() || map.encode()? != payload {
             return Err(Error::Unsupported);
         }
-        map.columns.check(columns)?;
-        map.rows.check(rows)?;
         Ok(map)
     }
 
