@@ -179,6 +179,9 @@ impl Xls {
             let Some(step) = path.path().steps().last() else {
                 return Ok(None);
             };
+            if super::groups::requested(props) {
+                return Ok(None);
+            }
             if let Some(plan) = features::plan(self, path, props, limits, preflush)? {
                 return Ok(Some(plan));
             }

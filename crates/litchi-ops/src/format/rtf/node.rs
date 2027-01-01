@@ -121,6 +121,8 @@ pub(crate) enum Item<'f> {
     /// A main-story `HYPERLINK` field.
     Hyperlink(usize),
     Equation(usize),
+    Revision(usize, &'f litchi_rtf::review::TrackedChange),
+    Permission(Option<&'f str>, &'f str),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -392,6 +394,8 @@ impl<'f> Node<'f> {
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
+            Item::Permission(_, text) => Some(Cow::Borrowed(text)),
+            Item::Revision(_, change) => Some(Cow::Borrowed(change.text())),
             Item::Bookmark { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::ShapeTextBox { value, .. } | Item::Shape { value, .. } => {
                 Some(Cow::Borrowed(value.text.as_ref()))
@@ -576,6 +580,10 @@ impl<'f> Node<'f> {
             ),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
             Item::Hyperlink(index) => (spec::HYPERLINK_PROPS, Props::Hyperlink(self.doc, index)),
+            Item::Revision(_, change) => {
+                (super::revision::PROPS, Props::Revision(self.doc, change))
+            },
+            Item::Permission(id, _) => (super::parts::PERMISSIONS, Props::Permission(id)),
             Item::Equation(index) => (super::equation::PROPS, Props::Equation(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
@@ -611,7 +619,12 @@ impl<'f> Node<'f> {
             ),
             Item::Bare => return Format::empty(),
         };
-        Format::new(props, crate::node::Source::Rtf(source)).without(&["text"])
+        let format = Format::new(props, crate::node::Source::Rtf(source));
+        if self.kind == Kind::Revision {
+            format
+        } else {
+            format.without(&["text"])
+        }
     }
 }
 
@@ -644,6 +657,8 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Bookmark => "bookmark",
         Kind::Field => "field",
         Kind::Equation => "equation",
+        Kind::Revision => "revision",
+        Kind::PermStart => "permStart",
         Kind::Toc => "toc",
         Kind::Break => "break",
         Kind::Tab => "tab",
@@ -699,6 +714,9 @@ impl<'f> Project<'f> for Node<'f> {
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
         let package = &self.doc.0.package;
         let count = match (self.kind, self.body_paragraph()) {
+            (Kind::Document, _) => {
+                return Ok(Children::document_count(self).and_then(|n| u32::try_from(n).ok()));
+            },
             _ if matches!(self.item, Item::Nested(..)) => Children::of(self).count(),
             (Kind::Cell, _) | (Kind::Paragraph, None) => {
                 return Ok(self.cell_text_count().map(|n| n as u32));

@@ -231,7 +231,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "table-merge") => {
             change(&shapes(), "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"])
         },
-        ("set", "native-visibility-record") => change(&deck, s, &["transitionSpeed=fast"]),
         _ => panic!("PPT {element} {verb} {context}"),
     }
 }
@@ -348,11 +347,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .map(drop)
         },
         ("set", "row", "layout-defaults") => change(f, "/Sheet1/row[1]", &["height=auto"]),
-        ("add", "row", "native-dependency-closure") => {
-            fixture("ole/xls/HyperlinksOnManySheets.xls")
-                .add(tab, NewNode::wire("row").at(Placement::Start))
-                .map(drop)
-        },
         ("add", "workbook", "non-sheet-elements") => {
             insert(f, "/", "cell", &["ref=A1", "value=Hi"])
         },

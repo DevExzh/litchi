@@ -1,4 +1,4 @@
-//! Rectangular shifts keep row and column layout in place. A packed cell
+//! Only whole-line edits move row and column layout. A packed cell
 //! record may straddle either edge, so move its contiguous pieces separately.
 
 use super::*;
@@ -7,7 +7,9 @@ use crate::sheet_features::{Area, edit::CellShift};
 pub(super) mod axis;
 mod dependencies;
 mod features;
+mod lines;
 mod lists;
+mod objects;
 mod results;
 mod rule;
 mod shared;
@@ -18,15 +20,17 @@ fn refused(reason: &'static str) -> Error {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Band {
-    area: Area,
+    pub(crate) area: Area,
     vertical: bool,
-    insert: bool,
+    pub(crate) insert: bool,
+    line: Option<AxisShift>,
 }
 
 impl Band {
     pub(crate) fn new(area: Area, direction: CellShift) -> Self {
         Self {
             area,
+            line: None,
             vertical: matches!(direction, CellShift::Up | CellShift::Down),
             insert: matches!(direction, CellShift::Down | CellShift::Right),
         }
@@ -182,8 +186,19 @@ pub(super) fn move_rows(
     band: Option<Band>,
     defaults: Option<u32>,
 ) -> Result<()> {
+    let whole_rows = band.filter(|b| b.vertical && b.line.is_some());
     let mut pending = Vec::new();
     for (&row, data) in rows.iter_mut() {
+        if let Some(AxisShift::Columns {
+            start,
+            count,
+            insert,
+        }) = band.and_then(|b| b.line)
+        {
+            data.stored_extents = data.stored_extents.and_then(|extents| {
+                shift_stored_extents(extents, start.into(), count.into(), insert)
+            });
+        }
         let records = std::mem::take(&mut data.cell_records);
         let mut parts = Vec::with_capacity(records.len());
         for record in records {
@@ -239,7 +254,7 @@ pub(super) fn move_rows(
                 }
             }
             if let Some(target) = dest {
-                if target == row {
+                if target == row || whole_rows.is_some() {
                     data.cell_records.push(record);
                 } else {
                     moved.push(record);
@@ -248,6 +263,15 @@ pub(super) fn move_rows(
         }
         if let Some(first) = moved.first() {
             pending.push((binary::read_u16_le_at(first, 4)?, moved));
+        }
+    }
+    // Each ROW still owns its original cells, now at their new coordinates.
+    if let Some(band) = whole_rows {
+        for (row, mut data) in std::mem::take(rows) {
+            if let Some(to) = band.moved(Area::cell(row, 0))? {
+                write_formula_u16(&mut data.row_record, 4, to.first_row)?;
+                rows.insert(to.first_row, data);
+            }
         }
     }
     for (row, records) in pending {

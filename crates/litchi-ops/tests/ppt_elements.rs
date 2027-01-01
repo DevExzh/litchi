@@ -1403,14 +1403,14 @@ fn slide_properties_update_existing_notes_and_effect_speed() {
                 .unwrap(),
             f.to_bytes().unwrap()
         );
-        assert!(
-            source
-                .set(
-                    "/slide[1]",
-                    wire_entries(&["notes=Discard", "transitionSpeed=fast", "transition=none"][..])
-                )
-                .is_err()
+        let fields = ["notes=Retained", "transitionSpeed=fast", "transition=none"];
+        let cleared = reopen(&f.set("/slide[1]", wire_entries(&fields[..])).unwrap());
+        assert_eq!(prop(&cleared, "/slide[1]", "transition"), None);
+        assert_eq!(
+            prop(&cleared, "/slide[1]", "transitionSpeed").as_deref(),
+            Some("fast")
         );
+        assert_eq!(text(&cleared, "/slide[1]/notes"), "Retained");
         assert_eq!(text(&source, "/slide[1]/notes"), "Before");
     });
 }

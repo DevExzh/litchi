@@ -86,12 +86,40 @@ fn typed_mutation_moves_metadata_without_cloning_picture_payload() {
 }
 
 #[test]
+fn optional_picture_metadata_can_be_empty() {
+    for groups in [
+        r"{\*\picprop}",
+        r"{\*\picprop   }{\*\blipuid}",
+        r"{}{\*\picprop}{\*\future}",
+        r"{\*\blipuid  }",
+    ] {
+        let source = format!(r"{{\rtf1 A{{\pict{groups}\pngblip 8950}}B}}");
+        let tree = Tree::parse(&source, litchi_rtf::read::OpenOptions::default()).unwrap();
+        assert_eq!(tree.text(), "AB");
+        assert_eq!(tree.pictures()[0].data(), &[0x89, 0x50]);
+        assert!(tree.pictures()[0].shape_properties.is_none());
+    }
+    let source = r"{\rtf1{\*\shppict{\pict{\*\picprop\shplid42}\pngblip 8950}}}";
+    let tree = Tree::parse(source, litchi_rtf::read::OpenOptions::default()).unwrap();
+    let output = write(&tree);
+    let tree = Tree::parse_bytes(&output, litchi_rtf::read::OpenOptions::default()).unwrap();
+    assert_eq!(
+        tree.pictures()[0]
+            .shape_properties
+            .as_ref()
+            .unwrap()
+            .shape_id,
+        Some(42)
+    );
+}
+
+#[test]
 fn rejects_hostile_picture_property_grammar() {
-    let suffix = r"\pngblip 89504e470d0a1a0a}";
+    let suffix = r"\pngblip 89504e470d0a1a0a}}";
     for prefix in [
         r"{\rtf1{\pict{\picprop{\sp{\sn x}{\sv 1}}}",
         r"{\rtf1{\pict{\*\picprop1{\sp{\sn x}{\sv 1}}}",
-        r"{\rtf1{\pict{\*\picprop}",
+        r"{\rtf1{\pict{\*\picprop}{\*\picprop}",
         r"{\rtf1{\pict{\*\picprop\shplid{\sp{\sn x}{\sv 1}}}",
         r"{\rtf1{\pict{\*\picprop\shplid1\shplid2{\sp{\sn x}{\sv 1}}}",
         r"{\rtf1{\pict{\*\picprop{\sp{\sn x}{\sv 1}}\shplid2}",

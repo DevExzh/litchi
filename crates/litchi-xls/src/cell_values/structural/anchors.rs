@@ -3,8 +3,13 @@
 use super::*;
 use crate::cell_values::{Snapshot, groups, record_group};
 
+pub(super) enum Cells<'a> {
+    Rows(&'a mut BTreeMap<u16, RowData>),
+    Rowless(&'a mut [u8]),
+}
+
 pub(super) fn retarget(
-    sheet: &mut [u8],
+    cells: Cells<'_>,
     source: &Snapshot,
     changes: &[&StructuralChange],
 ) -> Result<()> {
@@ -26,16 +31,32 @@ pub(super) fn retarget(
             moved.insert(from, to);
         }
     }
-    if !moved.is_empty() {
-        for (_, rec) in top_level(&raw_records(sheet)?) {
-            if rec.kind == FORMULA
-                && let Some((SHARED_FORMULA, old)) = groups::pointer(&sheet[rec.start..rec.end])
-                && let Some(new) = moved.get(&old)
-            {
-                sheet[rec.start + 27..rec.start + 29].copy_from_slice(&new.row.to_le_bytes());
-                sheet[rec.start + 29] = new.column;
-            }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let update = |raw: &mut [u8]| {
+        if let Some((SHARED_FORMULA, old)) = groups::pointer(raw)
+            && let Some(new) = moved.get(&old)
+        {
+            raw[27..29].copy_from_slice(&new.row.to_le_bytes());
+            raw[29] = new.column;
         }
+    };
+    match cells {
+        Cells::Rows(rows) => {
+            for record in rows.values_mut().flat_map(|row| &mut row.cell_records) {
+                if record_kind(record)? == FORMULA {
+                    update(record);
+                }
+            }
+        },
+        Cells::Rowless(sheet) => {
+            for (_, rec) in top_level(&raw_records(sheet)?) {
+                if rec.kind == FORMULA {
+                    update(&mut sheet[rec.start..rec.end]);
+                }
+            }
+        },
     }
     Ok(())
 }
