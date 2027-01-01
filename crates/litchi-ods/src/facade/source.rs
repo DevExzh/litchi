@@ -1152,7 +1152,7 @@ pub(crate) fn project_text(sheets: &[Sheet]) -> CoreResult<String> {
                             output.push('\t');
                         }
                         first = false;
-                        output.push_str(&cell.text);
+                        output.push_str(cell.visible_text());
                     }
                 }
             }
@@ -1289,9 +1289,14 @@ fn row_text_bytes(row: &crate::worksheet::Row) -> CoreResult<usize> {
             })?;
         }
         bytes = bytes
-            .checked_add(cell.text.len().checked_mul(repeat).ok_or_else(|| {
-                CoreError::InvalidFormat("ODS source text size overflow".to_string())
-            })?)
+            .checked_add(
+                cell.visible_text()
+                    .len()
+                    .checked_mul(repeat)
+                    .ok_or_else(|| {
+                        CoreError::InvalidFormat("ODS source text size overflow".to_string())
+                    })?,
+            )
             .ok_or_else(|| CoreError::InvalidFormat("ODS source text size overflow".to_string()))?;
         bytes = bytes
             .checked_add(repeat.checked_sub(1).ok_or_else(|| {
@@ -1334,7 +1339,7 @@ impl<'a> Iterator for RowTextFragments<'a> {
         }
 
         let cell = self.cells.next()?;
-        let text = cell.text.as_str();
+        let text = cell.visible_text();
         let repeat = cell.repeat();
         if repeat > 1 {
             self.current = Some((text, repeat - 1));
@@ -1376,9 +1381,13 @@ fn text_capacity(sheets: &[Sheet]) -> CoreResult<usize> {
             let mut cells = 0usize;
             for cell in &row.cells {
                 let repeat = cell.repeat();
-                let payload = cell.text.len().checked_mul(repeat).ok_or_else(|| {
-                    CoreError::InvalidFormat("ODS source text size overflow".to_string())
-                })?;
+                let payload = cell
+                    .visible_text()
+                    .len()
+                    .checked_mul(repeat)
+                    .ok_or_else(|| {
+                        CoreError::InvalidFormat("ODS source text size overflow".to_string())
+                    })?;
                 row_size = row_size.checked_add(payload).ok_or_else(|| {
                     CoreError::InvalidFormat("ODS source text size overflow".to_string())
                 })?;
