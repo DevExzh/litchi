@@ -499,10 +499,8 @@ mod pptx {
     }
 }
 
-/// ODP: shape, cell and notes text sets rebuild the story's paragraphs,
-/// and a paragraph or run text set replaces its content, spans and their
-/// formatting included; a field, a hyperlink, a frame, a note or an
-/// annotation inside the replaced content is refused.
+/// ODP paragraph and shape edits can retain fields and links in place.
+/// A mixed span still needs a paragraph-level selection.
 #[cfg(feature = "odp")]
 mod odp {
     use litchi_ops::{Code, open_bytes, props};
@@ -510,7 +508,7 @@ mod odp {
     use super::support::{fixture, refused, rewrite, text};
 
     #[test]
-    fn fields_and_links_are_refused() {
+    fn fields_and_links_keep_their_position() {
         let bytes = rewrite(
             &fixture("odf/corpus/impress-basic.odp"),
             "content.xml",
@@ -529,17 +527,35 @@ mod odp {
         );
         let file = open_bytes(bytes).unwrap();
         assert_eq!(text(&file, "/slide[1]/shape[1]"), "OL 1");
-        for path in [
-            "/slide[1]/shape[1]",
-            "/slide[1]/shape[1]/paragraph[1]",
-            "/slide[1]/shape[2]",
-            "/slide[1]/shape[2]/paragraph[1]",
-            "/slide[1]/shape[2]/paragraph[1]/run[1]",
+        for (path, value, element) in [
+            ("/slide[1]/shape[1]", "New 1", "text:page-number"),
+            (
+                "/slide[1]/shape[1]/paragraph[1]",
+                "New 1",
+                "text:page-number",
+            ),
+            (
+                "/slide[1]/shape[2]/paragraph[1]",
+                "New link",
+                "https://example.com/",
+            ),
         ] {
-            let error = refused(&file, path, "New");
-            assert_eq!(error.code(), Code::UnsupportedProperty, "{path}: {error}");
-            assert_eq!(error.property_wire(), Some("text"));
+            let changed = file
+                .set(path, props! { litchi_ops::Key::wire("text")=>value })
+                .unwrap();
+            assert_eq!(text(&changed, path), value);
+            assert!(
+                litchi_odp::Package::from_bytes(&changed.to_bytes().unwrap())
+                    .unwrap()
+                    .presentation()
+                    .unwrap()
+                    .content_xml()
+                    .contains(element)
+            );
         }
+        let error = refused(&file, "/slide[1]/shape[2]/paragraph[1]/run[1]", "New");
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("text"));
         // Spans are formatting of the text: replaced.
         let changed = file
             .set(
