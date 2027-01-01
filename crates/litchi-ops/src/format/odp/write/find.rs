@@ -153,11 +153,11 @@ pub(crate) fn find_replace(
         let mut found = 0;
         let mut bytes = 0usize;
         let mut visit = |p: &litchi_odp::scene::Paragraph, at: &StoryRef, index: usize| {
-            if !p
-                .runs()
-                .iter()
-                .any(|r| r.kind() == RunKind::Span && !r.accepts_link_edit())
-                && !matcher.find_iter(p.text()).any(|r| p.crosses_inline(&r))
+            if !p.runs().iter().any(|r| {
+                r.kind() == RunKind::Span
+                    && !r.accepts_link_edit()
+                    && matcher.find_iter(r.text()).next().is_some()
+            }) && !matcher.find_iter(p.text()).any(|r| p.crosses_inline(&r))
             {
                 return false;
             }

@@ -1,11 +1,29 @@
 //! Object boundaries in displayed text, including non-ASCII text and zero-width notes.
-use super::{BOX, batches::presentations, content, prop, reopen};
+use super::{BOX, content, prop, reopen};
 use litchi_ops::{BatchItem, BatchMode, File, ItemResult, Key, Props, props};
 
 const P: &str = "/slide[1]/shape[1]/p[1]";
 const FIELD: &str = "<text:page-number>1</text:page-number>";
 const LINK: &str = r#"<text:a xlink:href="https://example.org" office:title="kept">Site</text:a>"#;
 const NOTE: &str = r#"<text:note text:id="ft1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Foot</text:p></text:note-body></text:note>"#;
+
+fn presentations(mode: &str, paragraphs: &str) -> [File; 3] {
+    let [zip, flat] = super::batches::presentations(mode, paragraphs);
+    let xml = markup(&flat)
+        .replace(
+            "<draw:text-box>",
+            "<draw:text-box>\n    <text:list>\n      <text:list-item>\n        ",
+        )
+        .replace(
+            "</text:p><text:p>",
+            "</text:p>\n      </text:list-item>\n      <text:list-item>\n        <text:p>",
+        )
+        .replace(
+            "</draw:text-box>",
+            "\n      </text:list-item>\n    </text:list>\n  </draw:text-box>",
+        );
+    [zip, flat, litchi_ops::open_bytes(xml.into_bytes()).unwrap()]
+}
 
 fn markup(file: &File) -> String {
     let bytes = file.to_bytes().unwrap();

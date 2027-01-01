@@ -42,7 +42,7 @@ impl super::Planner<'_> {
     }
 }
 
-pub(in crate::scene::change) fn rewrite(
+pub(super) fn rewrite(
     body: &str,
     xml: &str,
     mut edits: Vec<(Range<usize>, Fragment)>,
@@ -51,7 +51,7 @@ pub(in crate::scene::change) fn rewrite(
     let mut cursor = base;
     for (range, _) in &mut edits {
         if range.start < cursor || range.end > base + body.len() {
-            return Err(super::super::invalid("overlapping ODP inline edits"));
+            return Err(super::super::invalid("overlapping ODP link edits"));
         }
         cursor = range.end;
         *range = range.start - base..range.end - base;

@@ -138,12 +138,14 @@ impl Paragraph {
         if o.display.start >= range.end {
             return false;
         }
-        if o.kind == InlineKind::Link && o.display.start <= range.start {
-            if range.end <= o.display.end && range != &o.display {
+        if o.kind == InlineKind::Link {
+            if self.objects.len() > 1
+                && matches!(self.runs.as_slice(),[r] if r.kind==super::RunKind::Link)
+            {
                 return false;
             }
-            // A label may consist of adjacent anchors around an explicit
-            // space. The link writer groups those pieces by their targets.
+            // Keep split anchors on the existing label-editing path.
+            // The producer may store the intervening space inside either anchor.
             let adjacent = |left: &Inline, right: &Inline| {
                 left.kind == InlineKind::Link
                     && right.kind == InlineKind::Link
@@ -152,11 +154,16 @@ impl Paragraph {
                         .get(left.display.end..right.display.start)
                         .is_some_and(|gap| gap.trim().is_empty())
             };
-            if self.objects.get(i + 1).is_some_and(|next| {
-                adjacent(o, next) && (range == &o.display || range.end <= next.display.end)
-            }) || range == &o.display && i > 0 && adjacent(&self.objects[i - 1], o)
+            if self
+                .objects
+                .get(i + 1)
+                .is_some_and(|next| adjacent(o, next) && range.end <= next.display.end)
+                || i > 0 && adjacent(&self.objects[i - 1], o) && range.end <= o.display.end
             {
                 return false;
+            }
+            if o.display.start <= range.start && range.end <= o.display.end {
+                return range == &o.display;
             }
         }
         true
@@ -284,7 +291,7 @@ impl Planner<'_> {
             span.push_str(&format!("</{prefix}:span>"));
         }
         self.removed(field)?;
-        self.push(field.source.clone(), Fragment::Markup(span));
+        self.push(field.source.clone(), fragment(span));
         Ok(())
     }
 
@@ -297,8 +304,7 @@ impl Planner<'_> {
     ) -> Result<()> {
         if let Some(index) = index {
             let p = self.paragraph(at, index)?;
-            let body = self.inline_markup(p, text, matches)?;
-            self.push(p.range.clone(), Fragment::Markup(body));
+            self.splice_inline(p, text, matches)?;
         } else {
             let story = self.story(at)?;
             if !story.replaceable {
@@ -309,8 +315,40 @@ impl Planner<'_> {
             if !text.is_empty() && at.cell.is_none() {
                 self.activate_placeholder(at)?;
             }
-            let body = self.list_text(story, text)?;
-            self.push(story.range.clone(), Fragment::Markup(body));
+            let lines = story.replacement_lines(text);
+            let paragraphs = story.paragraphs();
+            let mut cut = 0;
+            for (i, p) in paragraphs.iter().enumerate() {
+                if let Some(line) = lines.get(i) {
+                    if p.empty {
+                        self.set_paragraph_text(at, i, line)?;
+                    } else if *line != p.text() {
+                        self.splice_inline(p, line, &[])?;
+                    }
+                } else {
+                    control_notices(p.text(), "", &mut self.removed_inline);
+                    for object in &p.objects {
+                        self.removed(object)?;
+                    }
+                    // Drop each unused branch just once, keeping every
+                    // wrapper that still owns a retained paragraph.
+                    if p.range.start >= cut {
+                        let last = paragraphs[lines.len() - 1].range.end;
+                        let range = if let Some(w) =
+                            p.wrappers.iter().find(|w| w.start_tag.start >= last)
+                        {
+                            w.start_tag.start..self.wrapper_end(w.start_tag.start)?
+                        } else {
+                            p.range()
+                        };
+                        cut = range.end;
+                        self.push(range, Fragment::Delete);
+                    }
+                }
+            }
+            for line in lines.iter().skip(paragraphs.len()) {
+                self.insert_paragraph(at, paragraphs.len(), false, line, None)?;
+            }
         }
         Ok(())
     }
@@ -326,12 +364,7 @@ impl Planner<'_> {
         }
     }
 
-    pub(super) fn inline_markup(
-        &mut self,
-        p: &Paragraph,
-        text: &str,
-        matches: &[Range<usize>],
-    ) -> Result<String> {
+    fn splice_inline(&mut self, p: &Paragraph, text: &str, matches: &[Range<usize>]) -> Result<()> {
         let edits = if matches.is_empty() {
             p.differences(text)
         } else {
@@ -352,7 +385,7 @@ impl Planner<'_> {
             prev = r.end;
         }
         let prefix = self.inline_prefix(&p.start_tag)?;
-        let mut output = Vec::new();
+
         let mut objects = p.objects.iter().peekable();
         let mut changes = edits.iter().peekable();
         let pieces = &self.scene.inline;
@@ -371,7 +404,7 @@ impl Planner<'_> {
                     && !range.is_empty()
                 {
                     write(
-                        &mut output,
+                        &mut self.edits,
                         prefix,
                         object.source.start..object.source.start,
                         s,
@@ -439,16 +472,16 @@ impl Planner<'_> {
             }
             if modified {
                 replacement.push_str(&old[at..display.end]);
-                write(&mut output, prefix, source, &replacement)?;
+                write(&mut self.edits, prefix, source, &replacement)?;
             }
         }
         for (r, s) in changes {
             if !r.is_empty() || r.start != old.len() {
                 return Err(invalid("incomplete ODP text selection"));
             }
-            write(&mut output, prefix, after..after, s)?;
+            write(&mut self.edits, prefix, after..after, s)?;
         }
-        super::super::links::pieces::rewrite(&self.xml[p.range()], self.xml, output)
+        Ok(())
     }
 }
 
@@ -460,6 +493,16 @@ fn write(
 ) -> Result<()> {
     let mut s = String::new();
     append_text(&mut s, prefix, text)?;
-    out.push((source, Fragment::Markup(s)));
+    out.push((source, fragment(s)));
     Ok(())
+}
+
+fn fragment(s: String) -> Fragment {
+    if s.is_empty() {
+        Fragment::Delete
+    } else if s.contains('<') {
+        Fragment::Markup(s)
+    } else {
+        Fragment::Text(s)
+    }
 }

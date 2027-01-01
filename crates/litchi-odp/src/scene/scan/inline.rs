@@ -27,7 +27,8 @@ impl super::ParagraphBuilder {
         self.object_depth = None;
         if let Some(object) = self.objects.last_mut() {
             object.source.end = end;
-            object.display.end = self.text.value.len().max(object.display.start);
+            object.display.end =
+                self.text.value.len() + usize::from(self.text.trailing_collapsible_space);
         }
     }
 }

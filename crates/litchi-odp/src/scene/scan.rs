@@ -1332,9 +1332,21 @@ impl Scanner<'_> {
         if let Some(index) = &mut self.inline {
             index.pending = None;
         }
-        let Some(paragraph) = self.paragraph.take() else {
+        let Some(mut paragraph) = self.paragraph.take() else {
             return;
         };
+        // A trailing XML space never reached the projected paragraph.
+        if paragraph.text.trailing_collapsible_space {
+            let len = paragraph.text.value.len();
+            for o in paragraph
+                .objects
+                .iter_mut()
+                .rev()
+                .take_while(|o| o.display.end > len)
+            {
+                o.display = o.display.start.min(len)..len;
+            }
+        }
         let Some(story) = self.stories.last_mut() else {
             return;
         };
