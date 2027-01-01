@@ -766,7 +766,7 @@ pub(crate) mod table;
 mod undo;
 pub use insert::{NewSlide, SlideSettings};
 pub use layout::SlideLayout;
-pub use table::TableChange;
+pub use table::{TableChange, TableRun};
 mod link_cache;
 pub use drawing::{
     BackgroundEdit, BackgroundTarget, DrawingChange, DrawingDefaults, LinearGradient, TableEdge,
