@@ -7,7 +7,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-const PATH: &[u16] = &[
+pub(super) const PATH: &[u16] = &[
     T::ProgTags as u16,
     T::ProgBinaryTag as u16,
     T::BinaryTagData as u16,
@@ -19,12 +19,18 @@ fn timing() -> Error {
     )
 }
 
-pub(super) fn check(page: &[u8]) -> Result<bool> {
+#[derive(Default, Debug)]
+pub(super) struct Extensions {
+    pub timed: bool,
+    pub comments: bool,
+}
+
+pub(super) fn check(page: &[u8]) -> Result<Extensions> {
     let Some(tags) = blank::find_nested(page, &PATH[..1]).map_err(|_| {
         problem("the slide has ambiguous program tags. Repair the slide in PowerPoint")
     })?
     else {
-        return Ok(false);
+        return Ok(Extensions::default());
     };
     let unknown =
         || problem("the slide has linked or unknown extension records. Duplicate it in PowerPoint");
@@ -37,20 +43,18 @@ pub(super) fn check(page: &[u8]) -> Result<bool> {
         return Err(unknown());
     }
     let data = blank::find_nested(tag, &PATH[2..])?.ok_or_else(unknown)?;
-    let mut timed = false;
+    let mut extensions = Extensions::default();
     for part in wire::children(data)? {
         match T::from(wire::record_type(part?)?) {
             T::GridSpacing10Atom | T::SlideTime10Atom | T::SlideFlags10Atom => {},
-            T::BuildList | T::ExtTimeNode | T::HashCode10Atom => timed = true,
-            T::Comment2000 => {
-                return Err(problem(
-                    "the slide has review comments. Duplicate it in PowerPoint",
-                ));
+            T::BuildList | T::ExtTimeNode | T::HashCode10Atom => extensions.timed = true,
+            T::Comment2000 if wire::record_type(page)? == T::Slide as u16 => {
+                extensions.comments = true
             },
             _ => return Err(unknown()),
         }
     }
-    Ok(timed)
+    Ok(extensions)
 }
 
 pub(super) fn remap(page: &mut [u8], ids: &BTreeMap<u32, u32>) -> Result<()> {

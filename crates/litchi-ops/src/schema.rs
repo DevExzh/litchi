@@ -235,6 +235,13 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Docx && canonical == "field" {
         return crate::format::docx::FIELD_ALIASES;
     }
+    #[cfg(feature = "odt")]
+    if adapter == Adapter::Odt && canonical == "formfield" {
+        return &[PropAlias {
+            name: "text",
+            alias: "value",
+        }];
+    }
     #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "formfield" {
         return crate::format::docx::FORM_ALIASES;
@@ -284,6 +291,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     #[cfg(feature = "ppt")]
     if adapter == Adapter::Ppt {
         return match canonical {
+            "slide" => crate::format::ppt::SLIDE_ALIASES,
             "connector" => crate::format::ppt::CONNECTOR_ALIASES,
             "picture" => crate::format::ppt::PICTURE_ALIASES,
             "table" => crate::format::ppt::TABLE_ALIASES,

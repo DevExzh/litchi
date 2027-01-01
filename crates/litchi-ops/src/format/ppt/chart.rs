@@ -2,12 +2,12 @@
 
 use super::node::length;
 use crate::Result;
+use crate::format::graph_series::{Series, series};
 use crate::node::Value;
 use crate::node::spec::PropSpec;
-use litchi_ograph::chart::{Book, Cache, Link, Plot, Role, Source, ValueRef};
+use litchi_ograph::chart::{Book, Plot, Role};
 use litchi_xls::chart::{AxisKind, AxisLineKind, Graph, GroupKind, Kind};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 fn read(book: &Book) -> Option<(Plot, Vec<Option<Value<'static>>>)> {
     if book.len() != 1 {
@@ -84,93 +84,6 @@ fn read(book: &Book) -> Option<(Plot, Vec<Option<Value<'static>>>)> {
     ))
 }
 
-fn series(plot: &Plot) -> Vec<Series> {
-    let mut cells = HashMap::with_capacity(plot.cells.len());
-    for cell in &plot.cells {
-        if let Cache::Graph { row, col, .. } = cell {
-            let key = if plot.series_in_rows {
-                (row.get(), col.get())
-            } else {
-                (col.get(), row.get())
-            };
-            cells.insert(key, cell.value());
-        }
-    }
-    let selection = if plot.series_in_rows {
-        &plot.columns
-    } else {
-        &plot.rows
-    };
-    let selected: Vec<_> = selection.iter().flat_map(|&(a, b)| a.max(1)..b).collect();
-    // Multiple series can refer to the same labels. Bound expanded output
-    // independently of the number of cells physically stored.
-    let mut remaining = litchi_ograph::Limits::default().max_workbook_bytes;
-    plot.series
-        .iter()
-        .map(|s| {
-            let categories = s.category_count.get();
-            let values = s.value_count.get();
-            let binding = |role| match s.ai.get(role).link() {
-                Link::Graph {
-                    row_col, source, ..
-                } => Some((row_col.get(), *source)),
-                _ => None,
-            };
-            let name = s.ai.get(Role::Name).text().or_else(|| {
-                match cells.get(&(binding(Role::Name)?.0, 0)) {
-                    Some(ValueRef::Text(s)) => Some(*s),
-                    _ => None,
-                }
-            });
-            let mut join = |role, count| {
-                let (index, source) = binding(role)?;
-                let mut out = String::new();
-                let mut present = false;
-                for i in 0..count {
-                    let point = if selection.is_empty() {
-                        i + 1
-                    } else {
-                        *selected.get(usize::from(i))?
-                    };
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    if source == Source::Automatic && role == Role::Categories {
-                        out.push_str(&point.to_string());
-                    } else {
-                        // Graph omits empty cells. Keep the separator for
-                        // every position, including leading and trailing gaps.
-                        match cells.get(&(index, point)) {
-                            Some(ValueRef::Number(v)) => out.push_str(&v.to_string()),
-                            Some(ValueRef::Text(v)) => out.push_str(v),
-                            Some(ValueRef::Blank) | None => continue,
-                            _ => return None,
-                        }
-                    }
-                    present = true;
-                    if out.len() > remaining {
-                        return None;
-                    }
-                }
-                if !present {
-                    return None;
-                }
-                remaining = remaining.checked_sub(out.len())?;
-                Some(out)
-            };
-            Series {
-                name: name.map(str::to_owned),
-                categories,
-                values,
-                points: [
-                    join(Role::Categories, categories),
-                    join(Role::Values, values),
-                ],
-            }
-        })
-        .collect()
-}
-
 /// What a chart node reads: its frame and its first chart substream.
 #[derive(Debug)]
 pub(crate) struct ChartSummary {
@@ -185,14 +98,6 @@ pub(crate) struct ChartSummary {
     pub(super) series: Option<Vec<Series>>,
     chart_type: Option<&'static str>,
     pub(super) title: Option<String>,
-}
-
-#[derive(Debug)]
-pub(super) struct Series {
-    pub(super) name: Option<String>,
-    pub(super) categories: u16,
-    pub(super) values: u16,
-    pub(super) points: [Option<String>; 2],
 }
 
 /// The PPTX `chartType` name of an MS-OGRAPH chart group family.
@@ -265,6 +170,25 @@ impl<'f> super::Nav<'f> {
         {
             self.charts = Domain::Named;
         }
+        // A selector for paragraphs or runs alone keeps selecting those of
+        // shapes, and in `run, table` the table is another result. A table,
+        // row or cell around them also selects the text in cells.
+        let grid = [Kind::Table, Kind::Row, Kind::Cell];
+        self.cell_text = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
+        if path.steps().iter().any(|step| {
+            Kind::VOCABULARY.canonical(step.name())
+                .is_some_and(|name| grid.iter().any(|kind| kind.name() == name))
+        })) || plan.chains.iter().any(|chain| {
+            let start = chain.first as usize;
+            plan.links[start..start + chain.len as usize]
+                .iter()
+                .enumerate()
+                .any(|(at, link)| {
+                    let test = &plan.compounds[link.compound as usize];
+                    (at > 0 || !test.has.is_empty())
+                        && grid.iter().any(|&kind| test.kinds == named(kind))
+                })
+        });
         crate::query::walk::Walk::new(self, plan)
     }
 }
@@ -427,6 +351,7 @@ impl ChartSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use litchi_ograph::chart::Cache;
 
     #[test]
     fn graph_omits_cells_without_collapsing_the_remaining_points() {

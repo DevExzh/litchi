@@ -25,6 +25,7 @@ use crate::{IntoProps, OpenOptions, Result, TargetArg};
 // knows how to answer.
 #[cfg(test)]
 mod breadth_tests;
+mod chart;
 pub(crate) mod children;
 mod edit;
 mod equations;
@@ -59,6 +60,7 @@ pub use node::Node;
 pub(crate) use node::NodeProps;
 pub(crate) use spec::run_effect_key;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC};
+pub(crate) use watermark::replay_watermark;
 
 /// An opened legacy Word (`.doc`) document.
 ///
@@ -81,6 +83,7 @@ struct DocState {
     /// The DOCX-style identifier of each style slot, derived on first use.
     style_ids: std::sync::OnceLock<Box<[Box<str>]>>,
     defaults: std::sync::OnceLock<Box<parts::Defaults>>,
+    header_boxes: std::sync::OnceLock<Vec<marks::HeaderBox>>,
 }
 
 /// Retained native owner or explicitly released source.
@@ -164,6 +167,7 @@ impl Doc {
             }),
             style_ids: std::sync::OnceLock::new(),
             defaults: std::sync::OnceLock::new(),
+            header_boxes: std::sync::OnceLock::new(),
             source: if retain_source {
                 DocSource::Retained(package)
             } else {

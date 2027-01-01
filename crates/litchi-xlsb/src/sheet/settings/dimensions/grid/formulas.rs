@@ -40,7 +40,7 @@ fn unsupported() -> crate::package::error::Error {
 }
 
 impl Shift<'_> {
-    fn applies(&self, index: u16, local: Option<bool>) -> Result<bool> {
+    pub(super) fn applies(&self, index: u16, local: Option<bool>) -> Result<bool> {
         let xti = self
             .context
             .external_sheets
@@ -67,20 +67,17 @@ impl Shift<'_> {
         }
     }
 
-    // Offsets in a shared definition are applied to every member. Keep
-    // the template when an insertion follows the members and all their
-    // targets. A deletion or move may invalidate other cells they read,
-    // so the result dependency walk needs the individual references.
-    fn before_insertion(&self, data: &[u8], loc: usize, cols: usize, area: bool) -> Result<bool> {
-        if self.action != Action::Insert {
-            return Ok(false);
-        }
+    // A relative offset remains valid if all members and every referenced
+    // line undergo the same translation. Otherwise expand before shifting,
+    // including when offsets wrap around the worksheet boundary.
+    fn together(&self, data: &[u8], loc: usize, cols: usize, area: bool) -> Result<bool> {
         let axis = if self.rows { 0 } else { 8 };
         let first = get(data, axis)?;
         let last = get(data, axis + 4)?;
-        if first > last || last >= self.at {
+        if first > last || last >= self.limit() {
             return Ok(false);
         }
+        let (mut low, mut high) = (first, last);
         for i in 0..=usize::from(area) {
             let col = read_u16_le_at(data, cols + 2 * i)?;
             let (offset, relative) = if self.rows {
@@ -88,17 +85,30 @@ impl Shift<'_> {
             } else {
                 (u32::from(col & 0x3fff), col & 0x4000 != 0)
             };
-            let end = if relative {
-                let low = first.wrapping_add(offset) % self.limit();
-                low + (last - first)
+            let start = if relative {
+                first.wrapping_add(offset) % self.limit()
             } else {
+                // Mixed endpoints need a separate edit of the absolute one.
+                if self.point(offset)? != offset {
+                    return Ok(false);
+                }
                 offset
             };
-            if end >= self.at {
-                return Ok(false);
-            }
+            low = low.min(start);
+            high = high.max(if relative {
+                start + (last - first)
+            } else {
+                start
+            });
         }
-        Ok(true)
+        if high >= self.limit()
+            || matches!(self.action, Action::Move(_) if low < high && (low..=high).contains(&self.at))
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .interval(low, high)?
+            .is_some_and(|(a, b)| b < self.limit() && b - a == high - low))
     }
 
     /// Shift the references of a record. `still` tells that the cell with the
@@ -206,10 +216,12 @@ impl Shift<'_> {
                     if k == kind::SHR_FMLA
                         && local
                         && matches!(data[start] & 0x1f, 12 | 13)
-                        && self.before_insertion(data, loc, cols, area)?
+                        && self.together(data, loc, cols, area)?
                     {
                         if let Some(usage) = uses.last_mut() {
                             usage.applies = true;
+                            usage.moved = !still;
+                            affected.text |= !still;
                             usage.area = area;
                         }
                         continue;

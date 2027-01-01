@@ -1,6 +1,8 @@
 //! Layout and timing assignments through the binary PowerPoint facade.
 #![cfg(feature = "ppt")]
 
+#[path = "ppt_slide_layout/masters.rs"]
+mod masters;
 #[path = "ppt_slide_layout/timing.rs"]
 mod timing;
 
@@ -86,7 +88,7 @@ fn changes_master_by_native_id_and_preserves_the_other_slides() {
                 .set(SLIDE, wire_entries(&["masterId=2147483651"][..]))
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
     }
 }

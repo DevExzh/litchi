@@ -522,3 +522,27 @@ fn explicit_empty_names_survive_replay_without_changing_the_default() {
         }
     }
 }
+
+#[test]
+fn sound_history_limit_suggests_smaller_batches() {
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let source_wave = source();
+    let source = blank();
+    let err = source
+        .edit_with_options(
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+            |edit| {
+                edit.add(
+                    "/slide[1]",
+                    NewNode::wire("audio").prop(litchi_ops::Key::wire("src"), source_wave.as_str()),
+                )
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::LimitExceeded);
+    assert!(err.suggestion().unwrap().contains("smaller batches"));
+}

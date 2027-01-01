@@ -54,14 +54,13 @@ class ClassifyTests(unittest.TestCase):
     def classify(self, calls, elements=(PARAGRAPH, CHART)):
         return corpus.classify(calls, {"docx": registry(list(elements))})
 
-    def test_pass_resident_and_translated(self):
+    def test_pass_and_resident(self):
         verdicts = self.classify([
             call(),
             call(verb="open", result="skip"),
-            call(fmt="pptx", kind="slide", detail="translated:D4"),
         ])
-        self.assertEqual([v.kind for v in verdicts], ["passed", "delta", "delta"])
-        self.assertEqual([v.rule for v in verdicts[1:]], ["D5", "D4"])
+        self.assertEqual([v.kind for v in verdicts], ["passed", "delta"])
+        self.assertEqual(verdicts[1].rule, "D5")
 
     def test_registry_gap_agrees(self):
         (verdict,) = self.classify([call(kind="chart", result="unsupported_element")])
@@ -111,6 +110,19 @@ class ClassifyTests(unittest.TestCase):
         (bug,) = corpus.skipped_verdicts([call(result="warned", detail="align")], regs)
         self.assertEqual(bug[1].kind, "bug")
 
+    def test_context_skips_only_override_listed_contexts(self):
+        chart = {"element": "chart", "operations": {"add": True},
+                 "properties": {"labelPos": {"type": "string", "add": True, "set": True, "get": True}}}
+        regs = {"xlsx": corpus.Registry("xlsx", {"elements": [chart], "gaps": []}, [])}
+        listed = call(script="excel/charts/charts-area.sh", line=275, fmt="xlsx", kind="chart",
+                      result="warned", detail="labelPos")
+        other = call(script="excel/charts/charts-area.sh", line=999, fmt="xlsx", kind="chart",
+                     result="warned", detail="labelPos")
+        first, second = corpus.skipped_verdicts([listed, other], regs)
+        self.assertEqual(first[1].kind, "gap")
+        self.assertEqual(first[1].rule, "xlsx|add|chart|context-parity|labelPos")
+        self.assertEqual(second[1].kind, "bug")
+
     def test_skipped_lists_are_complete(self):
         # The outcome lists every skipped name; a `head.{...}`
         # group stands for consecutive names sharing a first segment.
@@ -147,19 +159,19 @@ class ClassifyTests(unittest.TestCase):
         # property is explained by the skip.
         (other,) = self.classify([call(result="invalid_value", detail="size", after_skip="x")])
         self.assertEqual(other.kind, "bug")
-        # The call's own failure is classified first (here a recorded delta).
-        (delta,) = self.classify([call(verb="batch", fmt="pptx", kind="", result="missing_property",
-                                       detail="layout", after_skip="transition")])
-        self.assertEqual((delta.kind, delta.rule), ("delta", "D4b"))
+        # The call's own failure is classified first (here a named value gap).
+        (own,) = self.classify([call(verb="add", fmt="pptx", kind="cell",
+                                     result="invalid_value", detail="fill", after_skip="size")])
+        self.assertEqual((own.kind, own.rule), ("gap", "G6"))
         # A later path into the failed add is a cascade.
         after = self.classify([row, call(verb="set", result="path_not_found", target="p")])
         self.assertEqual(after[1].kind, "cascade")
 
-    def test_batch_slide_without_layout_is_delta_d4b(self):
+    def test_tracked_removal_refusal_is_g4(self):
         (verdict,) = self.classify([
-            call(verb="batch", fmt="pptx", kind="", result="missing_property", detail="layout"),
+            call(verb="remove", result="unsupported_property", detail="revision.author"),
         ])
-        self.assertEqual((verdict.kind, verdict.rule), ("delta", "D4b"))
+        self.assertEqual((verdict.kind, verdict.rule), ("gap", "G4"))
 
     def test_fatal_results_are_bugs(self):
         (verdict,) = self.classify([call(result="internal_error")])
@@ -181,7 +193,7 @@ class GenerateTests(unittest.TestCase):
         verdicts = corpus.classify(calls, {"docx": registry([PARAGRAPH])})
         first = corpus.render(calls, verdicts, "abc")
         self.assertEqual(first, corpus.render(calls, verdicts, "abc"))
-        self.assertIn("| word | 2 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1/1 |", first)
+        self.assertIn("| word | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 1/1 |", first)
 
     def test_the_table_is_written_only_to_the_named_file(self):
         with self.assertRaises(SystemExit):

@@ -38,6 +38,7 @@ mod notice;
 pub(crate) mod read;
 mod table;
 mod vocab;
+mod watermark;
 mod write;
 
 #[cfg(test)]

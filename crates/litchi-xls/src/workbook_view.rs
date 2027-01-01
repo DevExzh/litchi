@@ -366,9 +366,6 @@ fn parse_window1(data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<Workboo
     let height_twips = extent(read_i16(data, 6));
     // MS-XLS 2.4.345: the nine reserved flag bits "MUST be ignored".
     let flags = read_u16(data, 8) & 0x007f;
-    if flags & 0x0004 != 0 && flags & 0x0001 == 0 {
-        return invalid(WINDOW1_RECORD_TYPE, "Window1 fVeryHidden requires fHidden");
-    }
     let ratio = read_u16(data, 16);
     if ratio > 1000 {
         return invalid(WINDOW1_RECORD_TYPE, "sheet tab ratio must be at most 1000");
@@ -380,7 +377,9 @@ fn parse_window1(data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<Workboo
         height_twips,
         hidden: flags & 0x0001 != 0,
         minimized: flags & 0x0002 != 0,
-        very_hidden: flags & 0x0004 != 0,
+        // Excel sets fVeryHidden alone in the workbooks of embedded objects.
+        // It only qualifies a hidden window.
+        very_hidden: flags & 0x0005 == 0x0005,
         shows_horizontal_scrollbar: flags & 0x0008 != 0,
         shows_vertical_scrollbar: flags & 0x0010 != 0,
         shows_sheet_tabs: flags & 0x0020 != 0,
@@ -502,7 +501,8 @@ mod tests {
         assert!(parse_window1(&reserved).is_ok());
         let mut very_hidden_without_hidden = valid_window();
         very_hidden_without_hidden[8] |= 0x04;
-        assert!(parse_window1(&very_hidden_without_hidden).is_err());
+        let window = parse_window1(&very_hidden_without_hidden).unwrap();
+        assert!(!window.hidden() && !window.very_hidden());
 
         let mut collector = WorkbookViewCollector::new();
         collector
