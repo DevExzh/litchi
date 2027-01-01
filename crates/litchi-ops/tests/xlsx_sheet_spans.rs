@@ -219,3 +219,101 @@ fn punctuation_in_a_spaced_sheet_name_is_not_a_selector_operator() {
         assert!(removed.find(&path).unwrap().is_none());
     }
 }
+
+#[test]
+fn changed_utf16_worksheets_publish_as_utf8_and_undo_exactly() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsx/sheet-tab-color.xlsx");
+    for (encoding, encode) in ["UTF-16LE", "UTF-16BE"]
+        .into_iter()
+        .zip([u16::to_le_bytes, u16::to_be_bytes])
+    {
+        let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..input.len() {
+            let mut part = input.by_index(i).unwrap();
+            if part.name().unwrap() != CALC[1..] {
+                out.raw_copy_file(part).unwrap();
+                continue;
+            }
+            let mut sheet = String::new();
+            part.read_to_string(&mut sheet).unwrap();
+            let sheet = sheet.replace("UTF-8",encoding).replace("<sheetData/>",r#"<sheetData><!--前📈--><row r="1"><c r="A1"><f>SUM(Red:Blue!A1)</f></c></row></sheetData>"#);
+            out.start_file(&CALC[1..], zip::write::SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(&sheet.encode_utf16().flat_map(encode).collect::<Vec<_>>())
+                .unwrap();
+        }
+        let before = out.finish().unwrap().into_inner();
+        let mut shift = BatchItem::new("remove");
+        shift.path = Some("/Green/A1".into());
+        shift.props = Some(litchi_ops::Props::new().with(Key::wire("shift"), "up"));
+        let after = apply_with_undo(before.clone(), shift);
+        let moved = OpcPackage::from_bytes(&after, Default::default()).unwrap();
+        assert!(!xml(&moved, CALC).contains("SUM("));
+        for (verb, expected) in [("remove", "SUM(Blue!A1)"), ("set", "SUM(First:Blue!A1)")] {
+            let mut item = BatchItem::new(verb);
+            item.path = Some("/Red".into());
+            if verb == "set" {
+                item.props = Some(litchi_ops::Props::new().with(Key::wire("name"), "First"));
+            }
+            let after = apply_with_undo(before.clone(), item);
+            let sheet = xml(
+                &OpcPackage::from_bytes(&after, Default::default()).unwrap(),
+                CALC,
+            );
+            assert!(
+                sheet.contains(expected) && sheet.contains("UTF-8") && sheet.contains("前📈"),
+                "{sheet}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tracked_sheet_rename_warns_by_key_and_keeps_the_visibility_edit() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{ItemResult, Props};
+    let original = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let file = open_bytes(original.to_vec()).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let expected = file
+        .set("/Sheet1", props! {Key::wire("hidden")=>true})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for props in [
+        Props::new()
+            .with(Key::wire("NaMe"), "Other")
+            .with(Key::wire("hidden"), true),
+        Props::new()
+            .with(Key::wire("hidden"), true)
+            .with(Key::wire("NaMe"), "Other"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Sheet1".into());
+        item.props = Some(props);
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.message().contains("revision history"));
+        let single = file.apply_with(&item, &warn).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("NaMe"));
+        assert_eq!(single.file().to_bytes().unwrap(), expected);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch_with([&item], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&edit.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("NaMe"))
+            );
+            assert_eq!(edit.file().to_bytes().unwrap(), expected);
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                original.as_slice()
+            );
+        }
+    }
+}

@@ -133,27 +133,18 @@ fn scan_with(
     visit: Option<&mut dyn FnMut(&str)>,
 ) -> Result<Option<Hit>> {
     let content = edits.content;
-    let Some((little, mark)) = super::worksheet::encoding::utf16(content) else {
+    let std::borrow::Cow::Owned(decoded) = super::worksheet::encoding::utf8(content)? else {
         return scan_xml(edits, sheets, NsReader::from_reader(content), visit);
     };
 
-    // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
-    // buffer throughout the walk and preserve the source byte order on edit.
-    let decoded = decode_utf16(&content[mark..], little)?;
-    let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
-    let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded), visit)?;
+    // OPC publishes changed XML as UTF-8. Only install the decoded buffer
+    // when a reference changed, keeping untouched UTF-16 parts byte-exact.
+    let mut utf8 = Rewrites::new(&decoded, edits.order);
+    let hit = scan_xml(&mut utf8, sheets, NsReader::from_reader(&decoded), visit)?;
     if hit.is_none()
         && let Some(after) = utf8.finish()
     {
-        let text = std::str::from_utf8(&after)
-            .map_err(|_| invalid("invalid UTF-16 in worksheet dependency XML"))?;
-        let encode = if little {
-            u16::to_le_bytes
-        } else {
-            u16::to_be_bytes
-        };
-        edits.output.extend_from_slice(&content[..mark]);
-        edits.output.extend(text.encode_utf16().flat_map(encode));
+        edits.output = after;
         edits.copied = content.len();
     }
     Ok(hit)
@@ -684,13 +675,14 @@ mod tests {
     }
 
     #[test]
-    fn utf16_ranges_keep_their_encoding_and_surrounding_bytes_on_removal() {
+    fn changed_utf16_ranges_publish_as_utf8_and_keep_surrounding_text() {
         let catalog = ["One", "Middle", "Three"];
         let order = SheetOrder::new(&catalog, &[0, usize::MAX, 1], None).unwrap();
         let xml = format!(
             r#"<?xml version="1.0" encoding="utf-16"?><root xmlns="{S}"><!-- 前📈 --><f>SUM(Middle:Three!A1)</f><hyperlink location="One:Middle!A2"/></root>"#
         );
         let expected = xml
+            .replace("utf-16", "UTF-8")
             .replace("Middle:Three!", "Three!")
             .replace("One:Middle!", "One!");
         for encode in [u16::to_le_bytes, u16::to_be_bytes] {
@@ -707,7 +699,7 @@ mod tests {
                 assert_eq!(observed, "SUM(Middle:Three!A1)");
                 let mut edits = Rewrites::new(original, order.as_ref());
                 assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
-                assert_eq!(edits.finish().unwrap(), &bytes(&expected)[skip..]);
+                assert_eq!(edits.finish().unwrap(), expected.as_bytes());
             }
         }
     }

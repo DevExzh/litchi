@@ -33,10 +33,6 @@ pub fn parse_transition(record: &Record) -> Result<TransitionInfo> {
 
     let slide_time = U32::<LittleEndian>::read_from_bytes(&record.data[0..4]).map_or(0, U32::get);
 
-    if slide_time > 0 {
-        transition.advance_time_ms = Some(slide_time);
-    }
-
     let sound_id_ref = U32::<LittleEndian>::read_from_bytes(&record.data[4..8]).map_or(0, U32::get);
 
     let effect_direction = record.data.get(8).copied().unwrap_or(0);
@@ -51,7 +47,10 @@ pub fn parse_transition(record: &Record) -> Result<TransitionInfo> {
     (transition.transition_type, transition.direction) =
         parse_transition_visual(effect_type, effect_direction);
     transition.speed = parse_transition_speed(effect_speed);
-    transition.advance_mode = parse_advance_mode(flags, slide_time > 0);
+    // PowerPoint can retain a delay after automatic advance is disabled.
+    let automatic = flags & (1 << 10) != 0;
+    transition.advance_time_ms = (automatic || slide_time != 0).then_some(slide_time);
+    transition.advance_mode = parse_advance_mode(flags, automatic);
     transition.loop_sound = (flags & 0x40) != 0;
 
     if sound_id_ref > 0 {
@@ -71,8 +70,9 @@ pub(super) fn parse_transition_visual(
     let undefined = (TransitionType::Undefined, TransitionDirection::None);
     match effect_type {
         0 => match direction {
-            0 => (TransitionType::None, TransitionDirection::None),
+            0 => (TransitionType::Cut, TransitionDirection::None),
             1 => (TransitionType::Cut, TransitionDirection::ThroughBlack),
+            super::NO_EFFECT_DIRECTION => (TransitionType::None, TransitionDirection::None),
             _ => undefined,
         },
         1 => (TransitionType::Random, TransitionDirection::None),
@@ -242,6 +242,10 @@ mod tests {
     fn parses_spec_transition_visuals_without_shifted_names() {
         assert_eq!(
             parse_transition_visual(0, 0),
+            (TransitionType::Cut, TransitionDirection::None)
+        );
+        assert_eq!(
+            parse_transition_visual(0, 2),
             (TransitionType::None, TransitionDirection::None)
         );
         assert_eq!(

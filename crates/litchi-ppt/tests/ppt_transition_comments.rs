@@ -82,12 +82,11 @@ fn with_links_ppt_exposes_slide_timing_and_advance_mode() {
             .transition()
             .expect("parse transition")
             .expect("slide 1 has an SSSlideInfoAtom");
-        // Raw atom: slideTime=1024ms, effect=0, nonstandard direction=2,
-        // flags=0x11 (manual advance + sound). MS-PPT permits only direction
-        // 0 or 1 for effect 0, so the visual is explicitly undefined.
-        assert_eq!(transition.transition_type, TransitionType::Undefined);
+        // PowerPoint uses direction 2 for no effect. Flags 0x11 enable
+        // manual advance and sound, leaving the stored delay inactive.
+        assert_eq!(transition.transition_type, TransitionType::None);
         assert_eq!(transition.speed, TransitionSpeed::Medium);
-        assert_eq!(transition.advance_mode, AdvanceMode::Both);
+        assert_eq!(transition.advance_mode, AdvanceMode::OnClick);
         assert_eq!(transition.advance_time_ms, Some(1024));
 
         let timing = slides[0].timing().expect("slide 1 has timing");

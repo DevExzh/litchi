@@ -7,7 +7,7 @@ use super::{
 use crate::embedded::object::Editor;
 use crate::{RecordType as T, record_wire as wire};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -15,6 +15,34 @@ fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "notes",
         reason: "check the slide and notes references in PowerPoint and use set for an existing page",
+    })
+}
+
+/// Only the first forward link to a shared page is displayed by PowerPoint.
+fn slide_link(before: &[u8], owner: Owner, id: u32) -> Result<Rewrite> {
+    let path = &[T::SlideAtom as u16];
+    let atom = blank::find_nested(before, path)?.ok_or_else(unsupported)?;
+    let mut data = wire::payload(atom)?.to_vec();
+    data.get_mut(16..20)
+        .ok_or_else(unsupported)?
+        .copy_from_slice(&id.to_le_bytes());
+    Ok(Rewrite {
+        owner,
+        before: before.into(),
+        after: blank::replace_nested(before, path, &data)?.into(),
+    })
+}
+
+/// Change only the back-reference of a surviving notes page.
+fn transfer_page(before: &[u8], persist: u32, slide: u32, atom: &[u8]) -> Result<Rewrite> {
+    let mut data = wire::payload(atom)?.to_vec();
+    data.get_mut(..4)
+        .ok_or_else(unsupported)?
+        .copy_from_slice(&slide.to_le_bytes());
+    Ok(Rewrite {
+        owner: Owner::Persist(persist),
+        before: before.into(),
+        after: blank::replace_nested(before, &[T::NotesAtom as u16], &data)?.into(),
     })
 }
 
@@ -150,13 +178,15 @@ impl Transaction {
 
     /// A notes list entry makes its page live even after the slide goes
     /// away. `PowerPoint` rejects the dangling `NotesAtom.slideIdRef`. Leave
-    /// both persisted pages intact for undo and detach just the list entry.
+    /// detached pages intact for undo. Transfer a shared page only when its
+    /// owner was deleted, using the first reference in the final slide order.
     ///
     /// Leaves the record editor in `editor` when it had to open one, so that
     /// the caller can go on with it.
     pub(super) fn without_orphaned_notes(
         &self,
         editor: &mut Option<Editor>,
+        pages: &mut Vec<Rewrite>,
     ) -> Result<Option<Vec<u8>>> {
         let doc = &self.working.document;
         let Some(index) = doc.structure().notes_list_child_index() else {
@@ -185,9 +215,29 @@ impl Transaction {
                         source.record().children.get(i) == doc.record().children.get(index)
                     })
         };
+        let mut removed = HashSet::new();
+        let mut affected = HashSet::new();
+        for change in &self.structural {
+            if let super::StructuralChange::Remove(slide) = change
+                && let Ok(Some(atom)) =
+                    blank::find_nested(&slide.payload.record, &[T::SlideAtom as u16])
+                && atom.len() == 32
+            {
+                let id = super::read_payload_u32(atom, 24)?;
+                if id != 0 {
+                    removed.insert(super::read_payload_u32(&slide.payload.group[0].data, 12)?);
+                    affected.insert(id);
+                }
+            }
+        }
         let opened = self
             .opened
             .as_ref()
+            // Earlier text and style edits can change a page without
+            // changing the notes list. Transfer its working record.
+            .filter(|_| {
+                (removed.is_empty() && self.changes.is_empty()) || self.formatting.is_empty()
+            })
             .filter(|_| !self.live_document_changed || same_pages());
         if opened.is_none() && editor.is_none() {
             *editor = Some(super::records_of(&self.working)?);
@@ -197,7 +247,8 @@ impl Transaction {
             (None, Some(editor)) => editor.source_record(id).ok(),
             (None, None) => None,
         };
-        let mut kept = std::collections::HashSet::new();
+        let mut kept = HashMap::new();
+        let mut shared = HashMap::new();
         for slide in slides {
             // SlideAtom.notesIdRef is the forward link. An old NotesAtom
             // can still name a slide ID since reused by a different page.
@@ -215,8 +266,53 @@ impl Transaction {
             if atom.len() != 32 {
                 return Ok(None);
             }
-            kept.insert(super::read_payload_u32(atom, 24)?);
+            let id = super::read_payload_u32(atom, 24)?;
+            let first = *kept.entry(id).or_insert(slide.slide_id());
+            if id != 0 && !self.changes.is_empty() && first != slide.slide_id() {
+                shared
+                    .entry(id)
+                    .or_insert_with(|| vec![first])
+                    .push(slide.slide_id());
+                affected.insert(id);
+            }
         }
+        let mut positions = HashMap::new();
+        if !shared.is_empty() {
+            for (index, slide) in doc.slides().iter().enumerate() {
+                positions.insert(slide.slide_id(), index);
+            }
+        }
+        let keep_page = |entry: &[u8], pages: &mut Vec<Rewrite>| -> Result<bool> {
+            let id = super::read_payload_u32(entry, 20)?;
+            let Some(&slide) = kept.get(&id) else {
+                return Ok(false);
+            };
+            if !affected.contains(&id) {
+                return Ok(true);
+            }
+            let persist = super::read_payload_u32(entry, 8)?;
+            let page = record_of(persist).ok_or_else(unsupported)?;
+            let atom = blank::find_nested(page, &[T::NotesAtom as u16])?.ok_or_else(unsupported)?;
+            let owner = super::read_payload_u32(atom, 8)?;
+            if removed.contains(&owner) {
+                pages.push(transfer_page(page, persist, slide, atom)?);
+            } else if let Some(links) = shared.get(&id)
+                && let Some(at) = links.iter().position(|&s| s == owner)
+                && let Some(&original) = positions.get(&owner)
+            {
+                // Clear only stale links that crossed the owner in this reorder.
+                for link in &links[..at] {
+                    if let Some(&index) = positions.get(link)
+                        && index > original
+                    {
+                        let before =
+                            record_of(doc.slides()[index].persist_id()).ok_or_else(unsupported)?;
+                        pages.push(slide_link(before, Owner::Slide(Position::new(index)), 0)?);
+                    }
+                }
+            }
+            Ok(true)
+        };
         let before = doc.bytes();
         super::objects::filter(before, &mut |list| {
             if wire::record_type(list)? != T::SlideListWithText.as_u16()
@@ -228,8 +324,7 @@ impl Transaction {
             let mut orphaned = false;
             let filtered = super::objects::filter(list, &mut |entry| {
                 if wire::record_type(entry)? == T::SlidePersistAtom.as_u16() {
-                    orphaned =
-                        entry.len() == 28 && !kept.contains(&super::read_payload_u32(entry, 20)?);
+                    orphaned = entry.len() == 28 && !keep_page(entry, pages)?;
                 }
                 Ok(orphaned.then(Vec::new))
             })?;
@@ -350,13 +445,12 @@ impl Transaction {
                     let before = reader.record_bytes_in_snapshot(page.persist_id())?;
                     let path = &[T::NotesAtom as u16];
                     let atom = blank::find_nested(before, path)?.ok_or_else(unsupported)?;
-                    let mut data = wire::payload(atom)?.to_vec();
-                    data[..4].copy_from_slice(&other.slide_id().to_le_bytes());
-                    changes.push(Rewrite {
-                        owner: Owner::Persist(page.persist_id()),
-                        before: before.into(),
-                        after: blank::replace_nested(before, path, &data)?.into(),
-                    });
+                    changes.push(transfer_page(
+                        before,
+                        page.persist_id(),
+                        other.slide_id(),
+                        atom,
+                    )?);
                 },
                 Err(error) => {
                     if other
@@ -427,14 +521,11 @@ impl Transaction {
                 });
             }
         }
-        let mut data = wire::payload(atom)?.to_vec();
-        data[16..20].copy_from_slice(&if text.is_some() { id } else { 0 }.to_le_bytes());
-        let after = blank::replace_nested(&source, &[T::SlideAtom.as_u16()], &data)?;
-        changes.push(Rewrite {
+        changes.push(slide_link(
+            &source,
             owner,
-            before: source.into(),
-            after: after.into(),
-        });
+            if text.is_some() { id } else { 0 },
+        )?);
         if survivor.is_none() {
             changes.push(Rewrite {
                 owner: Owner::Document,

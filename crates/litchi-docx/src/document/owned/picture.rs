@@ -6,6 +6,7 @@
 
 mod svg;
 
+use crate::document::RunAnchor;
 use litchi_core::Position;
 
 use super::super::transaction::{PictureMarkup, PictureRewrite};
@@ -213,6 +214,20 @@ impl Edit<Package> {
         &mut self,
         paragraph: &ElementPath,
         at: Option<Position>,
+        picture: &NewPicture,
+    ) -> Result<Position> {
+        self.insert_anchored_picture(paragraph, at.into(), picture)
+    }
+
+    /// As [`Self::insert_picture_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_picture_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_picture(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
         picture: &NewPicture,
     ) -> Result<Position> {
         let invalid = || Error::Refused {

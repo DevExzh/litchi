@@ -291,3 +291,148 @@ fn replay_remaps_every_grouped_numbering_id() {
         assert_eq!(property(done.file(), "/body/p[1]", "numId"), Some(id));
     }
 }
+
+#[test]
+fn relative_run_insertions_keep_the_named_side_of_a_wrapper() {
+    for (name, content) in [
+        ("ins", "<w:r><w:t>tracked</w:t></w:r>"),
+        ("del", "<w:r><w:delText>removed</w:delText></w:r>"),
+        ("moveFrom", "<w:r><w:t>old</w:t></w:r>"),
+        ("moveTo", "<w:r><w:t>new</w:t></w:r>"),
+        ("smartTag", "<w:r><w:t>tag</w:t></w:r>"),
+        ("customXml", "<w:r><w:t>custom</w:t></w:r>"),
+        (
+            "sdt",
+            "<w:sdtPr/><w:sdtContent><w:r><w:t>control</w:t></w:r></w:sdtContent>",
+        ),
+    ] {
+        let wrapper = format!(r#"<w:{name} w:id="3" w:author="Ann">{content}</w:{name}>"#);
+        let data = package(&format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>A</w:t></w:r>{wrapper}<w:r><w:t>B</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+        ));
+        for eager in [true, false] {
+            let file = open(eager, data.clone());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                for track in ["", r#","revision.author":"Bob""#] {
+                    let json = format!(
+                        r#"[{{"command":"add","parent":"/body/p[1]","type":"run","after":"/body/p[1]/r[1]","props":{{"text":"NEW"{track}}}}}]"#
+                    );
+                    let items = litchi_ops::batch::from_bytes(json.as_bytes(), &Default::default())
+                        .unwrap();
+                    let edit = file.batch(items, mode).unwrap();
+                    let ItemResult::Applied(added) = &edit.value()[0] else {
+                        panic!("{name} {track}")
+                    };
+                    let saved = reopen(edit.file(), eager);
+                    let path = added.path.as_ref().unwrap().to_string();
+                    assert_eq!(path, "/body/p[1]/r[2]", "{name} {track}");
+                    assert_eq!(text(&saved, &path), "NEW");
+                    let xml = super::document_xml(&saved);
+                    let (before, after) = xml.split_once(&wrapper).unwrap();
+                    assert!(
+                        before.contains(">A<") && before.contains(">NEW<") && after.contains(">B<"),
+                        "{xml}"
+                    );
+                    assert_eq!(
+                        edit.patch()
+                            .inverse()
+                            .apply(edit.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        data
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn inline_objects_stay_next_to_their_anchor() {
+    let control =
+        "<w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>Label</w:t></w:r></w:sdtContent></w:sdt>";
+    let bytes = package(&format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><w:r><w:t>A</w:t></w:r>{control}<w:r><w:t>B</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+    ));
+    let anchor = "/body/p[1]/r[1]";
+    let math = "<m:oMath><m:r><m:t>NEW</m:t></m:r></m:oMath>";
+    for eager in [false, true] {
+        let file = open(eager, bytes.clone());
+        for node in [
+            NewNode::wire("equation").prop(Key::wire("omml"), math),
+            NewNode::wire("bookmark")
+                .prop(Key::wire("name"), "NEW")
+                .prop(Key::wire("text"), "NEW"),
+            NewNode::wire("break").prop(Key::wire("type"), "column"),
+            NewNode::wire("field")
+                .prop(Key::wire("fieldType"), "PAGE")
+                .prop(Key::wire("text"), "NEW"),
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG_URI)
+                .prop(Key::wire("alt"), "NEW"),
+            NewNode::wire("hyperlink")
+                .prop(Key::wire("url"), "https://example.org/")
+                .prop(Key::wire("text"), "NEW"),
+        ] {
+            for (placement, after) in [
+                (Placement::before(anchor).unwrap(), false),
+                (Placement::after(anchor).unwrap(), true),
+            ] {
+                let added = file.add("/body/p[1]", node.clone().at(placement)).unwrap();
+                let result = reopen(&added.file, eager);
+                let xml = super::document_xml(&result);
+                let (before, _) = xml.split_once(control).unwrap();
+                let token = if node.kind_name() == "break" {
+                    "<w:br"
+                } else {
+                    "NEW"
+                };
+                let inserted = before.find(token).unwrap_or_else(|| panic!("{xml}"));
+                assert_eq!(before.find(">A<").unwrap() < inserted, after, "{xml}");
+                result.get(added.path.to_string().as_str()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_guide_counts_inside_its_run_and_a_later_link_does_not_move_the_anchor() {
+    let ruby = "<w:r><w:ruby><w:rt><w:r><w:t>Guide</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>Base</w:t></w:r></w:rubyBase></w:ruby></w:r>";
+    let control =
+        "<w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>Control</w:t></w:r></w:sdtContent></w:sdt>";
+    let link = r#"<w:hyperlink w:anchor="ref"><w:r><w:t>Link</w:t></w:r></w:hyperlink>"#;
+    let plain = "<w:r><w:t>A</w:t></w:r>";
+    for (run, suffix, ordinal) in [(ruby, "", 4), (plain, link, 2)] {
+        let p = format!("<w:p>{run}{control}{plain}{suffix}</w:p>");
+        let f = open(
+            false,
+            package(&format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{p}<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl><w:sectPr/></w:body></w:document>"#
+            )),
+        );
+        for (i, parent) in ["/body/p[1]", "/body/tbl[1]/tr[1]/tc[1]/p[1]"]
+            .into_iter()
+            .enumerate()
+        {
+            let target = format!("{parent}/r[1]");
+            let added = f
+                .add(
+                    parent,
+                    NewNode::wire("run")
+                        .prop(Key::wire("text"), "NEW")
+                        .at(Placement::after(target.as_str()).unwrap()),
+                )
+                .unwrap();
+            let result = reopen(&added.file, false);
+            assert_eq!(added.path.to_string(), format!("{parent}/r[{ordinal}]"));
+            assert_eq!(text(&result, &added.path.to_string()), "NEW");
+            let xml = super::document_xml(&result);
+            assert_eq!(
+                xml.split_once(">NEW<").unwrap().0.matches(control).count(),
+                i,
+                "{xml}"
+            );
+        }
+    }
+}
