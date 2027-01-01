@@ -22,6 +22,7 @@ use super::{
     Package, RemovalPlan, body_table_catalog, table_lock,
 };
 
+const ANNOTATION_AUTHOR_MESSAGE_KIND: u32 = 212;
 const COMMENT_STORAGE_MESSAGE_KIND: u32 = table_sidecars::COMMENT_STORAGE_MESSAGE_KIND;
 const RICH_TEXT_PAYLOAD_MESSAGE_KIND: u32 = 6_218;
 
@@ -365,7 +366,15 @@ fn retain_externally_referenced_storage(
         if is_mandatory_root(role) {
             continue;
         }
-        if externally_referenced.contains(&identifier) {
+        // The document author list names authors in its payload only.
+        // Keep them and their dependencies after their last comment goes.
+        if externally_referenced.contains(&identifier)
+            || (role == OwnershipRole::Sidecar
+                && object_at_index(source, index, identifier)?
+                    .messages
+                    .iter()
+                    .any(|message| message.type_ == ANNOTATION_AUTHOR_MESSAGE_KIND))
+        {
             insert_set_with_reserve(&mut retained, identifier)?;
             pending.push(identifier);
         }
