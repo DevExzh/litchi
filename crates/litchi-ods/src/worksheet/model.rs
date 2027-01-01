@@ -118,6 +118,15 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// The stored paragraphs are hidden while another cell covers this one.
+    pub(crate) fn visible_text(&self) -> &str {
+        if self.merge == Merge::Covered {
+            ""
+        } else {
+            &self.text
+        }
+    }
+
     /// Create one ordinary cell.
     pub fn new(value: CellValue, text: impl Into<String>) -> Self {
         Self {

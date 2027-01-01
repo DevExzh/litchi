@@ -175,7 +175,7 @@ pub(super) fn inherit(
     position: usize,
     actions: &mut super::SheetActions,
 ) -> Result<()> {
-    use super::{Action, Cell, Payload};
+    use super::{Action, Payload};
     if actions.cells.is_empty() {
         return Ok(());
     }
@@ -206,26 +206,12 @@ pub(super) fn inherit(
         else {
             continue;
         };
-        let Some(column) = store
-            .column_entry(at.column())
-            .and_then(|c| c.properties.style)
-        else {
+        let Some(style) = inherited_style(store, at) else {
             continue;
         };
         if actions.number_formats.contains_key(&at) {
             continue;
         }
-        // A stored cell style takes priority even when it says General.
-        if let Some(cell) = store.entry(at)
-            && (cell.style.is_some() || !matches!(cell.cell, Cell::Empty))
-        {
-            continue;
-        }
-        let row = store
-            .row_entry(at.row())
-            .and_then(|r| r.properties.style)
-            .filter(|_| store.row(at.row()).custom_format());
-        let style = row.unwrap_or(column);
         let code = if let Some(code) = codes.get(&style) {
             Arc::clone(code)
         } else {
@@ -240,4 +226,57 @@ pub(super) fn inherit(
         actions.number_formats.insert(at, Some(code));
     }
     Ok(())
+}
+
+fn inherited_style(store: &crate::cell::Store, at: crate::Address) -> Option<u32> {
+    let column = store.column_entry(at.column())?.properties.style?;
+    // A stored cell style takes priority even when it says General.
+    if let Some(cell) = store.entry(at)
+        && (cell.style.is_some() || !matches!(cell.cell, crate::Cell::Empty))
+    {
+        return None;
+    }
+    let row = store
+        .row_entry(at.row())
+        .and_then(|r| r.properties.style)
+        .filter(|_| store.row(at.row()).custom_format());
+    Some(row.unwrap_or(column))
+}
+
+impl crate::Worksheet {
+    /// Format used to enter a new scalar, including inherited column defaults.
+    /// With a column format change, only a distinct local format survives.
+    #[doc(hidden)]
+    pub fn input_format(
+        &self,
+        at: crate::Address,
+        changing_column: bool,
+    ) -> Result<Option<crate::style::Format>> {
+        use crate::style::cell_format::raw::number_format_id;
+        let store = self.store()?;
+        if self.owner.style_count()? == 0 {
+            return Ok(None);
+        }
+        let local = store.entry(at).and_then(|cell| cell.style);
+        if changing_column {
+            let Some(local) = local else { return Ok(None) };
+            let format = self.owner.format(local)?;
+            let number = format.number_format();
+            if number.is_general() {
+                return Ok(None);
+            }
+            let column = store
+                .column_entry(at.column())
+                .and_then(|c| c.properties.style)
+                .unwrap_or(0);
+            let previous = self.owner.format(column)?;
+            return Ok(
+                (number_format_id(&number) != number_format_id(&previous.number_format()))
+                    .then_some(format),
+            );
+        }
+        self.owner
+            .format(local.or_else(|| inherited_style(store, at)).unwrap_or(0))
+            .map(Some)
+    }
 }

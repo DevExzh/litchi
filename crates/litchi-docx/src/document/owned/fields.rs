@@ -1,5 +1,6 @@
 //! Field refresh primitives on the package-bound edit.
 
+use crate::document::RunAnchor;
 use litchi_core::Position;
 
 use super::super::transaction::fields::{FieldOptions, Fields, Outcome, Update};
@@ -237,6 +238,22 @@ impl<P: Clone> Edit<P> {
             .insert_bookmark_at(paragraph, at, name, text)
     }
 
+    /// As [`Self::insert_bookmark_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_bookmark_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_bookmark(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
+        name: &str,
+        text: Option<&str>,
+    ) -> Result<i64> {
+        self.inner_mut()?
+            .insert_anchored_bookmark(paragraph, at, name, text)
+    }
+
     /// Change zero-based main-story form fields, or remove them and their
     /// visible results when `change` is `None`.
     ///
@@ -296,5 +313,22 @@ impl<P: Clone> Edit<P> {
     ) -> Result<Position> {
         self.inner_mut()?
             .insert_formatted_field_at(paragraph, at, instruction, result, options)
+    }
+
+    /// As [`Self::insert_formatted_field_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_formatted_field_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_field(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
+        instruction: &str,
+        result: Option<&str>,
+        options: FieldOptions,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_anchored_field(paragraph, at, instruction, result, options)
     }
 }

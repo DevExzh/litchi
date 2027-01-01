@@ -35,6 +35,11 @@ use crate::selector::{SheetSelector, TableSelector};
 
 structure::structural_family!("table-lifecycle");
 
+// The registry codec checks every added or removed external reference
+// against every stored edge. Limit the work in a single pass over a
+// tall table's directory while keeping one atomic package publication.
+const REFERENCE_GROUP: usize = 256;
+
 /// A typed, content-redacted table-lifecycle failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
@@ -97,8 +102,10 @@ pub enum Refusal {
         columns: u32,
     },
     /// The workbook has no table whose structure a new table can copy, and
-    /// its theme no table style preset to build one from.
-    #[error("the workbook has no table to copy and its theme no table style preset")]
+    /// its theme has no unambiguous table style preset to build one from.
+    #[error(
+        "the first table needs a consistent table style preset. Choose a theme with a table style in Numbers"
+    )]
     NoTemplate,
     /// This edit already holds its single operation.
     #[error("a table-lifecycle operation is already staged")]
@@ -209,7 +216,7 @@ impl Edit<'_> {
     /// Stage a new empty table named `name` with `rows` rows and `columns`
     /// columns, appended after the sheet's drawables. Its structure (styles,
     /// header rows and columns, sizes) is copied from the workbook's first
-    /// table.
+    /// table. With no tables left, the first table uses the workbook theme.
     ///
     /// # Errors
     ///
@@ -586,6 +593,16 @@ pub(super) fn remove_table(
     let mut transition = Transition::default();
     if let Some(registry) = metadata::registry(&working)? {
         transition.remove_objects(&registry, &removed_list)?;
+    }
+    // Drop the extra strip edges before releasing their identifiers.
+    if transition.external_removals.len() > REFERENCE_GROUP {
+        let remaining = transition.external_removals.split_off(REFERENCE_GROUP);
+        let mut batch = Transition::default();
+        for group in remaining.chunks(REFERENCE_GROUP) {
+            batch.external_removals.extend_from_slice(group);
+            metadata::apply(&mut working, &batch, None, &[])?;
+            batch.external_removals.clear();
+        }
     }
     // A removed suffix of the identifier space lowers the watermark, as the
     // host editor releases it.

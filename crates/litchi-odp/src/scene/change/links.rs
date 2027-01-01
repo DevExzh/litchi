@@ -5,7 +5,7 @@ use super::{
 };
 use crate::attributes::{Bindings, Cursor};
 use crate::scene::{
-    Run, RunKind,
+    NestedStyle, Run, RunKind,
     parts::{raw_attributes, unescape},
 };
 use litchi_odf_common::namespace::{OFFICENS, TEXTNS, XLINKNS};
@@ -22,7 +22,7 @@ impl Run {
 
 pub(super) struct Edit<'a> {
     pub(super) run: &'a Run,
-    pub(super) inner_styles: Vec<String>,
+    pub(super) inner_styles: Vec<NestedStyle>,
     href: Option<&'a str>,
     title: Option<Option<&'a str>>,
     pub(super) pieces: Vec<(std::ops::Range<usize>, Fragment)>,
@@ -281,7 +281,7 @@ struct Pieces<'a> {
     first: bool,
     last_end: usize,
     inherited: Vec<(String, String)>,
-    styles: std::slice::Iter<'a, String>,
+    styles: std::slice::Iter<'a, NestedStyle>,
 }
 impl Pieces<'_> {
     fn begin(&mut self, target: &mut Target<'_>, scope: &Bindings<'_>, raw: &str) -> Result<()> {
@@ -386,7 +386,9 @@ impl Pieces<'_> {
                     let name = e.local_name();
                     let local = name.as_ref();
                     let style = scope.attribute(raw, TEXTNS, "style-name");
-                    let derived = style.and_then(|_| self.styles.next());
+                    let derived = style
+                        .and_then(|_| self.styles.next())
+                        .map(|s| s.name.as_str());
                     if local == b"a" {
                         self.begin(target, &scope, raw)?;
                         // Mixed content can start with character data. Only a

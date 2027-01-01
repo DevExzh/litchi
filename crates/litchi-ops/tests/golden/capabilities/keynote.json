@@ -905,7 +905,7 @@
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1326,11 +1326,11 @@
     {
       "subject": "operation",
       "verb": "remove",
-      "element": "table",
-      "context": "a slide table, chart or group",
+      "element": "chart",
+      "context": "a slide chart or group",
       "code": "unsupported_capability",
-      "followUp": "follow-up: structural removal of tables, charts and groups",
-      "reason": "the leaf's drawable removal refuses tables, charts and groups"
+      "followUp": "follow-up: remove charts and groups with their owned objects",
+      "reason": "removing a chart or group needs to account for its data or children"
     },
     {
       "subject": "operation",
