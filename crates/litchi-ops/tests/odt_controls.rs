@@ -343,3 +343,52 @@ fn native_control_identity_requires_a_raw_path() {
         "First"
     );
 }
+
+#[test]
+fn date_controls_keep_their_place_and_refusals_name_the_choices() {
+    let file = sample("c:date='true' c:current-date='2026-01-02T00:00:00Z'", "Day");
+    let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
+    let file = open_bytes(xml.replacen("c:plain-text=\"true\" ", "", 1).into_bytes()).unwrap();
+    assert_eq!(get(&file, TEXT, "type"), "date");
+    assert_eq!(get(&file, CHECK, "checked"), "true");
+    assert_eq!(
+        file.set(TEXT, Props::from_wire([("text", "Tomorrow")]))
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedProperty
+    );
+    let renamed = verify(&file, TEXT, &[("alias", "Due")]);
+    let removed = verify(&renamed, TEXT, &[]);
+    assert_eq!(get(&removed, "/body/p[1]", "text"), "abY");
+    for (path, key, value) in [(MENU, "text", "Blue"), (LIST, "result", "7")] {
+        let error = file
+            .set(path, Props::from_wire([(key, value)]))
+            .unwrap_err();
+        let detail = std::error::Error::source(&error).unwrap().to_string();
+        assert!(detail.contains("Red, Green"), "{detail}");
+    }
+}
+
+#[test]
+fn a_field_drawn_in_a_tracked_deletion_is_not_removed_alone() {
+    let xml = String::from_utf8(sample("", "York").to_bytes().unwrap()).unwrap();
+    let drawn = r#"<d:control d:control="box"/>"#;
+    let without = xml.replacen(drawn, "", 1);
+    let deleted = format!(
+        "</office:forms><text:tracked-changes><text:changed-region text:id=\"c\"><text:deletion>\
+         <office:change-info/><text:p>{drawn}</text:p></text:deletion></text:changed-region>\
+         </text:tracked-changes>"
+    );
+    let tracked = without.replacen("</office:forms>", &deleted, 1);
+    let file = open_bytes(tracked.into_bytes()).unwrap();
+    assert_eq!(
+        file.remove("/formfield[@name=Box]").unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    verify(&file, LIST, &[]);
+    verify(
+        &open_bytes(without.into_bytes()).unwrap(),
+        "/formfield[@name=Box]",
+        &[],
+    );
+}

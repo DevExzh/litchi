@@ -49,6 +49,16 @@ fn splice(out: &mut Vec<Splice>, range: Range<usize>, bytes: String) {
 }
 
 impl Control {
+    fn not_listed(&self) -> Error {
+        let more = if self.items.len() > 20 { ", …" } else { "" };
+        let items = &self.items[..self.items.len().min(20)];
+        invalid(format!(
+            "choose one of the {} items, counted from 0: {}{more}",
+            self.items.len(),
+            items.join(", ")
+        ))
+    }
+
     fn replacement(&self, body: Body<'_>, update: &Update) -> Result<Vec<Splice>> {
         let source = self.source;
         let inline = source.parent != NodeId::BODY;
@@ -115,6 +125,12 @@ impl Control {
                     "use checked to change a check box".into(),
                 ));
             },
+            // Writer also stores the date itself, which the text must match.
+            Some(_) if matches!(self.kind, "date" | "picture") => {
+                return Err(Error::Unsupported(
+                    "set a date or picture control in Writer".into(),
+                ));
+            },
             Some(Value::Result(_)) if self.kind != "dropdown" => {
                 return Err(Error::Unsupported(
                     "use result on an unbound drop-down field".into(),
@@ -123,9 +139,7 @@ impl Control {
             Some(value) => {
                 let (text, at) = match value {
                     Value::Result(i) => (
-                        self.items.get(*i).ok_or_else(|| {
-                            invalid("the selected item is outside the control list")
-                        })?,
+                        self.items.get(*i).ok_or_else(|| self.not_listed())?,
                         Some(*i),
                     ),
                     Value::Text(s) => (s, None),
@@ -143,7 +157,7 @@ impl Control {
                         let mut matches = self.items.iter().enumerate().filter(|(_, s)| *s == text);
                         let selected = at
                             .or_else(|| matches.next().map(|(i, _)| i))
-                            .ok_or_else(|| invalid("select a label from the control's items"))?;
+                            .ok_or_else(|| self.not_listed())?;
                         if at.is_none() && matches.next().is_some() {
                             return Err(invalid("duplicate drop-down labels are ambiguous"));
                         }
@@ -173,7 +187,9 @@ impl Control {
                 ))
         {
             return Err(Error::Unsupported(
-                "unlock the control or edit its binding or rich content in Writer".into(),
+                "this control is locked, read-only or bound, allows several choices or holds \
+                 rich content; edit it in Writer"
+                    .into(),
             ));
         }
         if body.has_rebound_prefixes() {
@@ -308,6 +324,14 @@ impl BodyEdits {
             {
                 return Err(Error::Unsupported(
                     "unlock the control or remove its references in Writer first".into(),
+                ));
+            }
+            // Writer keeps the drawing of a control in a tracked deletion in
+            // the deleted text, which the body index skips.
+            if c.source.parent == NodeId::BODY && c.anchor.is_none() && body.drawn_elsewhere(&range)
+            {
+                return Err(Error::Unsupported(
+                    "accept or reject the tracked deletion that holds the control first".into(),
                 ));
             }
             let mut deletions = Vec::new();

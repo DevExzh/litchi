@@ -1119,8 +1119,9 @@ litchi set survey.odt '/body/p[3]/sdt[1]' --prop text=Green
 
 Use `query sdt` for Writer’s inline content controls. Set `text` for
 plain text, a combo box or a drop-down label, and `checked` for a check
-box. Use `name` to rename a form field and `alias` to rename an inline
-control. Edit bound fields, locked values or complex content in Writer.
+box. Date and picture controls are listed, but set them in Writer.
+Controls in headers and footers are not listed. Use `name` to rename a
+form field and `alias` to rename an inline control. Edit bound fields, locked values or complex content in Writer.
 Removing a form field removes its drawing anchor. Removing an inline
 control also removes its displayed value. A dump warns about controls
 because it cannot recreate them. Word can show the inline text but

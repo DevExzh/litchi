@@ -64,6 +64,30 @@ impl<'a> Body<'a> {
         Ok(start..start + all[start..].partition_point(|c| c.source.parent == parent))
     }
 
+    /// Whether a drawing that the index skips shows the form control at `range`.
+    fn drawn_elsewhere(self, range: &Range<usize>) -> bool {
+        let (xml, p) = (self.content(), self.prefixes());
+        let Some(end) = xml::tag_end(xml.as_bytes(), range.start) else {
+            return false;
+        };
+        let tag = &xml[range.start..end];
+        let id = xml::attribute(tag, p, Ns::Form, "id")
+            .or_else(|| xml::attribute(tag, p, Ns::Xml, "id"));
+        id.is_some()
+            && xml.match_indices(":control").any(|(at, name)| {
+                if !xml.as_bytes()[at + name.len()..]
+                    .first()
+                    .is_some_and(u8::is_ascii_whitespace)
+                {
+                    return false;
+                }
+                let start = xml[..at].rfind('<').unwrap_or(at);
+                xml::tag_end(xml.as_bytes(), start).is_some_and(|end| {
+                    xml::attribute(&xml[start..end], p, Ns::Draw, "control") == id
+                })
+            })
+    }
+
     /// The controls of this body, grouped by parent.
     pub fn controls(self) -> Result<&'a [Control]> {
         if !self.has_controls() {
@@ -114,7 +138,9 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
             (Ns::Loext, _) if yes("dropdown") => "dropdown",
             (Ns::Loext, _) if yes("combobox") => "combobox",
             (Ns::Loext, _) if yes("plain-text") => "text",
-            (Ns::Loext, _) if !yes("date") && !yes("picture") => "richtext",
+            (Ns::Loext, _) if yes("date") => "date",
+            (Ns::Loext, _) if yes("picture") => "picture",
+            (Ns::Loext, _) => "richtext",
             _ => continue,
         };
         let mut c = Control {
