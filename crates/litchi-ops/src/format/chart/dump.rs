@@ -126,6 +126,10 @@ pub(crate) fn embedded(
         built = build(&props)?;
         if kind.matches_rebuild(xml, &built) {
             omitted = None;
+        } else if source.extended
+            && let Some(text) = &mut omitted
+        {
+            super::extended::losses(&source, &Summary::read(&built).ok()?, xml, text);
         }
     }
     let bytes = built.len();

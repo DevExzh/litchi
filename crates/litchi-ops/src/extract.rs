@@ -22,7 +22,7 @@ use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 pub(crate) mod package;
 
 impl File {
-    /// Write a picture or embedded file at a path, or every match of a selector.
+    /// Write pictures, embedded files or charts selected by a path or selector.
     ///
     /// A node path accepts an output file or an existing directory. A selector
     /// takes a directory, created if missing. Files are published individually
@@ -318,6 +318,23 @@ fn payload(
     node: &Node<'_>,
     #[cfg(feature = "xlsx")] workbook: &std::cell::OnceCell<litchi_opc::OpcPackage>,
 ) -> Result<Content> {
+    #[cfg(any(feature = "docx", feature = "pptx"))]
+    if node.kind() == ElementKind::Chart {
+        let xml = match node {
+            #[cfg(feature = "docx")]
+            Node::Docx(n) => n.chart_xml()?,
+            #[cfg(feature = "pptx")]
+            Node::Pptx(n) => n.chart_xml()?,
+            _ => None,
+        };
+        if let Some(bytes) = xml {
+            return Ok(Content {
+                bytes,
+                kind: Some("xml"),
+                name: None,
+            });
+        }
+    }
     #[cfg(feature = "odt")]
     if let Node::Odt(n) = node
         && node.kind() == ElementKind::Chart

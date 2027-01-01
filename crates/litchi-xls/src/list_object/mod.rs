@@ -65,6 +65,36 @@ pub(crate) fn simple_range(payload: &[u8], kind: u16) -> bool {
         })
 }
 
+/// Visit the differential formats without treating column names, formulas
+/// or filter criteria as formatting. Return false for opaque table layouts.
+pub(crate) fn visit_column_formats(
+    payload: &[u8],
+    kind: u16,
+    visit: &mut dyn FnMut(&[u8]),
+) -> bool {
+    let mut fields = Vec::new();
+    if payload.get(35..39) != Some(&[0; 4])
+        || ListObject::parse_fields(payload, kind, Some(&mut fields)).is_err()
+    {
+        return false;
+    }
+    for [_, _, caption_end, filter, _, cache, end] in fields {
+        // Aggregate and insert-row formats precede the column filter.
+        visit(&payload[caption_end..filter]);
+        if kind == FEATURE12_RECORD_TYPE && payload[43] == 0 && cache < end {
+            let header = &payload[cache..end];
+            let Ok(len) = codec::u32_at(header, 0, kind, "cached header size") else {
+                return false;
+            };
+            let Some(format) = header[4..].get(..len as usize) else {
+                return false;
+            };
+            visit(format);
+        }
+    }
+    true
+}
+
 /// Token arrays of custom totals in ordinary, self-contained table records.
 /// The ordinary codec records the offset before each length-prefixed total.
 pub(crate) fn total_tokens(payload: &[u8], kind: u16) -> Vec<std::ops::Range<usize>> {
