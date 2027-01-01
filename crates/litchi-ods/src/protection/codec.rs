@@ -173,17 +173,14 @@ impl Location {
         let mut depth = 0usize;
         let mut attributes = 0usize;
 
+        let offsets = litchi_odf_common::core::private::XmlOffsets::new(source);
         loop {
-            let event_start = usize::try_from(reader.buffer_position()).map_err(|_error| {
-                Error::InvalidFormat("protection XML position exceeds usize".to_string())
-            })?;
+            let event_start = offsets.position(reader.buffer_position())?;
             let (namespace, event) = reader
                 .read_resolved_event_into(&mut buffer)
                 .map_err(|error| Error::InvalidFormat(format!("XML parsing error: {error}")))?;
             let namespace = namespace_uri(&namespace);
-            let event_end = usize::try_from(reader.buffer_position()).map_err(|_error| {
-                Error::InvalidFormat("protection XML position exceeds usize".to_string())
-            })?;
+            let event_end = offsets.position(reader.buffer_position())?;
             validate_event_budget(
                 &event,
                 u64::try_from(event_start).unwrap_or(u64::MAX),
