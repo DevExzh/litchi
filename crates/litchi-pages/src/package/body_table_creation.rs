@@ -934,8 +934,9 @@ fn finish(
     }
     let mut budget = table_lock::WireBudget::new(candidate.state.source.limits())
         .map_err(|_error| Error::Verification)?;
-    let position = table_lock::native_body_table_targets_with_budget(&candidate, &mut budget)
-        .map_err(|_error| Error::Verification)?
+    let targets = table_lock::native_body_table_targets_with_budget(&candidate, &mut budget)
+        .map_err(|_error| Error::Verification)?;
+    let position = targets
         .iter()
         .position(|target| target.drawable_identifier.get() == info)
         .ok_or(Error::Verification)?;
@@ -945,6 +946,24 @@ fn finish(
     {
         return Err(Error::Verification);
     }
+    let (candidate, created_objects) = if table.rows > 256 {
+        use litchi_iwa_table::structure::{Working, create};
+        let mut working = Working::new(&candidate)?;
+        working.keep_previews();
+        let added = create::extend_storage(
+            &mut working,
+            targets[position].model_identifier.get(),
+            table.rows,
+        )?;
+        if added == 0 {
+            (candidate, created_objects)
+        } else {
+            let published = working.publish(&Default::default())?;
+            (published.package, created_objects + added)
+        }
+    } else {
+        (candidate, created_objects)
+    };
     candidate
         .body_table_cells(BodyTableSelector::index(position))
         .map_err(|_error| Error::Verification)?;

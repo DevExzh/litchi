@@ -105,6 +105,9 @@ pub(super) fn add(source: &Package, request: &Request) -> Result<(Published<Pack
     let template = scaffold(&working)?.ok_or(Error::Refused(Refusal::NoTemplate))?;
     let mut graph = create::clone_template(&mut working, shape, template, None, slide, 0.0)?;
 
+    if request.rows > 256 {
+        graph.complete_storage(&mut working, request.rows)?;
+    }
     let target = Target {
         info: graph.info,
         model: graph.model,
