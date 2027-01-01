@@ -64,3 +64,35 @@ fn layout_names_match_slide_insertion_and_typos_never_define_layouts() {
         }
     }
 }
+
+#[test]
+fn a_titled_slide_uses_the_master_styles_behind_a_byte_order_mark() {
+    use std::io::Read;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/odf/odp/tdf169979.odp");
+    let deck = litchi_ops::open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let added = deck
+        .add(
+            "/",
+            NewNode::wire("slide")
+                .prop(Key::wire("title"), "Route")
+                .prop(Key::wire("text"), "North"),
+        )
+        .unwrap();
+    check(&added.file, &added.path.to_string(), "title", "Route");
+    let bytes = added.file.to_bytes().unwrap();
+    let mut package = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice())).unwrap();
+    let mut content = String::new();
+    package
+        .by_name("content.xml")
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    for role in ["title", "outline1"] {
+        let style = format!("slideMaster1-{role}");
+        assert!(content.contains(&format!(r#"presentation:style-name="{style}""#)));
+        // The master's own style serves the slide, so no second one appears.
+        assert!(!content.contains(&format!(r#"style:name="{style}""#)));
+    }
+}
