@@ -536,6 +536,11 @@ fn node_output<'a, W: Write>(
 }
 
 fn view_warning(file: &File) {
+    if let File::Odt(owner) | File::Oth(owner) | File::Odm(owner) = file
+        && let Some(warning) = owner.revision_warning()
+    {
+        render::warnings(std::slice::from_ref(warning));
+    }
     if let File::Pages(owner) | File::Keynote(owner) | File::Numbers(owner) = file
         && let Some(warning) = owner.view_warning()
     {

@@ -21,10 +21,13 @@ enum Open {
     Numbered(u32),
     CommentEnd(u32),
     Index(u32),
+    Revision(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
     Excluded,
+    Forms,
+    Control(u32),
     /// `text:s`, `text:tab` or `text:line-break` written with an end tag.
     Space,
     /// `office:automatic-styles` of `content.xml`.
@@ -41,7 +44,9 @@ struct Builder<'x> {
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
+    controls: Vec<super::controls::Source>,
     comment_ends: Vec<(u32, std::ops::Range<u32>)>,
+    revisions: Option<Box<super::revisions::Index>>,
     indexes: Vec<std::ops::Range<u32>>,
     contents: Vec<u32>,
     native_ids: Vec<(Box<str>, u32)>,
@@ -75,8 +80,10 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         nodes: Vec::new(),
         numbered: Vec::new(),
         list_ids: Vec::new(),
+        controls: Vec::new(),
         comment_ends: Vec::new(),
         native_ids: Vec::new(),
+        revisions: None,
         indexes: Vec::new(),
         contents: Vec::new(),
         styles: Vec::new(),
@@ -105,6 +112,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
     let mut common_names = Vec::new();
     let mut common_insert = None;
     let mut shared_automatic = None;
+    let mut story_changes = false;
     if let Some(styles_xml) = styles {
         let first = styles_out.len();
         shared_automatic = common_styles(
@@ -112,6 +120,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
             &style_prefixes,
             &mut styles_out,
             &mut common_insert,
+            &mut story_changes,
         )?;
         has_common_formatting = styles_out[first..]
             .iter()
@@ -127,11 +136,15 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         numbered: builder.numbered,
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
+        revisions: builder.revisions,
+        story_changes,
         indexes: builder.indexes,
         contents: builder.contents,
         lists: Default::default(),
         comments: Default::default(),
         comment_runs: Default::default(),
+        controls: builder.controls,
+        control_values: Default::default(),
         comment_ends: builder.comment_ends,
         links: Default::default(),
         rebound_prefixes: Default::default(),
@@ -209,12 +222,14 @@ impl Builder<'_> {
         for open in self.stack.iter().rev() {
             match open {
                 Open::Node(id) => return Some((*id, direct)),
-                Open::Excluded => return None,
+                Open::Excluded | Open::Forms => return None,
                 Open::Body => return Some((0, direct)),
                 Open::Plain
+                | Open::Control(_)
                 | Open::HeaderRows
                 | Open::Space
                 | Open::Numbered(_)
+                | Open::Revision(_)
                 | Open::Index(_)
                 | Open::CommentEnd(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
@@ -225,7 +240,10 @@ impl Builder<'_> {
 
     fn in_body(&self) -> bool {
         self.stack.iter().any(|open| matches!(open, Open::Body))
-            && !self.stack.iter().any(|open| matches!(open, Open::Excluded))
+            && !self
+                .stack
+                .iter()
+                .any(|open| matches!(open, Open::Excluded | Open::Forms))
     }
 
     fn character_data(&mut self, start: u32, end: u32, formatting: bool, last_space: bool) {
@@ -297,8 +315,24 @@ impl Builder<'_> {
                 Open::CommentEnd(index as u32)
             });
         }
+        if ns == Ns::Office && local == b"forms" {
+            return Ok(Open::Forms);
+        }
         if excluded(ns, local) {
+            if ns == Ns::Text && local == b"tracked-changes" && !empty {
+                self.revisions.get_or_insert_with(Default::default);
+            }
             return Ok(Open::Excluded);
+        }
+        if self.revisions.is_some()
+            && ns == Ns::Text
+            && matches!(local, b"change" | b"change-start" | b"change-end")
+            && let Some((parent, direct)) = self.container()
+            && let Some(index) = &mut self.revisions
+        {
+            index
+                .markers
+                .push((start..end, super::NodeId(parent), direct));
         }
         if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
             return Ok(Open::HeaderRows);
@@ -368,6 +402,27 @@ impl Builder<'_> {
             }
         }
         let Some(kind) = self.kind(ns, local, start, end) else {
+            if (ns == Ns::Draw && local == b"control")
+                || (ns == Ns::Loext && local == b"content-control")
+            {
+                let mut owner = 0;
+                if ns == Ns::Loext {
+                    let Some((mut id, _)) = self.container() else {
+                        return Ok(Open::Plain);
+                    };
+                    while matches!(self.nodes[id as usize].kind, Kind::Span | Kind::Hyperlink) {
+                        id = self.nodes[id as usize].parent;
+                    }
+                    if !matches!(
+                        self.nodes[id as usize].kind,
+                        Kind::Paragraph | Kind::Heading
+                    ) {
+                        return Ok(Open::Plain);
+                    }
+                    owner = id;
+                }
+                return Ok(self.control(owner, start, end, empty));
+            }
             if ns == Ns::Text
                 && matches!(
                     local,
@@ -408,6 +463,18 @@ impl Builder<'_> {
         Ok(if empty { Open::Plain } else { Open::Node(id) })
     }
 
+    fn control(&mut self, owner: u32, start: u32, end: u32, empty: bool) -> Open {
+        let i = self.controls.len() as u32;
+        self.controls.push(super::controls::Source {
+            parent: super::NodeId(owner),
+            start,
+            open_end: end,
+            close: end,
+            end,
+        });
+        if empty { Open::Plain } else { Open::Control(i) }
+    }
+
     fn open_outside(
         &mut self,
         resolved: Option<(Ns, &[u8])>,
@@ -419,6 +486,20 @@ impl Builder<'_> {
             return self.inside_style(None, start, end);
         };
         match (ns, local) {
+            (Ns::Form, local) if self.stack.last() == Some(&Open::Forms) => {
+                if local == b"form" {
+                    Open::Forms
+                } else {
+                    self.control(0, start, end, empty)
+                }
+            },
+            (Ns::Text, b"changed-region") if self.stack.last() == Some(&Open::Excluded) => {
+                if let Some(index) = &mut self.revisions {
+                    index.regions.push(start..end);
+                    return Open::Revision((index.regions.len() - 1) as u32);
+                }
+                Open::Plain
+            },
             (Ns::Office, b"automatic-styles") if self.stack.len() == 1 => {
                 if empty {
                     self.automatic_insert = Some(AutomaticInsert::Expand(start, end));
@@ -566,6 +647,11 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
+            Open::Revision(i) => {
+                if let Some(index) = &mut self.revisions {
+                    index.regions[i as usize].end = end;
+                }
+            },
             Open::Index(i) => self.indexes[i as usize].end = end,
             Open::CommentEnd(i) => self.comment_ends[i as usize].1.end = end,
             Open::Numbered(i) => {
@@ -611,7 +697,15 @@ impl Builder<'_> {
                     self.segment = None;
                 }
             },
-            Open::Excluded => {},
+            Open::Control(i) => {
+                let source = &mut self.controls[i as usize];
+                source.close = start;
+                source.end = end;
+                if self.in_body() {
+                    self.segment = None;
+                }
+            },
+            Open::Excluded | Open::Forms => {},
         }
     }
 }
@@ -628,7 +722,7 @@ fn excluded(ns: Ns, local: &[u8]) -> bool {
                 | b"user-field-decls"
                 | b"dde-connection-decls"
                 | b"note-citation"
-        ) | (Ns::Office, b"forms" | b"binary-data")
+        ) | (Ns::Office, b"binary-data")
             | (Ns::Draw, b"object" | b"object-ole")
             | (Ns::Svg, b"title" | b"desc")
             | (Ns::Dc, _)
@@ -642,6 +736,7 @@ fn common_styles(
     prefixes: &Prefixes,
     out: &mut Vec<StyleData>,
     common_insert: &mut Option<AutomaticInsert>,
+    story_changes: &mut bool,
 ) -> Result<Option<std::ops::Range<u32>>> {
     let mut automatic = None;
     let mut insert = None;
@@ -663,6 +758,7 @@ fn common_styles(
                 let name = tag.name();
                 let resolved = prefixes.style_name(start, name.as_ref());
                 match resolved {
+                    Some((Ns::Text, b"changed-region")) => *story_changes = true,
                     Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
                         automatic = Some(start..end);
                         insert.get_or_insert(AutomaticInsert::Create(start));
