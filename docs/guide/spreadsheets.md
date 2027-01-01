@@ -52,6 +52,11 @@ omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
 cells. Excel recalculates them on open with automatic calculation enabled.
 In manual mode, recalculate the workbook in Excel.
 
+In XLSX, changing an input clears stored results of dependent formulas,
+including formulas in worksheets encoded in UTF-16, ISO-8859-1,
+Windows-1252 or US-ASCII. Litchi saves changed worksheets as UTF-8 and
+keeps the original bytes of untouched worksheets.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.

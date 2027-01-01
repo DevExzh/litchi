@@ -96,6 +96,7 @@ pub(crate) enum SourceAdmission {
 pub(crate) fn source_stream_admission(content: &[u8]) -> Option<SourceAdmission> {
     if content.len() > MAX_SHARED_SOURCE_BYTES
         || !within_mce_limits(content)
+        || encoding::unsupported(content)
         || std::str::from_utf8(content).is_err()
         || contains(content, b"AlternateContent")
         || contains(content, b"dyDescent")

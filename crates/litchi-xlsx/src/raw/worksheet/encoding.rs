@@ -15,13 +15,58 @@ fn declared(xml: &[u8]) -> Option<Vec<u8>> {
     decl.encoding()?.ok().map(Cow::into_owned)
 }
 
+#[derive(Clone, Copy)]
+enum SingleByte {
+    Latin1,
+    Windows1252,
+    Ascii,
+}
+
+impl SingleByte {
+    fn of(name: &[u8]) -> Option<Self> {
+        if name.eq_ignore_ascii_case(b"ISO-8859-1") || name.eq_ignore_ascii_case(b"latin1") {
+            Some(Self::Latin1)
+        } else if name.eq_ignore_ascii_case(b"windows-1252") || name.eq_ignore_ascii_case(b"cp1252")
+        {
+            Some(Self::Windows1252)
+        } else if name.eq_ignore_ascii_case(b"US-ASCII") || name.eq_ignore_ascii_case(b"ASCII") {
+            Some(Self::Ascii)
+        } else {
+            None
+        }
+    }
+
+    fn decode(self, byte: u8) -> char {
+        // Windows-1252 differs from Latin-1 only in the C1 range. Keep
+        // the exact characters, including both curly double quotes.
+        static C1: [char; 32] = [
+            '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+            '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ',
+            '\u{9d}', 'ž', 'Ÿ',
+        ];
+        if matches!(self, Self::Windows1252) && (0x80..0xa0).contains(&byte) {
+            C1[usize::from(byte - 0x80)]
+        } else {
+            char::from(byte)
+        }
+    }
+}
+
 pub(crate) fn unsupported(xml: &[u8]) -> bool {
     declared(xml).is_some_and(|name| !name.eq_ignore_ascii_case(b"UTF-8"))
 }
 
-// An explicit UTF-8 declaration can be wrong. Validate the bytes before
-// tracing formulas whose results might need rewriting.
+// Test the original bytes for diagnostics and the decoded buffer for tracing.
 pub(crate) fn unreadable(xml: &[u8]) -> bool {
+    if let Some(name) = declared(xml)
+        && !name.eq_ignore_ascii_case(b"UTF-8")
+    {
+        return match SingleByte::of(&name) {
+            Some(SingleByte::Ascii) => !xml.is_ascii(),
+            Some(_) => false,
+            None => true,
+        };
+    }
     utf16(xml).is_none() && std::str::from_utf8(xml).is_err()
 }
 
@@ -38,17 +83,32 @@ pub(in crate::raw) fn utf16(xml: &[u8]) -> Option<(bool, usize)> {
 }
 
 pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
-    let Some((little, mark)) = utf16(xml) else {
-        return Ok(Cow::Borrowed(xml));
+    let (mut bytes, name) = if let Some((little, mark)) = utf16(xml) {
+        let bytes = crate::raw::reference_scan::decode_utf16(&xml[mark..], little)?.into_bytes();
+        let name = declared(&bytes).filter(|name| {
+            [b"UTF-16".as_slice(), b"UTF-16LE", b"UTF-16BE"]
+                .iter()
+                .any(|s| name.eq_ignore_ascii_case(s))
+        });
+        (bytes, name)
+    } else {
+        let Some(name) = declared(xml) else {
+            return Ok(Cow::Borrowed(xml));
+        };
+        let Some(page) = SingleByte::of(&name) else {
+            return Ok(Cow::Borrowed(xml));
+        };
+        if matches!(page, SingleByte::Ascii) && !xml.is_ascii() {
+            return Ok(Cow::Borrowed(xml));
+        }
+        let mut text = String::with_capacity(xml.len());
+        text.extend(xml.iter().map(|&b| page.decode(b)));
+        (text.into_bytes(), Some(name))
     };
-    let mut bytes = crate::raw::reference_scan::decode_utf16(&xml[mark..], little)?.into_bytes();
-    if let Some(name) = declared(&bytes)
-        && [b"UTF-16".as_slice(), b"UTF-16LE", b"UTF-16BE"]
-            .iter()
-            .any(|s| name.eq_ignore_ascii_case(s))
+    if let Some(name) = name
         && let Some(start) = memchr::memmem::find(&bytes, &name)
     {
-        // Every recognized spelling is longer than UTF-8. Close the gap
+        // No recognized spelling is shorter than UTF-8. Close the gap
         // in the decoded buffer without allocating another copy.
         let end = start + b"UTF-8".len();
         bytes[start..end].copy_from_slice(b"UTF-8");
@@ -58,7 +118,19 @@ pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
     Ok(Cow::Owned(bytes))
 }
 
-/// The UTF-16 reader needs the whole part. For other encodings return
+/// A split declaration cannot establish whether UTF-8 offsets are valid.
+fn streamable(xml: &[u8]) -> bool {
+    if utf16(xml).is_some() {
+        return false;
+    }
+    let xml = xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml);
+    if xml.starts_with(b"<?xml") || (!xml.is_empty() && b"<?xml".starts_with(xml)) {
+        return memchr::memchr(b'>', xml).is_some() && !unsupported(xml);
+    }
+    true
+}
+
+/// Transcoding needs the whole part. For other encodings return
 /// any bytes consumed while looking across short input buffers.
 pub(super) fn stream_prefix<'a>(
     input: &mut dyn std::io::BufRead,
@@ -68,7 +140,7 @@ pub(super) fn stream_prefix<'a>(
     loop {
         let chunk = input.fill_buf()?;
         if used == 0 && chunk.len() >= saved.len() {
-            return Ok(utf16(chunk).is_none().then_some(&[]));
+            return Ok(streamable(chunk).then_some(&[]));
         }
         if chunk.is_empty() {
             break;
@@ -81,5 +153,5 @@ pub(super) fn stream_prefix<'a>(
             break;
         }
     }
-    Ok(utf16(&saved[..used]).is_none().then_some(&saved[..used]))
+    Ok(streamable(&saved[..used]).then_some(&saved[..used]))
 }
