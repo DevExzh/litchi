@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - In PPT, insert, remove and resize rows and columns and merge or split cells in grouped tables. Changing the whole table’s height now scales its rows in PowerPoint.
 - In PPT, set and replay transition speed and advance time without a visual effect. Shared speaker notes stay with the owner when slides move and transfer to a remaining slide when the owner is removed.
+- In Keynote, remove slide tables, shapes, text boxes and pictures together with their animation builds and playback steps.
+- In ODS, merging keeps the contents of the other cells hidden instead of deleting them, as Calc does, and unmerging reveals them. Calc counts hidden values in formulas over the range, Excel does not. Batch edits keep validation rules on untouched rows, and sheet edits update form bindings and recorded cell positions.
 - In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.
 - In RTF, list editing permissions and review tracked insertions, deletions, moves and character formatting changes individually or in bulk. A bulk review warns about tracked changes that it cannot reach.
 - In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
