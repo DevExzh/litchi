@@ -80,6 +80,14 @@ pass each format's source and semantic limits.
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
 
+## Removing Keynote objects
+
+Use `remove` with a slide path such as `/slide[1]/table[1]`,
+`/slide[1]/shape[2]` or `/slide[1]/picture[1]`. Text boxes count as
+shapes. Removing an object also removes its animation builds and their
+steps. If another object still needs the target, remove that dependency
+in Keynote first. Charts and groups cannot be removed through these paths.
+
 ## Paragraph boundaries
 
 Pages body text and Keynote text objects follow the paragraph starts in

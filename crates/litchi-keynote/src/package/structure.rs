@@ -7,6 +7,7 @@
 //! publishes one candidate artifact ([`workspace`]). Every published
 //! candidate is reopened and validated by the transaction that staged it.
 
+pub(in crate::package) mod detach;
 pub(in crate::package) mod metadata;
 pub(in crate::package) mod refs;
 mod schema;
