@@ -61,6 +61,8 @@ use super::{LIST_MESSAGE_TYPE, LIST_SEGMENT_MESSAGE_TYPE, TILE_MESSAGE_TYPE, Uns
 use crate::TableSource;
 use crate::structure::{Fault, map_wire, references, reserve};
 
+mod results;
+
 /// `TSCE.FormulaOwnerDependenciesArchive`.
 const OWNER_TYPE: u32 = 4_008;
 /// `TSCE.CellRecordTileArchive`.
@@ -1947,13 +1949,13 @@ fn rewrite_formulas(
         if !adjustment.is_empty() {
             adjustments.insert((host.row, host.column), adjustment);
         }
-        if removed || host.shift.order.is_some() {
+        if removed {
             output.cell(CellPatch {
                 info,
                 row: host.row,
                 column: host.column,
-                clear_cache: !removed,
-                error: removed,
+                clear_cache: false,
+                error: true,
                 formula_key: None,
             })?;
         }
@@ -2410,6 +2412,17 @@ pub(crate) fn plan(
             shift,
             internal,
             uid_key,
+            &mut output,
+        )?;
+    }
+
+    if let Some(order) = shift.order {
+        results::clear(
+            package,
+            &owners,
+            uid_key,
+            shift.row_axis,
+            order,
             &mut output,
         )?;
     }

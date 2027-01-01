@@ -255,3 +255,81 @@ fn rows_and_sizes_cross_storage_boundaries() -> Result<(), Box<dyn std::error::E
     );
     Ok(())
 }
+
+#[test]
+fn only_results_that_read_the_reordered_cells_are_cleared() -> Result<(), Box<dyn std::error::Error>>
+{
+    use litchi_numbers::{
+        Package,
+        formula::{CellReference, Expression},
+        table::cells::Input,
+    };
+    let mut book = Package::new()
+        .edit_table_lifecycle(0)?
+        .add("Source", 10, 5)?
+        .commit()?
+        .into_package();
+    for (cell, value) in [("B3", 9.), ("B4", 9.), ("D2", 18.)] {
+        book = book
+            .edit_table_cells(0, 1)?
+            .set_a1(cell, Input::number(value)?)?
+            .commit()?
+            .into_package();
+    }
+    let edit = book.edit_table_cells(0, 0)?;
+    let handle = edit.formula_table(0, 1)?;
+    let formula = Expression::table_cell(&handle, CellReference::relative(3, 1));
+    let book = edit.set_formula_a1("C5", formula)?.commit()?.into_package();
+    let mut bytes = Vec::new();
+    book.write_to(&mut bytes)?;
+    let mut file = open_bytes(bytes)?;
+    // A reader is written before its source becomes a formula.
+    for (cell, formula) in [("D5", "=D2+1"), ("D2", "=SUM(B3:B4)"), ("D6", "=B4*2")] {
+        file = file.set(
+            &format!("/sheet[1]/table[2]/{cell}"),
+            props! {Key::wire("formula") => formula},
+        )?;
+    }
+    let cached = |file: &File, path: &str| -> Option<String> {
+        file.get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.key() == "cachedValue")
+            .map(|p| p.value().to_string())
+    };
+    let cells = [
+        ("/sheet[1]/table[2]/D2", "18", true),
+        ("/sheet[1]/table[2]/D5", "19", true),
+        ("/sheet[1]/table[2]/D6", "18", false),
+        ("/sheet[1]/table[1]/C5", "9", false),
+    ];
+    for (path, value, _) in cells {
+        assert_eq!(cached(&file, path).as_deref(), Some(value), "{path}");
+    }
+    let unrelated = file.swap("/sheet[1]/table[2]/row[8]", "/sheet[1]/table[2]/row[9]")?;
+    for (path, value, _) in cells {
+        assert_eq!(cached(&unrelated, path).as_deref(), Some(value), "{path}");
+    }
+    let edit = file.swap("/sheet[1]/table[2]/col[2]", "/sheet[1]/table[2]/col[3]")?;
+    for (path, value, _) in cells {
+        assert_eq!(cached(&edit, path).as_deref(), Some(value), "{path}");
+    }
+    let edit = file.edit(|tx| tx.swap("/sheet[1]/table[2]/row[3]", "/sheet[1]/table[2]/row[4]"))?;
+    let reopened = open_bytes(edit.file().to_bytes()?)?;
+    for (path, value, cleared) in cells {
+        let expected = (!cleared).then(|| value.to_owned());
+        assert_eq!(cached(&reopened, path), expected, "{path}");
+    }
+    assert_eq!(
+        edit.patch().inverse().apply(edit.file())?.to_bytes()?,
+        file.to_bytes()?
+    );
+    assert_eq!(
+        edit.patch().apply(&file)?.to_bytes()?,
+        edit.file().to_bytes()?
+    );
+    Ok(())
+}
