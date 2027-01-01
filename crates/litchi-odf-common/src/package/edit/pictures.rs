@@ -158,18 +158,46 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
                     .is_some_and(|ty| ty.starts_with("image/"))
         })
         .collect();
-    // Include links in master pages, fills, and embedded object parts. A
-    // foreign or damaged part cannot prove that the picture is unused.
+    if subtract_references(&package, &mut paths).is_err() || paths.is_empty() {
+        return Ok(source.as_bytes().to_vec());
+    }
+    drop_members(
+        &source,
+        &|path| paths.contains(path),
+        "cannot preserve package members while removing pictures",
+    )
+}
+
+/// Remove live members from the set of candidates. A foreign or damaged
+/// part cannot prove that a resource is unused.
+pub(super) fn subtract_references(
+    package: &crate::core::package::Package<'_>,
+    paths: &mut HashSet<String>,
+) -> Result<()> {
+    let max_directory = paths
+        .iter()
+        .filter(|p| p.ends_with('/'))
+        .map(String::len)
+        .max()
+        .unwrap_or(0);
     for part in package.files()? {
-        if part == ODF_MANIFEST || !(part.ends_with(".xml") || part.ends_with(".rdf")) {
+        let media = package.manifest().get_media_type(&part).unwrap_or_default();
+        if part == ODF_MANIFEST || !xml_minifier::audit::package::is_xml_part(&part, media) {
             continue;
         }
         let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
-        let scan = package.get_file(&part).and_then(|xml| {
+        package.get_file(&part).and_then(|xml| {
             elements(&xml, &mut |reader, tag| {
                 for attr in tag.attributes() {
                     let attr = attr.map_err(|_| malformed())?;
-                    if !matches!(attr.key.local_name().as_ref(), b"href" | b"resource") {
+                    if attr.key.as_ref() == b"xml:base" {
+                        return Err(malformed());
+                    }
+                    if !matches!(
+                        attr.key.local_name().as_ref(),
+                        b"href" | b"resource" | b"about" | b"src"
+                    ) && !attr.value.contains(&b'/')
+                    {
                         continue;
                     }
                     let value = attr
@@ -179,23 +207,31 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
                         )
                         .map_err(|_| malformed())?;
                     let href = value.split(['#', '?']).next().unwrap_or_default();
-                    if let Ok(target) = resolve_package_path(&format!("{base}/{href}")) {
+                    if let Ok(mut target) = resolve_package_path(&format!("{base}/{href}")) {
                         paths.remove(&target);
+                        // A link from outside a subdocument to any member keeps
+                        // the whole directory. Internal links do not own it.
+                        if max_directory == 0 {
+                            continue;
+                        }
+                        target.push('/');
+                        for (at, _) in target
+                            .match_indices('/')
+                            .take_while(|(i, _)| *i < max_directory)
+                        {
+                            let dir = &target[..=at];
+                            if !part.starts_with(dir) {
+                                paths.remove(dir);
+                            }
+                        }
                     }
                 }
                 Ok(false)
             })
-        });
-        if scan.is_err() || paths.is_empty() {
-            return Ok(source.as_bytes().to_vec());
+        })?;
+        if paths.is_empty() {
+            break;
         }
     }
-    if paths.is_empty() {
-        return Ok(source.as_bytes().to_vec());
-    }
-    drop_members(
-        &source,
-        &|path| paths.contains(path),
-        "cannot preserve package members while removing pictures",
-    )
+    Ok(())
 }

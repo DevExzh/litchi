@@ -866,6 +866,11 @@ group itself can prevent replay of the group.
 To reorder existing drawings, set `zorder` on shapes and connectors or
 move a drawing before or after another drawing on the slide.
 
+Removing a drawing or slide from an ODP file also removes its embedded
+documents, preview images, pictures and media when the last reference goes
+away. A preview and its document can be shared independently. Resources
+stay in the file when their ownership is uncertain.
+
 ## Rotation and mirroring in ODP and FODP
 
 Set `rotation` in degrees clockwise on a shape or picture. `x`, `y`,

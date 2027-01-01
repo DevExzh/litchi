@@ -12,7 +12,7 @@ fn text(file: &File, path: &str) -> String {
         .into_owned()
 }
 
-fn exercise(file: &File, items: &[BatchItem<'_>]) -> File {
+pub(super) fn exercise(file: &File, items: &[BatchItem<'_>]) -> File {
     let mut single = file.clone();
     for item in items {
         let change = single
