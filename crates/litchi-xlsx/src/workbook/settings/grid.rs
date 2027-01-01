@@ -12,6 +12,7 @@ mod deletions;
 mod groups;
 mod links;
 mod markup;
+mod order;
 mod pivots;
 mod references;
 mod related;
@@ -40,6 +41,13 @@ pub enum Change<'a> {
     Column(u32, Option<crate::Width>, bool),
     /// Delete a contiguous row or column interval by start and length.
     Delete { rows: bool, start: u32, count: u32 },
+    /// Move one line to its final position or exchange two lines.
+    Reorder {
+        rows: bool,
+        from: u32,
+        to: u32,
+        swap: bool,
+    },
     /// Delete individual rows or columns in order, at their then-current positions.
     DeleteLines { rows: bool, positions: &'a [u32] },
     /// Delete a rectangle and move its neighbors up or left within its band.
@@ -97,6 +105,9 @@ impl Shift<'_> {
                 area.end().0 - 1,
             )
         };
+        if let Some(order) = self.order() {
+            return order.translation(first, last);
+        }
         if last < self.at || self.bounds().is_some_and(|(lo, hi)| y < lo || x > hi) {
             return Some(0);
         }
@@ -202,6 +213,7 @@ impl Package {
         }
         let mut live = Vec::new();
         let mut cuts = Vec::new();
+        let mut order = None;
         let (rows, at, count, insert) = match change {
             Change::Rows(at, lines) => {
                 let mut minimum_bytes = 0usize;
@@ -218,6 +230,18 @@ impl Package {
                     u32::try_from(lines.len()).map_err(|_| invalid())?,
                     true,
                 )
+            },
+            Change::Reorder {
+                rows,
+                from,
+                to,
+                swap,
+            } => {
+                if from == to || from.max(to) >= if rows { ROWS } else { COLUMNS } {
+                    return Err(invalid());
+                }
+                order = Some(order::Order { from, to, swap });
+                (rows, from.min(to), 1, false)
             },
             Change::Column(at, ..) => (false, at, 1, true),
             Change::Delete { rows, start, count } => (rows, start, count, false),
@@ -264,7 +288,8 @@ impl Package {
             Change::Cells { area, .. } | Change::DeleteBand { area, .. } => Some(area),
             _ => None,
         };
-        let context = band.map(|_| markup::Context {
+        let context = (band.is_some() || order.is_some()).then(|| markup::Context {
+            order,
             book,
             index: sheet,
             catalog: sheets.iter().map(|s| s.name.as_str()).collect(),
@@ -293,7 +318,7 @@ impl Package {
         let name = &tab.name;
         let owner = &tab.part_uri;
         let mut parts = std::collections::HashMap::new();
-        if band.is_some() {
+        if context.is_some() {
             parts.insert(owner.as_str().to_ascii_lowercase(), false);
         } else if !exclusively_owned(self.opc(), [owner])? {
             return Err(unsupported("shared worksheet ownership"));
@@ -309,9 +334,20 @@ impl Package {
         }
         let rels = self.opc().get_part(owner)?.rels();
         let objects = embedded::present(rels);
-        let controls = rels
+        let mut controls = rels
             .iter()
             .any(|r| matches!(r.reltype().rsplit('/').next(), Some("ctrlProp" | "control")));
+        if !controls {
+            for rel in rels
+                .iter()
+                .filter(|rel| rel.reltype().ends_with("/vmlDrawing"))
+            {
+                if embedded::legacy_control(self.opc().get_part(&rel.target_partname()?)?.blob()) {
+                    controls = true;
+                    break;
+                }
+            }
+        }
         let anchored = objects || controls;
         let drawing = if anchored {
             litchi_spreadsheet_drawing::objects::drawing_of(rels)?
@@ -331,7 +367,11 @@ impl Package {
                         .map_err(|e| shift.dependency(part.partname(), e))?;
                 },
                 "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp" | "control"
-                    if band.is_some() && live.is_empty()
+                | "threadedComment"
+                    if context.is_some()
+                        && (kind != "threadedComment" || order.is_some())
+                        && live.is_empty()
+                        && (kind != "table" || band.is_some())
                         || anchored
                             && matches!(
                                 kind,
@@ -368,9 +408,9 @@ impl Package {
             shift,
             &parts,
             drawing.as_ref(),
-            controls.then_some(&mut staged),
+            Some((&mut staged, controls)),
         )?;
-        if band.is_some() || anchored {
+        if context.is_some() || anchored {
             changed |= shift.related(self, &mut staged, owner, name, &mut parts)?;
         }
         // Read formulas at their old coordinates. A pure translation does
@@ -415,8 +455,14 @@ impl Package {
                     sheet,
                     false,
                 )
-                .map_err(|e| shift.dependency(uri, e))?
-                {
+                .map_err(|e| {
+                    if let crate::Error::Refused(ref refusal) = e
+                        && refusal.reason() == links::MISSING_CONTROL
+                    {
+                        return links::missing_control(source, &ws.name);
+                    }
+                    shift.dependency(uri, e)
+                })? {
                     changed |= staged.replace_blob(uri, bytes)?;
                 }
             }
@@ -436,7 +482,7 @@ impl Package {
         let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)
             .map_err(|e| shift.dependency(main.partname(), e))?;
         if changed || workbook.is_some() {
-            if !insert {
+            if !insert && order.is_none() {
                 staged.request_string_census();
             }
             staged.replace_blob(

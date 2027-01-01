@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In XLSX, move or swap rows and columns, update control links across sheets, and extend rules and editable ranges on insertion. Hyperlink reads and dumps support UTF-16 worksheets and UTF-8 worksheets with a byte order mark.
 - ODP and FODP text edits preserve inline objects outside the replacement and report removals. Dumps of slides with many text boxes replay in groups.
 - In DOCX, swap tables with comments or note references and track paragraph and table transfers between stories. Replacing story text releases unused pictures, and mixed note queries skip unrelated blocks.
 - In Numbers, move or swap rows and columns and edit large tables. New Pages and Keynote tables accept text and numbers beyond row 256.

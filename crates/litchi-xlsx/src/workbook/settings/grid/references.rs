@@ -9,6 +9,9 @@ pub(super) type Step<'a> = (Shift<'a>, super::rules::Offsets<'a>);
 
 impl Shift<'_> {
     pub(super) fn interval(self, a: u32, b: u32) -> Option<(u32, u32)> {
+        if let Some(order) = self.order() {
+            return Some(order.reference(a, b));
+        }
         litchi_sheet::grid::interval((a, b), self.at, self.count, self.insert, self.live)
     }
 
@@ -58,6 +61,9 @@ impl Shift<'_> {
     /// Excel keeps the far end of an area reference on the last line.
     /// A reference spanning the entire axis also keeps the first line.
     pub(super) fn reference(self, a: u32, b: u32) -> Option<(u32, u32)> {
+        if self.order().is_some() {
+            return self.interval(a, b);
+        }
         if b == self.limit() - 1 {
             if a == 0 {
                 return Some((a, b));
@@ -89,7 +95,7 @@ impl Shift<'_> {
         if self.insert && end > self.at && end + self.count > self.limit() {
             return Err("insertion would push a merged range outside the worksheet");
         }
-        let (a, b) = if end == self.limit() && first + 1 < end {
+        let (a, b) = if self.order().is_none() && end == self.limit() && first + 1 < end {
             // Interior cuts keep the merge anchored until a cut before
             // it moves both ends. In a batch, index that first cut once
             // for all merges using the running minimum of the positions.
@@ -229,12 +235,14 @@ impl Shift<'_> {
             }
             // A relative defined name denotes an offset at its caller, not a
             // fixed cell on the sheet. Excel retains mixed offsets as well.
-            if steps[0].1.defined && steps[0].0.band.is_some() {
+            if steps[0].1.defined && steps[0].0.is_cut() {
                 let absolute = |c: CellRef| c.row_absolute && c.column_absolute;
                 if !match reference.target {
                     Target::Cell(c) => absolute(c),
                     Target::Area(a, b) => absolute(a) && absolute(b),
-                    _ => false,
+                    Target::Rows(a, b) => a.row_absolute && b.row_absolute,
+                    Target::Columns(a, b) => a.column_absolute && b.column_absolute,
+                    Target::Error => false,
                 } {
                     return;
                 }
@@ -341,9 +349,8 @@ impl Shift<'_> {
         }
         let (r0, c0) = rule.before;
         let (r1, c1) = rule.after;
-        let Some((low, high)) = self.bounds() else {
-            return true;
-        };
+        let order = self.order();
+        let (low, high) = self.bounds().unwrap_or_default();
         let (a, b) = match target {
             Target::Cell(c) => (c, c),
             Target::Area(a, b) => (a, b),
@@ -354,26 +361,31 @@ impl Shift<'_> {
         }
         let probes = |start: u32, end: u32, vertical: bool| {
             let (lo, hi) = if vertical == self.rows {
-                (self.at, self.at + self.count)
+                order.map_or((self.at, self.at + self.count), super::order::Order::limits)
             } else {
                 (low, high + 1)
             };
-            let mut positions = [start; 14];
+            let mut positions = [start; 20];
+            let mut count = 2;
+            if order.is_some() && vertical != self.rows {
+                return positions.into_iter().take(1);
+            }
             positions[1] = end;
-            for (i, delta) in if vertical {
+            for delta in if vertical {
                 [0, a.row as i32 - r0, b.row as i32 - r0]
             } else {
                 [0, a.column as i32 - c0, b.column as i32 - c0]
-            }
-            .into_iter()
-            .enumerate()
-            {
+            } {
                 let (x, y) = (lo as i32 - delta, hi as i32 - delta);
-                for (j, n) in [x - 1, x, y - 1, y].into_iter().enumerate() {
-                    positions[2 + 4 * i + j] = n.clamp(start as i32, end as i32) as u32;
+                for n in [x - 1, x, y - 1, y, x + 1, y + 1]
+                    .into_iter()
+                    .take(if order.is_some() { 6 } else { 4 })
+                {
+                    positions[count] = n.clamp(start as i32, end as i32) as u32;
+                    count += 1;
                 }
             }
-            positions
+            positions.into_iter().take(count)
         };
         for &(r, c, s, d) in &rule.parts {
             for row in probes(r, s, true) {

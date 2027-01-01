@@ -143,6 +143,73 @@ fn path(sheet: usize, rows: bool, at: u32) -> Path<'static> {
 }
 
 impl Xlsx {
+    /// The index of a cut line is its final position. Anchors still
+    /// address the old sheet, so detach the source before counting.
+    #[cold]
+    pub(super) fn reorder_line(
+        &self,
+        source: xlsx::Package,
+        node: &Node<'_>,
+        placement: &Placement<'_>,
+        swap: bool,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        let sheet = node.sheet_position();
+        let rows = node.element() == Kind::Row;
+        let mismatch = || refusal("move or swap two rows or two columns on the same worksheet");
+        let from = node.number().ok_or_else(mismatch)? - 1;
+        let last = || tail(&source, sheet, rows).map(|n| n.saturating_sub(1));
+        let bad = || out_of_range("the move destination is outside the worksheet");
+        let index = |p: Position| u32::try_from(p.get()).map_err(|_| bad());
+        let to = match placement {
+            Placement::Start => 0,
+            Placement::End => last()?,
+            Placement::Position(p) => index(*p)?,
+            Placement::Before(path) | Placement::After(path) => {
+                let other = resolve_path(self, path)?;
+                if other.element() != node.element() || other.sheet_position() != sheet {
+                    return Err(mismatch());
+                }
+                let at = other.number().ok_or_else(mismatch)? - 1;
+                if swap || at == from {
+                    at
+                } else {
+                    at - u32::from(at > from) + u32::from(matches!(placement, Placement::After(_)))
+                }
+            },
+            Placement::Into(path, pos) => {
+                if sheet_position(&resolve_path(self, path)?)? != sheet {
+                    return Err(mismatch());
+                }
+                match pos {
+                    Some(p) => index(*p)?,
+                    None => last()?,
+                }
+            },
+        };
+        if to
+            >= if rows {
+                litchi_sheet::ROWS
+            } else {
+                litchi_sheet::COLUMNS
+            }
+        {
+            return Err(bad());
+        }
+        check_grid_limits(if swap { 2 } else { 1 }, limits)?;
+        self.grid_edit(
+            source,
+            sheet,
+            Change::Reorder {
+                rows,
+                from,
+                to,
+                swap,
+            },
+            limits,
+        )
+    }
+
     fn grid_edit(
         &self,
         source: xlsx::Package,

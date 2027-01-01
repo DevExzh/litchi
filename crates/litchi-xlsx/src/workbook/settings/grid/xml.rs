@@ -6,6 +6,8 @@ use super::{markup, rules::Rule};
 use litchi_sheet::{Cell, Rect};
 use quick_xml::{NsReader, events::Event};
 
+mod columns;
+
 // Match element names as strings so long names can use one comparison.
 #[inline(never)]
 fn name_of(local: &[u8]) -> GridResult<&str> {
@@ -20,6 +22,8 @@ fn field(xml: &str, span: std::ops::Range<usize>) -> &str {
 struct Attributes<'a> {
     xml: &'a str,
     start: usize,
+    end: usize,
+    empty: bool,
     tag: &'a quick_xml::events::BytesStart<'a>,
 }
 
@@ -116,7 +120,10 @@ fn scan(
     let mut rule: Option<Rule> = None;
     let mut extended = false;
     let selected = change.is_some();
+    let order = change.and(shift.order());
+    let mut records = super::order::Records::default();
     let mut frozen_at_insert = false;
+    let mut frozen_at_cut = false;
     let mut drop_at = None;
     let mut moving = None;
     let mut up = Up::default();
@@ -143,7 +150,7 @@ fn scan(
                             .map_err(|_| "unsupported workbook alternate content")?;
                         continue;
                     }
-                    if (shift.band.is_some() || objects)
+                    if (shift.band.is_some() || objects || !selected)
                         && !workbook
                         && ns == guard::MC
                         && local.as_ref() == b"AlternateContent"
@@ -157,13 +164,11 @@ fn scan(
                         {
                             return Err(reason);
                         }
-                        if objects
+                        if (objects || !selected)
                             && depth == 1
                             && memchr::memmem::find(body, b"controls").is_some()
                         {
-                            shift
-                                .control_links(body, sheet, true, &mut edits, start)
-                                .map_err(|_| reason)?;
+                            shift.control_links(body, sheet, selected, &mut edits, start)?;
                         } else {
                             shift
                                 .links(body, sheet, Some(selected))
@@ -211,7 +216,20 @@ fn scan(
                     }
                     continue;
                 }
-                match name_of(tag.local_name().as_ref())? {
+                let local = tag.local_name();
+                let name = name_of(local.as_ref())?;
+                if let Some(order) = order {
+                    if name == if shift.rows { "row" } else { "c" } {
+                        records.end(order, xml, end, &mut edits)?;
+                    }
+                    if name == if shift.rows { "sheetData" } else { "row" } {
+                        records.finish(&mut edits);
+                    }
+                    if name == "cols" {
+                        records.finish_columns(&mut edits);
+                    }
+                }
+                match name {
                     "extLst" => extended = false,
                     "dataValidation" | "conditionalFormatting" if rule.is_some() => {
                         if rule
@@ -223,7 +241,10 @@ fn scan(
                         }
                     },
                     group_name @ ("protectedRanges" | "ignoredErrors")
-                        if selected && (group_name == "protectedRanges" || band.is_some()) =>
+                        if selected
+                            && (group_name == "protectedRanges"
+                                || order.is_some()
+                                || band.is_some()) =>
                     {
                         let (begin, _, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
@@ -287,6 +308,8 @@ fn scan(
         let attr = Attributes {
             xml,
             start,
+            end,
+            empty,
             tag: &tag,
         };
         if depth == 0 {
@@ -349,18 +372,16 @@ fn scan(
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
         }
-        if name == "controls" && objects && depth == 1 && !workbook && !empty {
+        if name == "controls" && (objects || !selected) && depth == 1 && !workbook && !empty {
             let reason = "cannot shift worksheet control links. Check the controls in Excel first";
             reader.read_to_end(tag.name()).map_err(|_| reason)?;
-            shift
-                .control_links(
-                    &bytes[start..bytes.len() - reader.get_ref().len()],
-                    sheet,
-                    true,
-                    &mut edits,
-                    start,
-                )
-                .map_err(|_| reason)?;
+            shift.control_links(
+                &bytes[start..bytes.len() - reader.get_ref().len()],
+                sheet,
+                selected,
+                &mut edits,
+                start,
+            )?;
             continue;
         }
         if name == "oleObjects" && depth == 1 && !workbook && (objects || !selected)
@@ -459,12 +480,12 @@ fn scan(
                 || !attr.value(b"r2")?.is_empty())
         {
             match attr.value(b"t")? {
-                "shared" if shift.band.is_some() => {
+                "shared" if shift.is_cut() => {
                     // Groups that needed changes were expanded before this scan.
                     depth += usize::from(!empty);
                     continue;
                 },
-                "array" | "dataTable" if shift.band.is_some() => {
+                "array" | "dataTable" if shift.is_cut() => {
                     if selected {
                         let range = attr.span(b"ref")?;
                         let raw = field(xml, range.clone());
@@ -501,7 +522,7 @@ fn scan(
             }
         }
         let mut remove = false;
-        if (selected || (!workbook && shift.band.is_some()))
+        if (selected || (!workbook && shift.is_cut()))
             && matches!(name, "conditionalFormatting" | "dataValidation")
         {
             if rule.is_some() {
@@ -577,7 +598,7 @@ fn scan(
                 }
             }
             // Excel moves the hyperlink itself but preserves the literal destination.
-            if !remove && shift.band.is_none() {
+            if !remove && !shift.is_cut() {
                 let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
                     edits.formula(xml, loc, &steps, sheet, Some(selected))?;
@@ -633,6 +654,11 @@ fn scan(
                             spans.push(start + key..span.end + 1);
                         }
                     }
+                    if shift.rows
+                        && let Some(order) = order
+                    {
+                        records.start(order, n, start);
+                    }
                     row = Some(n);
                     column = None;
                     if band.is_some() && shift.rows {
@@ -657,6 +683,11 @@ fn scan(
                     let (i, j) = (cell.row().get(), cell.column().get());
                     if depth != 3 || row != Some(i) || column.is_some_and(|prev| prev >= j) {
                         return Err(INVALID);
+                    }
+                    if !shift.rows
+                        && let Some(order) = order
+                    {
+                        records.start(order, j, start);
                     }
                     column = Some(j);
                     let affected = band.is_none_or(|a| {
@@ -705,53 +736,15 @@ fn scan(
                     }
                 },
                 "col" if !shift.rows && band.is_none() => {
-                    let (lo, hi) = (attr.span(b"min")?, attr.span(b"max")?);
-                    let (a, b) = (
-                        number(field(xml, lo.clone()))?,
-                        number(field(xml, hi.clone()))?,
-                    );
-                    if a > b || b >= shift.limit() {
-                        return Err(INVALID);
-                    }
-                    if shift.insert && a < shift.at && b >= shift.at {
-                        // Keep the exact tag on both sides of the insertion.
-                        // Only the two bounds differ. Do not clone child content.
-                        if !empty {
-                            return Err("cannot split a column with child content");
-                        }
-                        edits.number(hi.clone(), shift.at - 1);
-                        let mut added =
-                            body::inserted(pending.take().ok_or(INVALID)?, prefix, default_width);
-                        if shift.at + 1 < shift.limit() {
-                            let offset = |r: std::ops::Range<usize>| r.start - start..r.end - start;
-                            let mut right = Edits::default();
-                            right.number(offset(lo), shift.at + 1);
-                            right.number(offset(hi), (b + 1).min(shift.limit() - 1));
-                            let tag =
-                                super::splice(&bytes[start..end], right.0).map_err(|_| INVALID)?;
-                            added.push_str(std::str::from_utf8(&tag).map_err(|_| INVALID)?);
-                        }
-                        edits.push((end..end, added));
-                    } else {
-                        if a >= shift.at
-                            && let Some(line) = pending.take()
-                        {
-                            edits.insert(start, line, prefix, default_width);
-                        }
-                        if let Some((first, last)) = shift.interval(a, b) {
-                            if first >= shift.limit() {
-                                return Err("column record would leave the grid");
-                            }
-                            if a != first {
-                                edits.number(lo, first);
-                            }
-                            if b != last {
-                                edits.number(hi, last.min(shift.limit() - 1));
-                            }
-                        } else {
-                            remove = true;
-                        }
-                    }
+                    remove = columns::update(
+                        &attr,
+                        shift,
+                        &mut pending,
+                        prefix,
+                        default_width,
+                        &mut records,
+                        &mut edits,
+                    )?;
                 },
                 "dimension" => {
                     dimension = Some(attr.span(b"ref")?);
@@ -763,12 +756,15 @@ fn scan(
                     kept = 0;
                 },
                 "protectedRanges" | "ignoredErrors"
-                    if !empty && (name == "protectedRanges" || band.is_some()) =>
+                    if !empty
+                        && (name == "protectedRanges" || order.is_some() || band.is_some()) =>
                 {
                     group = Some((start, start..start, edits.0.len()));
                     kept = 0;
                 },
-                "protectedRange" | "ignoredError" if name == "protectedRange" || band.is_some() => {
+                "protectedRange" | "ignoredError"
+                    if name == "protectedRange" || order.is_some() || band.is_some() =>
+                {
                     let range = attr.span(b"sqref")?;
                     let input = field(xml, range.clone());
                     if input.is_empty() {
@@ -781,7 +777,7 @@ fn scan(
                     } else {
                         input
                     };
-                    let (out, _) = shift.ranges(input, RangeKind::Cells)?;
+                    let (out, _) = shift.ranges(input, RangeKind::Coverage)?;
                     remove = out.is_empty();
                     if !remove {
                         kept += 1;
@@ -822,10 +818,22 @@ fn scan(
                         if n >= shift.limit() {
                             return Err(INVALID);
                         }
-                        let dest = shift
-                            .point(n)
-                            .filter(|&d| d < shift.limit())
-                            .ok_or("shift crosses a page break or frozen pane boundary")?;
+                        let dest = match order {
+                            // Excel keeps at least one line frozen.
+                            Some(order) if pane => {
+                                let lines = order.boundary(n + 1);
+                                frozen_at_cut = lines == 0;
+                                Some(lines.saturating_sub(1))
+                            },
+                            // A manual break stays above the line below it.
+                            Some(order) => order.point(n + 1).checked_sub(1),
+                            None if shift.insert && !pane => {
+                                shift.point(n + 1).and_then(|d| d.checked_sub(1))
+                            },
+                            None => shift.point(n),
+                        }
+                        .filter(|&d| d < shift.limit())
+                        .ok_or("shift crosses a page break or frozen pane boundary")?;
                         if n != dest {
                             edits.number(span, dest);
                         }
@@ -834,11 +842,17 @@ fn scan(
                 "filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
-                "legacyDrawing" if objects => {},
+                "legacyDrawing" if objects || order.is_some() => {},
                 "tableParts" | "legacyDrawing" if band.is_none() => {
                     return Err("unsupported drawing or table");
                 },
                 _ => {},
+            }
+            if empty
+                && let Some(order) = order
+                && name == if shift.rows { "row" } else { "c" }
+            {
+                records.end(order, xml, end, &mut edits)?;
             }
             if (band.is_none() || matches!(name, "autoFilter" | "sortState" | "sortCondition"))
                 && !remove
@@ -854,8 +868,10 @@ fn scan(
                         | "hyperlink"
                         | "protectedRange"
                 )
+                && !(order.is_some() && name == "ignoredError")
             {
                 let selection = matches!(name, "selection" | "pane" | "sheetView");
+
                 for key in [
                     b"ref".as_slice(),
                     b"sqref",
@@ -864,7 +880,10 @@ fn scan(
                     b"syncRef",
                 ] {
                     let range = attr.span(key)?;
-                    if range.is_empty() {
+                    if range.is_empty() || selection && order.is_some() && key != b"topLeftCell" {
+                        continue;
+                    }
+                    if name == "pane" && frozen_at_cut {
                         continue;
                     }
                     let input = field(xml, range.clone());

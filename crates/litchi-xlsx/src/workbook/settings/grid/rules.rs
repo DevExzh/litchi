@@ -33,7 +33,10 @@ impl Origins {
         for (r, c) in [first, &mut self.corner] {
             if shift.inside(*r as u32, *c as u32, *r as u32, *c as u32) {
                 let axis = if shift.rows { r } else { c };
-                if *axis >= shift.at as i32 {
+                if let Some(mut order) = shift.order() {
+                    std::mem::swap(&mut order.from, &mut order.to);
+                    *axis = order.point(*axis as u32) as i32;
+                } else if *axis >= shift.at as i32 {
                     *axis += shift.count as i32;
                 }
             }
@@ -155,8 +158,15 @@ impl Rule {
         } else {
             area
         };
-        let (new, delta) = shift.ranges(area, RangeKind::Reference)?;
-        let coverage = if shift.band.is_some() && !self.formulas.is_empty() && !new.is_empty() {
+        let (new, delta) = shift.ranges(
+            area,
+            if shift.order().is_some() || shift.insert {
+                RangeKind::Coverage
+            } else {
+                RangeKind::Reference
+            },
+        )?;
+        let coverage = if shift.is_cut() && !self.formulas.is_empty() && !new.is_empty() {
             Some(Coverage::new(area, Some(&new), self.validation)?)
         } else {
             None
@@ -194,7 +204,7 @@ impl Rule {
                 },
             ));
         }
-        if !self.validation || shift.band.is_some() {
+        if !self.validation || shift.is_cut() {
             for (_, offset) in &mut steps {
                 offset.first = offset.corner;
             }

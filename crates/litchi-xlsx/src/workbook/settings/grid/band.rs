@@ -24,6 +24,9 @@ impl Shift<'_> {
 
     /// Merges, filters and formula groups cannot be divided into strips.
     pub(super) fn intact(self, rect: Rect, reason: &'static str) -> GridResult<bool> {
+        if self.order().is_some() && self.translation(rect).is_none() {
+            return Err(reason);
+        }
         let Some((lo, hi)) = self.bounds() else {
             return Ok(true);
         };

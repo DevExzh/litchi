@@ -28,6 +28,17 @@ fn ambiguous() -> crate::Error {
     )
 }
 
+// A VML form control can own its placement without any worksheet
+// control entry. Do not treat an orphaned picture or object as one.
+pub(crate) fn legacy_control(xml: &[u8]) -> bool {
+    memchr::memmem::find_iter(xml, b"<x:ClientData").any(|at| {
+        let body = &xml[at..];
+        markup::tag_attribute(body, b"ObjectType").is_some_and(|(_, kind)| {
+            kind == "Checkbox" || crate::form_control::ObjectType::parse_token(&kind).is_some()
+        })
+    })
+}
+
 // In VML ClientData the flags disable movement and sizing. An empty
 // element means true, but a producer can also spell out a false value.
 fn legacy_placement(shape: &[u8], anchor: &mut OleObjectAnchor) -> Result<()> {
@@ -173,9 +184,6 @@ pub(crate) fn relocate(
     } else {
         HashMap::new()
     };
-    if controls.is_empty() && objects.is_empty() {
-        return Err(unsupported_control());
-    }
     // Use worksheet order for the public path. The drawing parts can list
     // the same shape IDs in a different order. Only look up an ID on error.
     let locate = |id, error: crate::Error| {
@@ -214,19 +222,30 @@ pub(crate) fn relocate(
     })?;
     let vml = staged.blob(&legacy)?;
     let mut pictures = HashMap::new();
+    let mut standalone = Vec::new();
     let mut other_anchor = false;
     for shape in vml::shapes(vml, &vml_limits(staged.opc()))? {
         if shape.note.is_some() {
             continue;
         }
         let fragment = &vml[shape.span.clone()];
-        let Some(id) = markup::vml_shape_id(fragment).filter(|id| entries.contains_key(id)) else {
+        let Some(id) = markup::vml_shape_id(fragment) else {
             other_anchor |= vml::contains(fragment, b":Anchor");
             continue;
         };
+        if !entries.contains_key(&id) {
+            if !legacy_control(fragment) {
+                other_anchor |= vml::contains(fragment, b":Anchor");
+                continue;
+            }
+            standalone.push(id);
+        }
         if pictures.insert(id, shape.span).is_some() {
             return Err(locate(id, ambiguous()));
         }
+    }
+    if standalone.is_empty() && entries.is_empty() {
+        return Err(unsupported_control());
     }
     let dml = drawing
         .map(|part| staged.blob(part))
@@ -273,10 +292,14 @@ pub(crate) fn relocate(
     let attachments = objects
         .iter()
         .map(|o| (o.shape_id, o.properties.as_ref().map(|p| &p.anchor)));
-    for (id, stored) in attachments.chain(controls.iter().map(|(&id, c)| (id, c.anchor.as_ref()))) {
+    let modern = controls.iter().map(|(&id, c)| (id, c.anchor.as_ref()));
+    for (id, stored) in attachments
+        .chain(modern)
+        .chain(standalone.into_iter().map(|id| (id, None)))
+    {
         let missing = || locate(id, ambiguous());
         let at_object = |error| locate(id, error);
-        let entry = entries.remove(&id).ok_or_else(missing)?;
+        let entry = entries.remove(&id);
         let picture = pictures.remove(&id).ok_or_else(missing)?;
         let shape = &vml[picture.clone()];
         let mut legacy_anchor = vml_anchor(shape).ok_or_else(missing)?;
@@ -290,11 +313,17 @@ pub(crate) fn relocate(
         let Some(mut frame) = place(&old, &new, anchor, shift).map_err(at_object)? else {
             continue;
         };
-        if controls.contains_key(&id) && anchor.size_with_cells != Some(true) {
+        if (entry.is_none() || controls.contains_key(&id)) && anchor.size_with_cells != Some(true) {
             new.retain_control_offsets(anchor, &mut frame);
         }
         if stored.is_some() {
-            patch(xml, entry, &frame.anchor, &mut worksheet_edits).map_err(at_object)?;
+            patch(
+                xml,
+                entry.ok_or_else(missing)?,
+                &frame.anchor,
+                &mut worksheet_edits,
+            )
+            .map_err(at_object)?;
         }
         if let Some(span) = drawing_span {
             patch(dml, span, &frame.anchor, &mut drawing_edits).map_err(at_object)?;

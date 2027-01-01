@@ -741,6 +741,8 @@ impl std::fmt::Display for RenameBlock {
     }
 }
 
+pub(crate) const TRACKED_WORKBOOK: &str = "this workbook tracks changes. Edit it in Excel to preserve revision history, or save a copy and turn off Share Workbook (Legacy) in that copy first";
+
 impl std::fmt::Display for TabEditBlock {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
@@ -749,7 +751,7 @@ impl std::fmt::Display for TabEditBlock {
             Self::NotVisible => "only a visible tab can be active",
             Self::ActiveTabLimit => "the tab position exceeds Office's active-tab limit",
             Self::ViewIndex => "a workbook view contains an invalid sheet position",
-            Self::TrackedWorkbook => "this workbook tracks changes. Edit the tabs in Excel to record the revision history",
+            Self::TrackedWorkbook => TRACKED_WORKBOOK,
             Self::ProtectedWorkbook => "the workbook structure is protected",
             Self::MarkupCompatibility => {
                 "the effective workbook catalog contains unmodeled compatibility markup"
