@@ -260,6 +260,67 @@ pub(crate) fn chart_spans(xml: &[u8]) -> Result<SmallVec<[ChartSpan; 2]>> {
     Ok(found)
 }
 
+/// Select visible drawing offsets in the document's namespace scope.
+/// A hidden chart and its fallback picture must not shift the ordinals
+/// of later charts or pictures in the same paragraph.
+fn active_offsets(
+    xml: &[u8],
+    start: usize,
+    offsets: impl Iterator<Item = usize>,
+) -> Result<Vec<u32>> {
+    let offsets = offsets
+        .map(|offset| {
+            u32::try_from(start + offset)
+                .map_err(|_| Error::InvalidFormat("drawing offset overflows".into()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    litchi_ooxml_common::mce::active_offsets(
+        xml,
+        &offsets,
+        &crate::parts::document_part::visible_document_capabilities(),
+        &Default::default(),
+    )
+    .map_err(Error::from)
+}
+
+pub(crate) fn has_alternate_chart(xml: &[u8]) -> bool {
+    std::str::from_utf8(xml).is_ok_and(|s| s.contains("AlternateContent") && s.contains("chartex"))
+}
+
+pub(crate) fn active_charts(
+    xml: &[u8],
+    start: usize,
+    paragraph: &[u8],
+) -> Result<SmallVec<[ChartSpan; 2]>> {
+    let mut spans = chart_spans(paragraph)?;
+    if !spans.is_empty() && has_alternate_chart(paragraph) {
+        let offsets = active_offsets(xml, start, spans.iter().map(|s| s.drawing.start))?;
+        spans.retain(|s| {
+            offsets
+                .binary_search(&((start + s.drawing.start) as u32))
+                .is_ok()
+        });
+    }
+    Ok(spans)
+}
+
+pub(crate) fn active_pictures(
+    xml: &[u8],
+    start: usize,
+    paragraph: &[u8],
+) -> Result<SmallVec<[crate::picture_spans::PictureSpan; 4]>> {
+    let mut spans = crate::picture_spans::picture_spans(paragraph)?;
+    if !spans.is_empty() && has_alternate_chart(paragraph) {
+        let offsets = active_offsets(xml, start, spans.iter().map(|s| s.drawing.start))?;
+        spans.retain(|s| {
+            offsets
+                .binary_search(&((start + s.drawing.start) as u32))
+                .is_ok()
+        });
+    }
+    Ok(spans)
+}
+
 /// Record a closed drawing that holds a chart; its run, if any, is
 /// resolved when the run closes.
 fn finish(

@@ -15,6 +15,7 @@ use stream::{EXT_SST, INDEX, Raw, SST};
 mod chart;
 mod column;
 pub use column::ColumnFormat;
+mod palette;
 mod runs;
 pub use runs::{RichCell, RunEdit};
 
@@ -33,7 +34,7 @@ pub struct FontChange {
     pub strike: Option<bool>,
     /// Underline style. Use [`FontUnderline::None`] to remove an underline.
     pub underline: Option<FontUnderline>,
-    /// An exact RGB entry of the workbook palette.
+    /// RGB color. The nearest palette entry substitutes when all entries are in use.
     pub color: Option<Color>,
     /// Font height in twentieths of a point, from 20 through 8191.
     pub height_twips: Option<u16>,
@@ -168,18 +169,25 @@ impl Edit {
             }
         }
         let mut styles = Styles::read(&self.stream, &globals)?;
-        for color in [change.format.fill_foreground, change.format.fill_background]
-            .into_iter()
-            .flatten()
-        {
-            if !styles.palette.palette_colors().contains(&color) {
-                return Err(Error::Refused(litchi_core::edit::Refusal::new(
-                    RefusalKind::InvalidValue,
-                    "set cell fill",
-                    "the fill color is outside the workbook palette",
-                )));
-            }
-        }
+        let mut substitutions = Vec::new();
+        let mut adjusted;
+        let mut allocated = false;
+        let needs_palette = [
+            change.font.color,
+            change.format.fill_foreground,
+            change.format.fill_background,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|c| !styles.palette.palette_colors().contains(&c));
+        let change = if needs_palette {
+            adjusted = change.clone();
+            allocated =
+                styles.allocate(&self.stream, &globals, &mut adjusted, &mut substitutions)?;
+            &adjusted
+        } else {
+            change
+        };
         let mut references =
             (change.font != FontChange::default()).then_some(&mut styles.font_references);
         let locations = resolve(
@@ -226,7 +234,14 @@ impl Edit {
             };
             output[offset..offset + 2].copy_from_slice(&new.to_le_bytes());
         }
+        let palette = allocated.then(|| styles.palette.clone());
         styles.publish(&mut output, &globals)?;
+        if let Some(palette) = palette
+            && output != self.stream
+        {
+            palette::publish(&mut output, &palette)?;
+        }
+        self.substitutions.extend(substitutions);
         self.stream = output;
         self.operations = next;
         Ok(())
