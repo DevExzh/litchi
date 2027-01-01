@@ -134,21 +134,62 @@ pub(crate) fn view_json(file: &Iwork, mode: Mode) -> Result<Json> {
                 content,
             }))
         },
-        Mode::Outline => Ok(Json::Outline(OutlineJson {
-            elements: items
-                .iter()
-                .map(|(at, item)| OutlineElement {
+        Mode::Outline => {
+            let mut elements = Vec::with_capacity(items.len());
+            for &(at, item) in &items {
+                elements.push(OutlineElement {
                     path: path(item),
                     kind: item.type_name(),
                     depth: depth(item),
                     name: item.label().map(str::to_owned),
-                    child_count: file.kids(*at).len(),
-                })
-                .collect(),
-        })),
+                    child_count: file.kids(at).len(),
+                });
+                #[cfg(feature = "numbers")]
+                if let Some(cells) = axes_after(file, at, item) {
+                    let table = NodePath::new(&cells.path).to_string();
+                    for (kind, count) in axes(cells) {
+                        for position in 1..=count {
+                            elements.push(OutlineElement {
+                                path: format!("{table}/{kind}[{position}]"),
+                                kind,
+                                depth: cells.path.len() + 1,
+                                name: None,
+                                child_count: 0,
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(Json::Outline(OutlineJson { elements }))
+        },
         Mode::Stats => Ok(Json::Stats(stats(file, &items))),
         _ => Err(unsupported(file, mode)),
     }
+}
+
+// Rows and columns follow the last cell or merge, or the table itself
+// when there are no stored cells or merges. No view needs their sizes.
+#[cfg(feature = "numbers")]
+fn axes_after<'a>(file: &'a Iwork, at: At, item: &Item) -> Option<&'a super::numbers::Cells> {
+    if file.format() != litchi_core::FileFormat::Numbers {
+        return None;
+    }
+    let (part, next) = if at.part == 0 {
+        (item.part(), 0)
+    } else {
+        (at.part, at.index + 1)
+    };
+    let Some(super::Part::Table(cells)) = file.built().parts.get(part.checked_sub(1)? as usize)
+    else {
+        return None;
+    };
+    (next == cells.axis_start()).then_some(cells)
+}
+
+#[cfg(feature = "numbers")]
+fn axes(cells: &super::numbers::Cells) -> [(&'static str, u32); 2] {
+    let [rows, columns] = cells.axes;
+    [("row", rows), ("col", columns)]
 }
 
 fn stats(file: &Iwork, items: &[(At, &Item)]) -> StatsJson {
@@ -158,6 +199,21 @@ fn stats(file: &Iwork, items: &[(At, &Item)]) -> StatsJson {
         words: 0,
         total_characters: 0,
     };
+    #[cfg(feature = "numbers")]
+    for part in &file.built().parts {
+        #[cfg(not(any(feature = "pages", feature = "keynote")))]
+        let super::Part::Table(cells) = part;
+        #[cfg(any(feature = "pages", feature = "keynote"))]
+        let super::Part::Table(cells) = part else {
+            continue;
+        };
+        for (kind, count) in axes(cells) {
+            if count != 0 {
+                stats.elements += count as usize;
+                *stats.by_type.entry(kind).or_default() += count as usize;
+            }
+        }
+    }
     for (_, item) in items {
         *stats.by_type.entry(item.type_name()).or_default() += 1;
         if let Some(text) = content_text(file, item) {
@@ -196,13 +252,23 @@ pub(crate) fn view_to<W: fmt::Write>(file: &Iwork, mode: Mode, out: &mut W) -> R
             }
         },
         Mode::Outline => {
-            for (_, item) in &items {
+            for &(_at, item) in &items {
                 let indent = "  ".repeat(depth(item));
                 match item.label() {
                     Some(name) => writeln!(out, "{indent}{} \"{name}\"", path(item)),
                     None => writeln!(out, "{indent}{}", path(item)),
                 }
                 .map_err(sink)?;
+                #[cfg(feature = "numbers")]
+                if let Some(cells) = axes_after(file, _at, item) {
+                    let table = NodePath::new(&cells.path).to_string();
+                    let indent = "  ".repeat(cells.path.len() + 1);
+                    for (kind, count) in axes(cells) {
+                        for position in 1..=count {
+                            writeln!(out, "{indent}{table}/{kind}[{position}]").map_err(sink)?;
+                        }
+                    }
+                }
             }
         },
         Mode::Stats => {
