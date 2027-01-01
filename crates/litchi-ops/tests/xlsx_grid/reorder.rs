@@ -148,3 +148,21 @@ fn pictures_rules_and_formula_caches_follow_the_edited_range() {
     let sheet = part(&after, "/xl/worksheets/sheet1.xml");
     assert!(sheet.contains("<f>SUM(B3:B7)</f></c>"), "{sheet}");
 }
+
+#[test]
+fn tracked_grid_edits_explain_how_to_preserve_or_end_tracking() {
+    let source =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let book = litchi_ops::open_bytes(source.to_vec()).unwrap();
+    for error in [
+        book.move_to("/Sheet1/row[2]", 3usize).unwrap_err(),
+        book.remove("/Sheet1/col[B]").unwrap_err(),
+    ] {
+        assert!(
+            error.message().contains("revision history")
+                && error.message().contains("Share Workbook (Legacy)"),
+            "{error}"
+        );
+    }
+    assert_eq!(book.to_bytes().unwrap(), source.as_slice());
+}

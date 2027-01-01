@@ -163,7 +163,7 @@ pub(super) fn check_parts(
             ("pivot", "pivot source"),
             ("chart", "chart reference"),
             ("queryTable", "query table"),
-            ("revision", "revision history"),
+            ("revision", crate::error::TRACKED_WORKBOOK),
             ("volatileDependencies", "volatile cell"),
             ("controlproperties", "control property"),
         ];
