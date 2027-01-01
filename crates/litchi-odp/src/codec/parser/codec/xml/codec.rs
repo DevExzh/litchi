@@ -1209,6 +1209,14 @@ impl Parser {
                             in_slide = true;
                         },
                         Element::Notes if in_slide => in_notes = true,
+                        _ if current_paragraph.is_some()
+                            && ns_class == NsClass::Text
+                            && element.local_name().as_ref() == b"note" =>
+                        {
+                            // The citation and body belong to the note, not the slide paragraph.
+                            Self::skip_animation_subtree(reader, collector)?;
+                            element_depth = Self::rewind_consumed_subtree(element_depth);
+                        },
                         Element::Shape(shape) if in_notes => {
                             if matches!(shape, ShapeElement::CustomShape) {
                                 notes_custom_shape = Some(element_depth);
@@ -3052,7 +3060,11 @@ impl Parser {
                         notes_depth += 1;
                         continue;
                     }
-                    if sink_is_notes(ns_class, element.local_name().as_ref()) {
+                    if sink_is_notes(ns_class, element.local_name().as_ref())
+                        || paragraph.is_some()
+                            && ns_class == NsClass::Text
+                            && element.local_name().as_ref() == b"note"
+                    {
                         notes_depth = 1;
                         continue;
                     }
@@ -3309,7 +3321,7 @@ impl Parser {
                         in_slide = false;
                     }
                 },
-                Event::Text(text) if paragraph.is_some() => {
+                Event::Text(text) if paragraph.is_some() && notes_depth == 0 => {
                     let paragraph = paragraph.as_mut().ok_or_else(|| {
                         writer.document_error(Error::InvalidFormat(
                             "ODP sink paragraph state is missing".to_string(),
@@ -3318,7 +3330,7 @@ impl Parser {
                     sink_push_xml_text(paragraph, text.as_ref(), "text content", &mut budget)
                         .map_err(|error| writer.document_error(error))?;
                 },
-                Event::CData(text) if paragraph.is_some() => {
+                Event::CData(text) if paragraph.is_some() && notes_depth == 0 => {
                     let paragraph = paragraph.as_mut().ok_or_else(|| {
                         writer.document_error(Error::InvalidFormat(
                             "ODP sink paragraph state is missing".to_string(),
@@ -3327,7 +3339,7 @@ impl Parser {
                     sink_push_xml_text(paragraph, text.as_ref(), "CDATA", &mut budget)
                         .map_err(|error| writer.document_error(error))?;
                 },
-                Event::GeneralRef(reference) if paragraph.is_some() => {
+                Event::GeneralRef(reference) if paragraph.is_some() && notes_depth == 0 => {
                     let paragraph = paragraph.as_mut().ok_or_else(|| {
                         writer.document_error(Error::InvalidFormat(
                             "ODP sink paragraph state is missing".to_string(),
