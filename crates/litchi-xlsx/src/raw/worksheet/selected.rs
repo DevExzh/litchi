@@ -261,7 +261,7 @@ fn scan_stream(
     limits: &StreamLimits,
     requested: Rect,
 ) -> StreamResult<(RangeScanOutcome, Option<Rect>)> {
-    // Only the materialized worksheet reader decodes UTF-16. Peek at the
+    // Only the materialized reader transcodes worksheet XML. Peek at the
     // existing buffer so normal selections continue on the same stream.
     if limits.validate().is_ok() {
         let mut saved = [0; 4];

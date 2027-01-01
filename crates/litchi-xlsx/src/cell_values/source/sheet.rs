@@ -151,7 +151,12 @@ pub(crate) fn write_record(
     writer: &mut dyn Write,
 ) -> Result<()> {
     let plan = record.after().topology_plan_from(record.before())?;
-    package.clone().write_topology_to_stream(writer, plan)?;
+    super::publication::source(
+        package,
+        std::slice::from_ref(record.before()),
+        std::slice::from_ref(record.after()),
+    )?
+    .write_topology_to_stream(writer, plan)?;
     Ok(())
 }
 
