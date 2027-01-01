@@ -236,3 +236,19 @@ fn a_slide_style_override_explains_why_a_placeholder_cannot_be_hidden() {
     assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("hidden"));
 }
+
+#[test]
+fn media_can_be_removed_beside_a_table() {
+    let file = fixture("media-comments-baseline-native.key")
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "a,b;c,d"),
+        )
+        .unwrap()
+        .file;
+    for path in ["/slide[1]/video[1]", "/slide[1]/audio[1]"] {
+        let result = reopen(&file.remove(path).unwrap());
+        assert!(result.validate().unwrap().is_valid(), "{path}");
+        assert_eq!(name(&result, FIRST), name(&file, FIRST));
+    }
+}

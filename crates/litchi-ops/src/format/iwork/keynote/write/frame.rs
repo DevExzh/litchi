@@ -121,7 +121,33 @@ pub(super) fn same(a: Geometry, b: Geometry) -> bool {
         && emu(a.height) == emu(b.height)
 }
 
+/// The slide and the position in it of the object behind `node`.
+fn owner(node: &Node<'_>) -> (usize, usize) {
+    let [slide, _, _, drawable] = node.item().leaf();
+    (slide as usize, drawable as usize)
+}
+
 impl super::Pending {
+    /// The staged frame of `node`, with the item that staged it.
+    pub(in crate::format::iwork::keynote) fn frame(
+        &self,
+        node: &Node<'_>,
+    ) -> Option<(Geometry, usize)> {
+        self.frames.get(&owner(node)).copied()
+    }
+
+    /// Put back what [`Self::frame`] returned.
+    pub(in crate::format::iwork::keynote) fn restore_frame(
+        &mut self,
+        node: &Node<'_>,
+        frame: Option<(Geometry, usize)>,
+    ) {
+        match frame {
+            Some(frame) => self.frames.insert(owner(node), frame),
+            None => self.frames.remove(&owner(node)),
+        };
+    }
+
     pub(super) fn stage_frame(
         &mut self,
         file: &super::Iwork,
@@ -131,7 +157,7 @@ impl super::Pending {
         index: usize,
     ) -> Result<bool> {
         let item = node.item();
-        let [slide, _, _, drawable] = item.leaf().map(|v| v as usize);
+        let (slide, drawable) = owner(node);
         let unsupported = |message| {
             refusal(Code::UnsupportedProperty, message).with_property_wire(key.to_owned())
         };
@@ -198,6 +224,26 @@ impl super::Pending {
                 "audio controls have no visible frame to resize or rotate, use x or y to move them",
             ));
         }
+        if item.type_name() == "connector" && original.height == 0.0 && next.height != 0.0 {
+            return Err(unsupported(
+                "a straight line has no height, set width for its length and rotation for its direction",
+            ));
+        }
+        // Refuse a group's size here, so that the warning policy can skip
+        // it and keep the other properties of the command.
+        if item.type_name() == "group"
+            && (next.width, next.height) != (current.width, current.height)
+            && let Some(package) = file.keynote()
+            && let Err(error) = package.edit_slide_drawables().set_geometry(
+                super::SlideSelector::index(slide),
+                super::DrawableSelector::index(drawable),
+                next,
+            )
+        {
+            return Err(self
+                .frame_error(error, slide, drawable, next)
+                .with_property_wire(key.to_owned()));
+        }
         self.frames.insert((slide, drawable), (next, index));
         Ok(true)
     }
@@ -221,14 +267,19 @@ impl super::Pending {
         else {
             return super::failure(super::LeafError::KeynoteDrawables(error));
         };
+        let extent = if before.width != target.width {
+            "width"
+        } else {
+            "height"
+        };
         let (message, key) = match reason {
             Unsupported::TableStorage => (
                 "this table shares its grid with another object, separate the tables in Keynote before resizing",
-                if before.width != target.width {
-                    "width"
-                } else {
-                    "height"
-                },
+                extent,
+            ),
+            Unsupported::GroupSize => (
+                "the objects in the group keep their own sizes, resize the group in Keynote",
+                extent,
             ),
             Unsupported::Kind {
                 kind: litchi_keynote::slide::drawable::Kind::Line,

@@ -228,7 +228,7 @@ const fn operation_gap(
     }
 }
 
-static OPERATION_GAPS: [GapSpec; 9] = [
+static OPERATION_GAPS: [GapSpec; 10] = [
     operation_gap(
         "add",
         "run",
@@ -270,6 +270,13 @@ static OPERATION_GAPS: [GapSpec; 9] = [
         "the frame of a connection line",
         "move the connected objects in Keynote",
         "a connection line follows its endpoints, while a straight line has an editable frame",
+    ),
+    operation_gap(
+        "set",
+        "group",
+        "the size of a group that contains objects",
+        "move or rotate the group, and resize it in Keynote",
+        "every object in a group has a frame of its own that has to follow the new size",
     ),
     operation_gap(
         "set",

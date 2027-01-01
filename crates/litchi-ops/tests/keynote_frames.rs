@@ -186,3 +186,130 @@ fn audio_moves_without_resizing_or_moving_its_neighbor() {
         assert_eq!(source.to_bytes().unwrap(), expected);
     }
 }
+
+/// Apply `edit` to each object on the slide of the shapes deck.
+fn shapes_with(edit: impl Fn(&mut litchi_iwa_archive::iwa::ArchiveObject)) -> File {
+    use litchi_iwa_archive::{Limits, SourceCatalog, iwa::SnappyStream, package::EntryEdit};
+    let member = "Index/Slide-2652150.iwa";
+    let limits = Limits::default();
+    let source = fixture("../../unified-ops/acceptance-fixtures/shapes.key");
+    let catalog = SourceCatalog::from_bytes(&source.to_bytes().unwrap(), limits).unwrap();
+    let mut archive = catalog.components().get(member).unwrap().archive().clone();
+    archive.objects.iter_mut().for_each(edit);
+    let bytes = archive
+        .to_bytes(limits.effective_archive_limits().unwrap())
+        .unwrap();
+    let data = SnappyStream::compress(&bytes, limits.snappy_limits().unwrap()).unwrap();
+    let package = catalog
+        .package()
+        .reassemble_to_bytes(&[EntryEdit::new(member, &data)], limits)
+        .unwrap();
+    open_bytes(package).unwrap()
+}
+
+/// `key` is refused alone, and skipped beside a valid position.
+fn refused(file: &File, path: &str, key: &'static str, value: &str) {
+    use litchi_ops::batch::{Options, Unsupported};
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(
+        Props::new()
+            .with(Key::wire("x"), "10pt")
+            .with(Key::wire(key), value),
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let commit = file.batch_with([&item], &options).unwrap();
+        let ItemResult::Applied(applied) = &commit.value()[0] else {
+            panic!("the valid position should apply");
+        };
+        assert!(applied.changed);
+        assert_eq!(applied.warnings[0].property_wire(), Some(key));
+        assert_eq!(frame(commit.file(), path)[0], "10pt");
+    }
+    let error = file
+        .set(path, Props::new().with(Key::wire(key), value))
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some(key));
+}
+
+#[test]
+fn a_group_with_objects_moves_and_turns_but_keeps_its_size() {
+    // Move the text box from the slide (its objects, field 7, and their
+    // order, field 42) into the group (its children, field 2). Message
+    // headers list the same references.
+    const SLIDE: u64 = 2_652_150;
+    const GROUP: u64 = 2_652_571;
+    const TEXT_BOX: u64 = 2_652_567;
+    const REFERENCE: [u8; 6] = [0x05, 0x08, 0x97, 0xf3, 0xa1, 0x01];
+    let file = shapes_with(|object| {
+        let data = &mut object.messages[0].data;
+        let listed = &mut object.archive_info.message_infos[0].object_references;
+        match object.archive_info.identifier {
+            Some(SLIDE) => {
+                for tag in [&[0x3a][..], &[0xd2, 0x02]] {
+                    let entry = [tag, &REFERENCE].concat();
+                    let at = data.windows(entry.len()).position(|w| w == entry).unwrap();
+                    data.drain(at..at + entry.len());
+                }
+                listed.retain(|&id| id != TEXT_BOX);
+            },
+            Some(GROUP) => {
+                data.extend([&[0x12][..], &REFERENCE].concat());
+                listed.push(TEXT_BOX);
+            },
+            Some(TEXT_BOX) => {
+                // The parent, field 2 of the drawable.
+                let parent = [0x12, 0x05, 0x08, 0xf6, 0xef, 0xa1, 0x01];
+                let at = data.windows(7).position(|w| w == parent).unwrap();
+                data[at + 3..at + 7].copy_from_slice(&[0x9b, 0xf3, 0xa1, 0x01]);
+                for id in listed.iter_mut().filter(|id| **id == SLIDE) {
+                    *id = GROUP;
+                }
+            },
+            _ => {},
+        }
+    });
+    let path = "/slide[1]/group[1]";
+    refused(&file, path, "width", "456pt");
+    refused(&file, path, "height", "215pt");
+    let moved = file
+        .set(
+            path,
+            Props::new()
+                .with(Key::wire("x"), "23pt")
+                .with(Key::wire("width"), "64pt")
+                .with(Key::wire("rotation"), 12.5),
+        )
+        .unwrap();
+    assert_eq!(
+        frame(&moved, path),
+        ["23pt", "400pt", "64pt", "32pt", "12.5"]
+    );
+}
+
+#[test]
+fn a_line_without_height_changes_its_length_only() {
+    let height = 2_f32.to_le_bytes();
+    let file = shapes_with(|object| {
+        let message = &mut object.messages[0];
+        if message.type_ != 2_011 {
+            return;
+        }
+        let data = &mut message.data;
+        let found: Vec<_> = (0..data.len().saturating_sub(4))
+            .filter(|&at| data[at] == 0x15 && data[at + 1..at + 5] == height)
+            .collect();
+        for at in found {
+            data[at + 1..at + 5].fill(0);
+        }
+    });
+    let path = "/slide[1]/connector[1]";
+    refused(&file, path, "height", "5pt");
+    let longer = file
+        .set(path, Props::new().with(Key::wire("width"), "456pt"))
+        .unwrap();
+    assert_eq!(frame(&longer, path)[2], "456pt");
+    assert!(longer.validate().unwrap().is_valid());
+}

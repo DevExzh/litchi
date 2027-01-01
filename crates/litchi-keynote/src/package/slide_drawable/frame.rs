@@ -1,8 +1,9 @@
 //! Set the frame of a slide drawable by its source identity.
 
+use super::super::structure::wire::Fields;
 use super::{
     DrawableSelector, Edit, Error, Geometry, Kind, Operation, Refusal, SlideSelector, Unsupported,
-    inventory,
+    inventory, lift,
 };
 
 impl Edit<'_> {
@@ -11,6 +12,8 @@ impl Edit<'_> {
     /// The frame is in parent coordinates. A geometry without a rotation
     /// keeps the current angle. Audio controls can be moved with their
     /// original zero size. Changing a table extent also sizes its grid.
+    /// A group that contains objects can be moved and rotated, but not
+    /// resized, and a straight line keeps its zero height.
     /// Setting the current frame stages nothing.
     ///
     /// # Errors
@@ -84,6 +87,16 @@ impl Edit<'_> {
                 _ => None,
             });
         let current = earlier.unwrap_or(original);
+        let refused = |reason| Err(Error::Refused(Refusal::Unsupported { reason }));
+        if item.kind == Kind::Line && original.height == 0.0 && geometry.height != 0.0 {
+            return refused(Unsupported::LineHeight);
+        }
+        if item.kind == Kind::Group
+            && (current.width, current.height) != (geometry.width, geometry.height)
+            && self.has_children(item.identifier)?
+        {
+            return refused(Unsupported::GroupSize);
+        }
         let geometry = Geometry {
             rotation: geometry.rotation.or(current.rotation),
             ..geometry
@@ -109,6 +122,18 @@ impl Edit<'_> {
             geometry,
         });
         Ok(self)
+    }
+
+    /// Whether a `TSD.GroupArchive` lists any child.
+    fn has_children(&self, group: u64) -> Result<bool, Error> {
+        let wire = self
+            .source
+            .semantic_wire_limits()
+            .map_err(|_| Error::InvalidSource)?;
+        let object = self.source.object(group).ok_or(Error::InvalidSource)?;
+        let (_, payload) = inventory::unique_message(object, inventory::GROUP).map_err(lift)?;
+        let fields = Fields::parse(payload, wire).map_err(lift)?;
+        Ok(fields.all(2).next().is_some())
     }
 }
 

@@ -274,6 +274,12 @@ pub enum Unsupported {
     TableTemplate,
     /// The package registry cannot establish ownership of the new table.
     TableRegistry,
+    /// Resizing a group that contains objects: every object in it has a
+    /// frame of its own that would have to follow.
+    GroupSize,
+    /// A height for a straight line: its length is the width and its
+    /// direction the rotation.
+    LineHeight,
     /// A drawing or frame style the shared shape-style engine cannot
     /// rewrite (an unmodelled style shape, an image fill where a standard
     /// fill is expected) ([`Edit::set_shape_style`]).
@@ -296,6 +302,8 @@ impl fmt::Display for Unsupported {
             Self::ProtectedText(kind) => f.write_str(kind),
             Self::InlineObjects => f.write_str("text with inline object markers"),
             Self::TableRegistry => f.write_str("a deck whose package references prevent table verification, resave it in Keynote first"),
+            Self::GroupSize => f.write_str("the size of a group that contains objects"),
+            Self::LineHeight => f.write_str("the height of a straight line"),
             Self::TableTemplate => {
                 f.write_str("a deck without a slide table or usable theme table preset")
             },

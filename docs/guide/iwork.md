@@ -96,6 +96,10 @@ columns proportionally and rotates the table by 15 degrees. Setting
 `height` scales the rows. The position (`x`, `y`) and size describe
 the frame before rotation.
 
+A group that contains objects can be moved and rotated. Resize it in
+Keynote, because each object in it has its own size. A straight line
+has no height: set `width` for its length and `rotation` for its direction.
+
 Use `x` and `y` to move an `audio` control. It has no visible movie
 frame to resize or rotate. Move an attached connection line by moving
 its endpoints in Keynote. Unlock a locked object in Keynote first.

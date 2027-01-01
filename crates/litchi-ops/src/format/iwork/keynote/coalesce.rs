@@ -279,9 +279,17 @@ impl Run {
         self.admit(index)?;
         let Self { base, pending, .. } = self;
         let node = Node::new(base, node);
+        let frame = pending.frame(&node);
         let mut changed = false;
         for (key, value) in props.iter() {
-            changed |= pending.stage_set(base, &node, key.as_str(), value, index)?;
+            match pending.stage_set(base, &node, key.as_str(), value, index) {
+                Ok(staged) => changed |= staged,
+                Err(error) => {
+                    // A retry without the refused key starts from here.
+                    pending.restore_frame(&node, frame);
+                    return Err(error);
+                },
+            }
         }
         Ok(changed)
     }
