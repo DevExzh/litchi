@@ -49,6 +49,10 @@ pub(super) struct Blocks {
 impl Blocks {
     /// Project a worksheet payload onto its bytes outside `sheetData`.
     fn project(xml: &[u8], limits: SourceLimits) -> Result<Self> {
+        // Compute the elision span in the same encoding that the
+        // metadata readers will see. Ordinary UTF-8 parts stay borrowed.
+        let decoded = crate::raw::worksheet::encoding::utf8(xml)?;
+        let xml = decoded.as_ref();
         let content = sheet_data_content(xml, limits)?;
         let kept = content
             .as_ref()

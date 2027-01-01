@@ -428,7 +428,8 @@ pub(crate) fn header_footer(sheet: &Worksheet) -> Result<Option<crate::header_fo
 /// Parse direct worksheet hyperlinks and validate their inert relationship
 /// projections.
 pub(crate) fn hyperlinks(sheet: &Worksheet) -> Result<Vec<crate::hyperlinks::Hyperlink>> {
-    crate::hyperlinks::parse(xml(sheet)?, relationships(sheet)?)
+    let xml = crate::raw::worksheet::encoding::utf8(xml(sheet)?)?;
+    crate::hyperlinks::parse(&xml, relationships(sheet)?)
 }
 
 /// Parse ignored-error declarations.

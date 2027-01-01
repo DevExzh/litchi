@@ -3,6 +3,8 @@
 
 #[path = "xlsx_grid/controls.rs"]
 mod controls;
+#[path = "xlsx_grid/encoding.rs"]
+mod encoding;
 
 use litchi_core::FileFormat;
 use litchi_ops::batch::{Options, Unsupported};
