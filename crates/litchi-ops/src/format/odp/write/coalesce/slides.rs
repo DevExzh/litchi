@@ -8,6 +8,7 @@ use litchi_core::Position;
 
 /// The shape subset whose creation does not depend on sibling drawings
 /// or allocate a fill resource. The dump budget and replay use the same keys.
+#[inline(never)]
 pub(crate) fn slide_box(props: &crate::Props<'_>) -> bool {
     props.iter().all(|(key, v)| {
         matches!(
@@ -18,6 +19,7 @@ pub(crate) fn slide_box(props: &crate::Props<'_>) -> bool {
 }
 
 impl Run {
+    #[inline(never)]
     pub(super) fn append_slide(
         &mut self,
         parent: &PathArg<'_>,

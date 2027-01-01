@@ -164,7 +164,9 @@ fn plan_node(
     {
         prepare_cell(node, &mut values, plan)?;
     }
-    super::text::inline(node, &mut values, plan, props, limits)?;
+    if values.text.is_some() {
+        super::text::inline(node, &mut values, plan, props, limits)?;
+    }
     if !values.table.is_empty() {
         let target = match node.item() {
             Item::Object(object, Kind::Table) => StoryRef::object(object.clone()),

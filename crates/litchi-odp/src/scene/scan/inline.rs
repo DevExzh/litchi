@@ -202,11 +202,9 @@ impl Scanner<'_> {
         let kind = match (ns, local) {
             (Some(TEXT_NS), b"a") => InlineKind::Link,
             (Some(TEXT_NS), b"note") => InlineKind::Note,
-            (Some(TEXT_NS), name) => crate::scene::change::TEXT_FIELDS
-                .iter()
-                .position(|(s, _)| s.as_bytes() == name)
-                .and_then(|i| u8::try_from(i).ok())
-                .map_or(InlineKind::Other, InlineKind::Field),
+            (Some(TEXT_NS), name) => {
+                crate::scene::change::text_field(name).map_or(InlineKind::Other, InlineKind::Field)
+            },
             _ => InlineKind::Other,
         };
         let at = p.text.value.len() + usize::from(p.text.trailing_collapsible_space);

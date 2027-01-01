@@ -298,6 +298,7 @@ fn link_error(
 
 /// Rich replacements depend on the original run boundaries. An assignment
 /// after one of them must resolve against the published paragraph.
+#[inline(never)]
 pub(super) fn inline(
     node: &Node<'_>,
     values: &mut super::Values,
@@ -327,7 +328,10 @@ pub(super) fn inline(
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case("text"))
             .map_or("text", |(key, _)| key.as_str());
-        crate::Error::new(crate::Code::UnsupportedProperty,"This ODP selection contains an embedded object or unrecognized inline element. Edit its surrounding runs.").with_format(litchi_core::FileFormat::Odp).with_property_wire(key)
+        super::add_property(
+            key,
+            "This ODP selection contains an embedded object or unrecognized inline element. Edit its surrounding runs.",
+        )
     };
     if only.is_none() && !source.paragraphs_only() && source.text() != *text {
         return Err(blocked());

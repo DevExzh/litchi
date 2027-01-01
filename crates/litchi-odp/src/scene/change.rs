@@ -96,6 +96,14 @@ text_fields!(
     "file-name",
 );
 
+#[inline(never)]
+pub(super) fn text_field(local: &[u8]) -> Option<u8> {
+    TEXT_FIELDS
+        .iter()
+        .position(|(s, _)| s.as_bytes() == local)
+        .and_then(|i| u8::try_from(i).ok())
+}
+
 /// A story: an object's text, or one table cell's text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StoryRef {
@@ -733,7 +741,7 @@ impl<'a> Planner<'a> {
         };
         let name = StartTag::parse(&self.xml[element.start..tag_end])?.name;
         let local = name.rsplit(':').next().unwrap_or(name);
-        if !TEXT_FIELDS.iter().any(|(name, _)| *name == local) {
+        if text_field(local.as_bytes()).is_none() {
             return Err(unsupported(
                 "this ODP field run holds no displayed text to refresh",
             ));

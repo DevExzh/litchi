@@ -5,15 +5,22 @@ use crate::scene::{
     scan::{Inline, InlineKind},
 };
 
+// The projection emits these two ASCII controls only for explicit
+// elements. Count bytes without constructing Unicode pattern searchers.
+#[inline(never)]
+fn count(text: &str, control: u8) -> usize {
+    text.bytes().filter(|&b| b == control).count()
+}
+
 pub(in crate::scene::change) fn control_notices(old: &str, new: &str, out: &mut Vec<&'static str>) {
     for (ch, message) in [
-        ('\t', "Text replacement removed an ODP tab (text:tab)."),
+        (b'\t', "Text replacement removed an ODP tab (text:tab)."),
         (
-            '\n',
+            b'\n',
             "Text replacement removed an ODP line break (text:line-break).",
         ),
     ] {
-        if old.matches(ch).count() > new.matches(ch).count() && !out.contains(&message) {
+        if count(old, ch) > count(new, ch) && !out.contains(&message) {
             out.push(message);
         }
     }
@@ -88,6 +95,7 @@ impl Paragraph {
     /// Report objects covered by a replacement before publishing a batch.
     /// An unknown element cannot be removed as ordinary text.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn check_inline(&self, text: Option<&str>, notices: &mut Vec<&'static str>) -> bool {
         let edits = text.map(|t| self.differences(t)).unwrap_or_default();
         if text.is_none() {
@@ -120,6 +128,7 @@ impl Paragraph {
     /// Whether a paragraph-wide search needs to cross an inline boundary.
     /// Matches within a link edit the label through the ordinary link writer.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn crosses_inline(&self, range: &Range<usize>) -> bool {
         let i = self
             .objects
@@ -216,12 +225,15 @@ impl Paragraph {
 fn gap<'a>(edits: &mut Vec<Edit<'a>>, old: &str, mut range: Range<usize>, mut text: &'a str) {
     let start = range.start;
     let mut absent = [false; 2];
-    for (i, control) in old[range.clone()].match_indices(['\t', '\n']) {
-        let missing = &mut absent[usize::from(control == "\n")];
+    for (i, control) in old[range.clone()].bytes().enumerate() {
+        if !matches!(control, b'\t' | b'\n') {
+            continue;
+        }
+        let missing = &mut absent[usize::from(control == b'\n')];
         if *missing {
             continue;
         }
-        let Some(at) = text.find(control) else {
+        let Some(at) = text.bytes().position(|b| b == control) else {
             *missing = true;
             continue;
         };
@@ -242,23 +254,24 @@ impl crate::scene::Story {
     #[doc(hidden)]
     pub fn replacement_lines<'a>(&self, text: &'a str) -> Vec<&'a str> {
         let mut lines = Vec::new();
-        let mut breaks = text.match_indices('\n');
+        let mut breaks = text
+            .bytes()
+            .enumerate()
+            .filter_map(|(i, b)| (b == b'\n').then_some(i));
         let mut start = 0;
-        let mut available = text
-            .matches('\n')
-            .count()
+        let mut available = count(text, b'\n')
             .saturating_add(1)
             .saturating_sub(self.paragraphs.len());
         for p in &self.paragraphs {
-            let keep = available.min(p.text.matches('\n').count());
+            let keep = available.min(count(&p.text, b'\n'));
             available -= keep;
-            let Some((end, _)) = breaks.nth(keep) else {
+            let Some(end) = breaks.nth(keep) else {
                 break;
             };
             lines.push(&text[start..end]);
             start = end + 1;
         }
-        for (end, _) in breaks {
+        for end in breaks {
             lines.push(&text[start..end]);
             start = end + 1;
         }
