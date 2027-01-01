@@ -30,17 +30,17 @@ impl Edit {
         matches!(&self.current, File::Pptx(base) if base.starts_shape_group(item, &self.limits))
     }
 
-    pub(crate) fn pptx_shapes(
+    fn pptx_group(
         &mut self,
-        ops: &[BatchItem<'_>],
-    ) -> Result<Option<Vec<Option<Box<Path<'static>>>>>> {
+        count: usize,
+    ) -> Result<Option<(&crate::format::pptx::Pptx, SemanticLimits)>> {
         self.flush_pending()?;
         let File::Pptx(base) = &self.current else {
             return Ok(None);
         };
         if self.limits != SemanticLimits::default()
-            || ops.len() > self.limits.max_expanded_targets()
-            || ops.len() > self.limits.max_operations().saturating_sub(self.operations)
+            || count > self.limits.max_expanded_targets()
+            || count > self.limits.max_operations().saturating_sub(self.operations)
         {
             return Ok(None);
         }
@@ -48,12 +48,39 @@ impl Edit {
             .limits
             .max_snapshot_bytes()
             .saturating_sub(self.snapshot_bytes);
-        let Some((commit, paths)) =
-            base.direct_shapes(ops, &self.limits.with_snapshot_budget(budget))
-        else {
+        Ok(Some((base, self.limits.with_snapshot_budget(budget))))
+    }
+
+    pub(crate) fn pptx_remove_slides(
+        &mut self,
+        positions: &[usize],
+    ) -> Result<Option<Vec<Vec<String>>>> {
+        let Some((base, limits)) = self.pptx_group(positions.len())? else {
             return Ok(None);
         };
-        if commit.snapshot_bytes() > budget {
+        let Some((commit, warnings)) = base.remove_linked_slides(positions, &limits) else {
+            return Ok(None);
+        };
+        if commit.snapshot_bytes() > limits.max_snapshot_bytes() {
+            return Ok(None);
+        }
+        let (step, ()) = wrap_pptx(base, commit, ())?;
+        self.admit_published(step, Vec::new())?;
+        self.operations += positions.len();
+        Ok(Some(warnings))
+    }
+
+    pub(crate) fn pptx_shapes(
+        &mut self,
+        ops: &[BatchItem<'_>],
+    ) -> Result<Option<Vec<Option<Box<Path<'static>>>>>> {
+        let Some((base, limits)) = self.pptx_group(ops.len())? else {
+            return Ok(None);
+        };
+        let Some((commit, paths)) = base.direct_shapes(ops, &limits) else {
+            return Ok(None);
+        };
+        if commit.snapshot_bytes() > limits.max_snapshot_bytes() {
             return Ok(None);
         }
         let (step, paths) = wrap_pptx(base, commit, paths)?;
