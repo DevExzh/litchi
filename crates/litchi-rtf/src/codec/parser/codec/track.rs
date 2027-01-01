@@ -1,5 +1,8 @@
 //! Attach exact byte ranges to the active run while the parser still
 //! knows which tokens are text and which belong to another destination.
+mod embedded;
+mod paragraph;
+
 use super::{ControlWord as C, Parser, Token, ceiling, control_symbol_text};
 use crate::review::{
     RevisionKind as Kind, TrackedChange,
@@ -40,6 +43,32 @@ impl Parser<'_> {
         } else {
             tracking.parts.push(Part { owner, bytes, role });
         }
+    }
+
+    fn new_change(&mut self, kind: Kind, overlap: bool) -> Option<usize> {
+        let tracking = self
+            .text_provenance
+            .tracking
+            .get_or_insert_with(Default::default);
+        if tracking.error.is_some() {
+            return None;
+        }
+        if let Err(error) = ceiling::REVISION_COUNT.check(tracking.changes.len() + 1) {
+            tracking.error = Some(error);
+            return None;
+        }
+        tracking.changes.push(TrackedChange {
+            kind,
+            author: None,
+            date: None,
+            text: smallvec::SmallVec::new(),
+            detail: None,
+            overlap,
+            different_copy: false,
+            hidden_note: false,
+            embedded: false,
+        });
+        Some(tracking.changes.len() - 1)
     }
 
     // A revision author on its own does not make a formatting revision.
@@ -106,27 +135,11 @@ impl Parser<'_> {
                 old.overlap = true;
                 true
             });
-            let tracking = self
-                .text_provenance
-                .tracking
-                .get_or_insert_with(Default::default);
-            if tracking.error.is_some() {
+            let Some(index) = self.new_change(kind, overlap) else {
                 return;
-            }
-            if let Err(error) = ceiling::REVISION_COUNT.check(tracking.changes.len() + 1) {
-                tracking.error = Some(error);
-                return;
-            }
-            tracking.changes.push(TrackedChange {
-                kind,
-                author: None,
-                date: None,
-                text: smallvec::SmallVec::new(),
-                detail: None,
-                overlap,
-            });
+            };
             if let Some(state) = self.states.last_mut() {
-                state.change = std::num::NonZeroU32::new(tracking.changes.len() as u32);
+                state.change = std::num::NonZeroU32::new((index + 1) as u32);
             }
         }
         let Some(change) = self.change() else { return };
@@ -178,6 +191,26 @@ impl Parser<'_> {
         (author, date) == identity
     }
 
+    // Restoring a deleted reference can expose previously hidden changes
+    // in its note. Keep the reference owner for the readback check.
+    pub(super) fn hidden_note_changes(&mut self, start: usize) {
+        if self.tokens.get(start..self.pos).is_some_and(|tokens| {
+            tokens.iter().any(|t| {
+                matches!(
+                    t,
+                    Token::Control(
+                        C::Deleted(true)
+                            | C::Revised(true)
+                            | C::Unknown("oldpprops" | "oldcprops", _)
+                    )
+                )
+            })
+        }) && let Some(change) = self.change()
+        {
+            change.hidden_note = true;
+        }
+    }
+
     pub(super) fn tracked_destination(&mut self, start: usize) {
         let Some(Token::Control(c)) = self.tokens.get(start + 2) else {
             return;
@@ -187,6 +220,7 @@ impl Parser<'_> {
                 self.story_move(start, matches!(c, C::MoveFromStart | C::MoveToStart));
                 return;
             },
+            C::Unknown("oldpprops", _) => return self.paragraph_change(start),
             C::Unknown("oldcprops", _)
                 if self.change().is_some_and(|c| c.kind == Kind::FormatChange) => {},
             _ => return,
@@ -291,7 +325,9 @@ impl Parser<'_> {
                     && let Some(tracking) = &mut self.text_provenance.tracking
                     && tracking.error.is_none()
                 {
-                    tracking.rows.push((owner as u32, (self.tables.len(), row)));
+                    tracking
+                        .rows
+                        .push(((start, owner), (self.tables.len(), row)));
                 }
                 return;
             },
