@@ -41,6 +41,25 @@ fn run(item: &BatchItem<'_>) -> bool {
             .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
 }
 
+fn remove_slide(item: &BatchItem<'_>) -> Option<usize> {
+    if Verb::of(item) != Verb::Remove {
+        return None;
+    }
+    let super::BatchOp::Remove { target } =
+        super::admit(Verb::Remove, item, Some(FileFormat::Pptx)).ok()?
+    else {
+        return None;
+    };
+    let path = target.path()?.path();
+    let [slide] = path.steps() else {
+        return None;
+    };
+    let [litchi_core::selector::Predicate::Index(n)] = slide.predicates() else {
+        return None;
+    };
+    (path.is_absolute() && slide.name().eq_ignore_ascii_case("slide")).then_some(n.get())
+}
+
 fn shape(item: &BatchItem<'_>) -> bool {
     candidate(item, Verb::Add) == Some(Group::Shapes)
 }
@@ -100,6 +119,49 @@ impl<'i> Appends<'i> {
                 return Ok(Some((first, item)));
             }
             let mut remaining = limits.max_staged_bytes();
+            if let Some(slide) = remove_slide(&item)
+                && source
+                    .peek()
+                    .is_some_and(|(n, next)| *n < limit && remove_slide(next).is_some())
+                && fits(&item, &mut remaining)
+            {
+                let mut positions = vec![slide];
+                let mut group = vec![item];
+                while let Some((_, next)) = source.next_if(|(n, next)| {
+                    if *n < limit
+                        && let Some(slide) = remove_slide(next)
+                        && fits(next, &mut remaining)
+                    {
+                        positions.push(slide);
+                        return true;
+                    }
+                    false
+                }) {
+                    group.push(next);
+                }
+                if let Some(reports) = edit.pptx_remove_slides(&positions)? {
+                    for (index, messages) in (first..).zip(reports) {
+                        let warnings = messages
+                            .into_iter()
+                            .map(|message| {
+                                crate::Error::new(crate::Code::UnsupportedElement, message)
+                                    .with_format(FileFormat::Pptx)
+                                    .with_item(index)
+                            })
+                            .collect();
+                        results.push(ItemResult::Applied(Applied {
+                            changed: true,
+                            path: None,
+                            warnings,
+                            found: 0,
+                        }));
+                    }
+                } else {
+                    self.first = first;
+                    self.retry = group.into_iter();
+                }
+                continue;
+            }
             let joins = |next: &BatchItem<'_>| {
                 shape(next) || text(next) && refusal(edit, next, options).is_some()
             };

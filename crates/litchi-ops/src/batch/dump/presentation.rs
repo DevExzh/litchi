@@ -129,7 +129,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             .is_some_and(|node| node.has_design_drawings())
         {
             warn(out,format,None,
-                "dump omits drawings on slide masters and layouts because replay uses the destination templates".into());
+                "dump omits text frames and drawings on slide masters and layouts because replay uses the destination templates".into());
         }
         Ok(())
     }
@@ -426,10 +426,12 @@ fn project(
                             "lineWidth",
                             "lang",
                             "kern",
+                            #[cfg(not(feature = "pptx"))]
                             "valign",
                             "textDirection",
                             "wrap",
                             "columns",
+                            #[cfg(not(feature = "pptx"))]
                             "margin",
                             "autoFit",
                             "fontScale",
@@ -449,6 +451,8 @@ fn project(
                             "tailEnd",
                         ],
                     )?;
+                    #[cfg(feature = "pptx")]
+                    drawings::placeholder_frame(out, &shape, &mut props);
                     // A placeholder inherits its transform from the layout;
                     // the PPTX writer sets geometry only on a complete local
                     // transform.

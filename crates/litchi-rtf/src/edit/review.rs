@@ -1,4 +1,6 @@
 //! Remove only the selected tracking controls and discarded text tokens.
+mod rows;
+
 use super::{
     Commit, Edit, Error, Package, TableChange, TableTarget, byte_offsets,
     ensure_changed_publication_allowed, marks::inline::delimiters, run_transport,
@@ -9,6 +11,8 @@ use crate::review::{
     RevisionKind as Kind,
     changes::{Detail, Role, Tracking},
 };
+
+type Splices = Vec<(std::ops::Range<usize>, Vec<u8>)>;
 
 const fn keeps_text(kind: Kind, accept: bool) -> bool {
     matches!(kind, Kind::FormatChange) || accept == matches!(kind, Kind::Insertion | Kind::MovedTo)
@@ -62,37 +66,45 @@ impl Edit {
         }
         let accept = action == ReviewAction::Accept;
         let mut count = 0;
-        for (select, change) in selected.iter_mut().zip(changes) {
+        for (index, (select, change)) in selected.iter_mut().zip(changes).enumerate() {
             *select |= change.move_tag().is_some_and(|t| moves.contains(t));
             if !*select {
                 continue;
             }
-            if change.overlap {
+            if change.different_copy {
                 return Err(Error::unsupported_source(
-                    "review overlapping RTF revisions in Word",
-                ));
+                    "the text box and its fallback differ. Reconcile the copies in Word",
+                )
+                .at_update(index));
+            }
+            if change.overlap {
+                return Err(
+                    Error::unsupported_source("review overlapping RTF revisions in Word")
+                        .at_update(index),
+                );
             }
             if change.kind == Kind::FormatChange
                 && !accept
                 && !matches!(change.detail.as_deref(), Some(Detail::Previous(_)))
             {
                 return Err(Error::unsupported_source(
-                    "the previous RTF character formatting is missing or incomplete. Review it in Word",
-                ));
+                    "the previous RTF formatting is missing or incomplete. Review it in Word",
+                )
+                .at_update(index));
             }
             count += 1;
         }
-        if tracking
-            .open_move
-            .is_some_and(|i| selected.get(i) == Some(&true))
+        if let Some(index) = tracking.open_move
+            && selected.get(index) == Some(&true)
         {
             return Err(Error::unsupported_source(
                 "the RTF move has no matching end marker. Review it in Word",
-            ));
+            )
+            .at_update(index));
         }
         self.ensure_operation_room_for(count)?;
         let bytes = package.source_bytes().ok_or(Error::PatchConflict)?;
-        let mut edits = Vec::new();
+        let mut edits = Splices::new();
         for part in &tracking.parts {
             if selected.get(part.owner as usize) != Some(&true) {
                 continue;
@@ -102,7 +114,18 @@ impl Edit {
                 .ok_or(Error::PatchConflict)?;
             let mut replacement = Vec::new();
             match part.role {
-                Role::Text if keeps_text(change.kind, accept) => continue,
+                Role::Text | Role::Container if keeps_text(change.kind, accept) => continue,
+                Role::Drawing => continue,
+                Role::Container => {
+                    // The container closes after all its editable parts.
+                    // Discard the whole group instead of editing its contents.
+                    while edits
+                        .last()
+                        .is_some_and(|(range, _)| range.start >= part.bytes.start)
+                    {
+                        edits.pop();
+                    }
+                },
                 Role::Previous if !accept => {
                     let Some(Detail::Previous(old)) = change.detail.as_deref() else {
                         return Err(Error::PatchConflict);
@@ -123,18 +146,13 @@ impl Edit {
             .zip(changes)
             .map(|(selected, change)| *selected && !keeps_text(change.kind, accept))
             .collect();
-        let rows: Vec<_> = tracking
-            .rows
-            .iter()
-            .filter(|(owner, _)| discarded.get(*owner as usize) == Some(&true))
-            .map(|(_, row)| *row)
-            .collect();
+        let mut rows = Vec::new();
         if discarded.contains(&true) {
             let input = match &view {
                 Some(view) => view,
                 None => std::str::from_utf8(bytes).map_err(|_| Error::PatchConflict)?,
             };
-            check_discarded(&package, input, tracking, &discarded, rows.len())?;
+            check_discarded(&package, input, tracking, &discarded, &mut rows, &mut edits)?;
         }
         if let Some(view) = &view {
             byte_offsets(
@@ -157,11 +175,26 @@ impl Edit {
         if !rows.is_empty() {
             next = remove_rows(&package, next, &rows)?;
         }
-        let remaining = changes
-            .iter()
-            .zip(selected)
-            .filter_map(|(c, selected)| (!selected).then_some(c));
-        if !remaining.eq(next.tracked_changes()?) {
+        let mut remaining = next.tracked_changes()?.iter();
+        if remaining.len() > changes.len() - count
+            && let Some(index) = changes
+                .iter()
+                .zip(&selected)
+                .position(|(c, selected)| c.hidden_note && *selected)
+        {
+            return Err(Error::unsupported_source(
+                "restoring this note would expose more revisions. Review the reference and note together in Word",
+            ).at_update(index));
+        }
+        for (index, (change, selected)) in changes.iter().zip(selected).enumerate() {
+            if !selected && remaining.next() != Some(change) {
+                return Err(Error::unsupported_source(
+                    "the edit would change another RTF revision. Review these changes in Word",
+                )
+                .at_update(index));
+            }
+        }
+        if remaining.next().is_some() {
             return Err(Error::unsupported_source(
                 "the edit would change another RTF revision. Review these changes in Word",
             ));
@@ -192,7 +225,8 @@ fn check_discarded(
     input: &str,
     tracking: &Tracking,
     discarded: &[bool],
-    rows: usize,
+    rows: &mut Vec<(usize, usize, usize)>,
+    edits: &mut Splices,
 ) -> Result<(), Error> {
     let arena = bumpalo::Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, package.limits())
@@ -207,48 +241,72 @@ fn check_discarded(
                     .get(part.bytes.clone())
                     .is_some_and(|word| !word.starts_with('{'))
         })
-        .map(|part| {
-            (
-                part.bytes.start,
-                discarded.get(part.owner as usize) == Some(&true),
-            )
-        })
+        .map(|part| (part.bytes.start, part.owner as usize))
         .collect();
     marks.sort_unstable();
     let mut marks = marks.into_iter().peekable();
-    let (mut stack, mut inside, mut found) = (Vec::new(), false, 0);
+    let mut drawings = tracking
+        .parts
+        .iter()
+        .filter(|p| p.role == Role::Drawing)
+        .peekable();
+    let (mut stack, mut inside, mut found) = (Vec::new(), None, Vec::new());
     for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
-        while let Some((_, discard)) = marks.next_if(|(at, _)| *at <= span.start) {
-            inside = discard;
+        while let Some((_, owner)) = marks.next_if(|(at, _)| *at <= span.start) {
+            inside = (discarded.get(owner) == Some(&true)).then_some(owner);
         }
         match token {
             Token::OpenBrace => {
                 stack.push(inside);
+                if drawings.next_if(|p| p.bytes.start == span.start).is_some() {
+                    inside = None;
+                }
                 let next = i
                     + 1
                     + usize::from(matches!(
                         tokens.get(i + 1),
                         Some(Token::Control(C::IgnorableDestination))
                     ));
-                if inside
+                if let Some(index) = inside
                     && let Some(word) = spans.get(next).and_then(|s| input.get(s.clone()))
                     && let Some(word) = word.trim_ascii().strip_prefix('\\')
                     && OBJECTS.binary_search(&word).is_ok()
                 {
                     return Err(Error::unsupported_source(
                         "the change to discard contains a field, picture, equation, note or comment. Review it in Word",
-                    ));
+                    ).at_update(index));
                 }
             },
             Token::CloseBrace => inside = stack.pop().unwrap_or_default(),
-            Token::Control(C::TableRow | C::NestedTableRow(_)) if inside => found += 1,
+            Token::Control(C::TableRow | C::NestedTableRow(_)) => {
+                if let Some(owner) = inside {
+                    found.push((i, owner));
+                }
+            },
             _ => {},
         }
     }
-    if found != rows {
-        return Err(Error::unsupported_source(
-            "the change removes a table row in a header, footer, note or inner table. Review it in Word",
-        ));
+    let mut ends = found.iter().peekable();
+    for &(key @ (at, owner), (table, row)) in &tracking.rows {
+        if discarded.get(owner) == Some(&true) {
+            while ends.next_if(|(i, _)| *i < at).is_some() {}
+            if ends.next() != Some(&key) {
+                return Err(rows::unclear().at_update(owner));
+            }
+            rows.push((table, row, owner));
+        }
+    }
+    if found.len() != rows.len()
+        || rows.iter().any(|&(t, r, _)| {
+            package
+                .tables()
+                .get(t)
+                .and_then(|table| table.rows().get(r))
+                .is_some_and(|row| row.cells().iter().any(|c| c.merge() != Default::default()))
+        })
+    {
+        rows::discard(input, &tokens, &spans, &found, edits)?;
+        rows.clear();
     }
     Ok(())
 }
@@ -258,30 +316,40 @@ fn check_discarded(
 fn remove_rows(
     before: &Package,
     after: Package,
-    rows: &[(usize, usize)],
+    rows: &[(usize, usize, usize)],
 ) -> Result<Package, Error> {
+    let locate = |error: Error| {
+        if let [(.., index)] = rows
+            && matches!(error, Error::Refused(_))
+        {
+            error.at_update(*index)
+        } else {
+            error
+        }
+    };
     let counts = |p: &Package| p.tables().iter().map(|t| t.row_count()).collect::<Vec<_>>();
     let totals = counts(before);
     if totals != counts(&after) {
-        return Err(Error::unsupported_source(
+        return Err(locate(Error::unsupported_source(
             "the change removes table rows and joins two tables. Review it in Word",
-        ));
+        )));
     }
     let targets: Vec<_> = rows
         .chunk_by(|a, b| a.0 == b.0)
         .flat_map(|group| {
             let whole = group
                 .first()
-                .filter(|(t, _)| totals.get(*t) == Some(&group.len()));
+                .filter(|(t, ..)| totals.get(*t) == Some(&group.len()));
             let rows = if whole.is_some() { &[][..] } else { group };
             whole
-                .map(|&(t, _)| TableTarget::Table(t))
+                .map(|&(t, ..)| TableTarget::Table(t))
                 .into_iter()
-                .chain(rows.iter().map(|&(t, r)| TableTarget::Row(t, r)))
+                .chain(rows.iter().map(|&(t, r, _)| TableTarget::Row(t, r)))
         })
         .collect();
     Ok(after
         .edit()
-        .commit_table_change(TableChange::Remove(&targets))?
+        .commit_table_change(TableChange::Remove(&targets))
+        .map_err(locate)?
         .into_package())
 }
