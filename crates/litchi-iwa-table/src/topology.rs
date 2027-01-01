@@ -913,14 +913,15 @@ fn patch_cell<P: TableLeaf>(
     let mut released = None;
     let cell_bytes = if patch.clear_cache {
         use litchi_numbers_wire::{BncCellView, StoredValue};
-        let view = BncCellView::parse(&bytes, &limits).map_err(layout)?;
+        let view =
+            BncCellView::parse(&bytes, &limits).map_err(|_| refuse(Unsupported::StorageLayout))?;
         let StoredValue::Formula(key) = view.stored_value() else {
             return Err(Error::InvalidSource);
         };
         released = view.formula_text_key();
         let rewritten = view
             .rewrite_formula_without_cache(key, &limits)
-            .map_err(layout)?;
+            .map_err(|_| refuse(Unsupported::StorageLayout))?;
         if rewritten == bytes {
             return Ok(None);
         }

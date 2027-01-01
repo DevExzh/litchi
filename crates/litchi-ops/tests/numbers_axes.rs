@@ -128,7 +128,7 @@ fn references_follow_their_targets_and_hosts() {
     let err = file
         .swap("/sheet[1]/table[1]/row[2]", "/sheet[1]/table[1]/row[5]")
         .unwrap_err();
-    assert!(err.to_string().contains("split"), "{err}");
+    assert!(err.message().contains("split"), "{err}");
 }
 
 #[test]

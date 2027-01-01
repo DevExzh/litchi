@@ -1722,7 +1722,7 @@ fn swap_refusals_are_typed() {
         ),
         (
             "/sheet[1]/table[1]/col[1]",
-            "/sheet[2]/table[1]/col[2]",
+            "/sheet[3]/table[1]/col[2]",
             Code::InvalidArgument,
         ),
         (
