@@ -191,9 +191,12 @@ impl<'f> Navigate<'f> for Nav<'f> {
             return Ok(());
         }
         let mut counts = [0usize; Kind::COUNT];
-        // Missing-path suggestions must not trigger optional control or ruby parsing.
+        // Missing-path suggestions must not trigger optional control, ruby or revision parsing.
         let kinds = KindSet::from_bits(
-            !((1 << Kind::Ruby as u8) | (1 << Kind::FormField as u8) | (1 << Kind::Sdt as u8)),
+            !((1 << Kind::Ruby as u8)
+                | (1 << Kind::FormField as u8)
+                | (1 << Kind::Sdt as u8)
+                | (1 << Kind::Revision as u8)),
         );
         for child in Children::of(parent, kinds)? {
             counts[child?.kind as usize] += 1;
@@ -348,6 +351,29 @@ impl<'f> Nav<'f> {
                 };
                 found(ordinal, &|i| Part::Control(count(range.start + i)))
             },
+            (Kind::Document, _, Kind::Revision) => {
+                let changes = odt.revisions()?;
+                let index = match select {
+                    Select::Identity(ids) => changes.iter().position(|change| {
+                        ids.iter().all(|(id, value)| {
+                            let index = match id.key {
+                                "author" => 1,
+                                "id" => 3,
+                                _ => 0,
+                            };
+                            super::revision::property(change, index)
+                                .is_some_and(|v| id.case.matches(v, value))
+                        })
+                    }),
+                    _ => match pick(select, changes.len()) {
+                        Some(index) => index,
+                        None => return Ok(Lookup::NotApplicable),
+                    },
+                };
+                index.map_or(Lookup::Missing, |i| {
+                    Lookup::Found(Node::revision(odt, i, &changes[i]))
+                })
+            },
             (Kind::Document, _, Kind::Ruby) => {
                 let Some(index) = pick(select, parts::rubies(odt)?.annotations().len()) else {
                     return Ok(Lookup::NotApplicable);
@@ -427,7 +453,8 @@ impl<'f> Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
-    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Ruby, Kind::FormField, Kind::Sdt];
+    const EXPLICIT_ONLY: &'static [Kind] =
+        &[Kind::Ruby, Kind::FormField, Kind::Sdt, Kind::Revision];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind

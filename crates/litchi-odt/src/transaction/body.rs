@@ -18,6 +18,30 @@ impl Edit {
         self.stage_body(|edits, body| edits.edit_control(body, index, update))
     }
 
+    /// Review the selected changed regions by their original ODT IDs.
+    ///
+    /// # Errors
+    /// Returns an error for protected, missing or inseparable changes.
+    pub fn review_changes(
+        &mut self,
+        ids: &[&str],
+        action: crate::tracked_changes::Review,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| {
+            edits.review(
+                body,
+                Some(ids),
+                action == crate::tracked_changes::Review::Reject,
+            )
+        })
+    }
+
+    /// Reject every body change, including insertions hidden by deletions.
+    #[doc(hidden)]
+    pub fn reject_all_changes(&mut self) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.review(body, None, true))
+    }
+
     /// Edit one position in a Writer table or row.
     ///
     /// # Errors

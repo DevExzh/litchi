@@ -23,13 +23,14 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 
-pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges> {
+pub(crate) fn parse_change_declarations(content: &str, stacked: bool) -> Result<TrackedChanges> {
     let mut reader = NsReader::from_str(content);
     let mut buffer = Vec::new();
     let mut document_depth = 0usize;
     let mut tracked_depth = 0usize;
     let mut tracked_changes_seen = false;
     let mut active: Option<ActiveTrackedChange> = None;
+    let mut outer = None;
     let mut changes = Vec::new();
     let mut ids = HashMap::new();
     let mut tracked = TrackedChanges::default();
@@ -61,6 +62,20 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                 } else {
                     tracked_depth = checked_semantic_depth(tracked_depth, "tracked change")?;
                     if let Some(change) = active.as_mut() {
+                        if stacked
+                            && change.depth == 1
+                            && change.change_type.is_some()
+                            && text_element
+                            && matches!(
+                                element.local_name().as_ref(),
+                                b"insertion" | b"deletion" | b"format-change"
+                            )
+                        {
+                            let next =
+                                ActiveTrackedChange::new(change.id.clone(), change.xml_id.clone());
+                            let previous = std::mem::replace(change, next).finish()?;
+                            outer.get_or_insert(previous);
+                        }
                         change.depth = checked_semantic_depth(change.depth, "changed region")?;
                         process_change_declaration_start(
                             &reader,
@@ -99,6 +114,9 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                     ));
                 }
                 if let Some(change) = active.as_mut() {
+                    // The empty element is a child at the same depth as
+                    // its start/end spelling, including Writer's empty creator.
+                    change.depth = checked_semantic_depth(change.depth, "changed region")?;
                     process_change_declaration_empty(
                         &reader,
                         element,
@@ -107,6 +125,7 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                         dc_element,
                         change,
                     )?;
+                    change.depth -= 1;
                 }
             },
             Event::Empty(ref element)
@@ -183,16 +202,24 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                             Error::InvalidFormat("changed-region stack underflow".to_string())
                         })?;
                         if change.depth == 0 {
-                            changes.push(
-                                active
-                                    .take()
-                                    .ok_or_else(|| {
-                                        Error::InvalidFormat(
-                                            "missing completed tracked change".to_string(),
-                                        )
-                                    })?
-                                    .finish()?,
-                            );
+                            let last = active
+                                .take()
+                                .ok_or_else(|| {
+                                    Error::InvalidFormat(
+                                        "missing completed tracked change".to_string(),
+                                    )
+                                })?
+                                .finish()?;
+                            // Writer shows the first declaration, but its
+                            // text may be stored by the underlying deletion.
+                            changes.push(if let Some(mut first) = outer.take() {
+                                if first.content.is_empty() {
+                                    first.content = last.content;
+                                }
+                                first
+                            } else {
+                                last
+                            });
                         }
                     }
                     tracked_depth = tracked_depth.checked_sub(1).ok_or_else(|| {
@@ -511,7 +538,11 @@ fn append_change_declaration_text(change: &mut ActiveTrackedChange, value: &str)
     }
 }
 
-pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]) -> Result<()> {
+pub(crate) fn correlate_change_ranges(
+    content: &str,
+    changes: &mut Vec<TrackChange>,
+    allow_incomplete: bool,
+) -> Result<Option<String>> {
     let change_types: HashMap<String, ChangeType> = changes
         .iter()
         .map(|change| (change.id.clone(), change.change_type))
@@ -664,13 +695,31 @@ pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]
             "incomplete change-range XML structure".to_string(),
         ));
     }
-    if let Some(id) = ranges.pending.keys().min() {
-        return Err(Error::InvalidFormat(format!(
-            "unclosed text:change-start for '{id}'"
-        )));
-    }
+    let incomplete = if let Some(id) = ranges.pending.keys().min() {
+        // Both readers identify the same unclosed range, independently of
+        // declaration order. The strict parser keeps its original error.
+        let Some((i, change)) = changes
+            .iter()
+            .enumerate()
+            .find(|(_, c)| &c.id == id)
+            .filter(|_| allow_incomplete)
+        else {
+            return Err(Error::InvalidFormat(format!(
+                "unclosed text:change-start for '{id}'"
+            )));
+        };
+        let message = format!(
+            "unclosed text:change-start for /revision[{}] ({})",
+            i + 1,
+            change.review_label()
+        );
+        changes.retain(|c| !ranges.pending.contains_key(&c.id));
+        Some(message)
+    } else {
+        None
+    };
     for change in changes {
-        if change.change_type != ChangeType::Deletion
+        if (change.change_type != ChangeType::Deletion || change.content.is_empty())
             && let Some(completed) = ranges.completed.remove(&change.id)
         {
             change.content.clear();
@@ -682,7 +731,7 @@ pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]
             }
         }
     }
-    Ok(())
+    Ok(incomplete)
 }
 
 fn enter_change_paragraph(

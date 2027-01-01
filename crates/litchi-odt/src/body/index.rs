@@ -21,6 +21,7 @@ enum Open {
     Numbered(u32),
     CommentEnd(u32),
     Index(u32),
+    Revision(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -45,6 +46,7 @@ struct Builder<'x> {
     numbered: Vec<super::numbering::Wrapper>,
     controls: Vec<super::controls::Source>,
     comment_ends: Vec<(u32, std::ops::Range<u32>)>,
+    revisions: Option<Box<super::revisions::Index>>,
     indexes: Vec<std::ops::Range<u32>>,
     contents: Vec<u32>,
     native_ids: Vec<(Box<str>, u32)>,
@@ -81,6 +83,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         controls: Vec::new(),
         comment_ends: Vec::new(),
         native_ids: Vec::new(),
+        revisions: None,
         indexes: Vec::new(),
         contents: Vec::new(),
         styles: Vec::new(),
@@ -109,6 +112,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
     let mut common_names = Vec::new();
     let mut common_insert = None;
     let mut shared_automatic = None;
+    let mut story_changes = false;
     if let Some(styles_xml) = styles {
         let first = styles_out.len();
         shared_automatic = common_styles(
@@ -116,6 +120,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
             &style_prefixes,
             &mut styles_out,
             &mut common_insert,
+            &mut story_changes,
         )?;
         has_common_formatting = styles_out[first..]
             .iter()
@@ -131,6 +136,8 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         numbered: builder.numbered,
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
+        revisions: builder.revisions,
+        story_changes,
         indexes: builder.indexes,
         contents: builder.contents,
         lists: Default::default(),
@@ -222,6 +229,7 @@ impl Builder<'_> {
                 | Open::HeaderRows
                 | Open::Space
                 | Open::Numbered(_)
+                | Open::Revision(_)
                 | Open::Index(_)
                 | Open::CommentEnd(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
@@ -311,7 +319,20 @@ impl Builder<'_> {
             return Ok(Open::Forms);
         }
         if excluded(ns, local) {
+            if ns == Ns::Text && local == b"tracked-changes" && !empty {
+                self.revisions.get_or_insert_with(Default::default);
+            }
             return Ok(Open::Excluded);
+        }
+        if self.revisions.is_some()
+            && ns == Ns::Text
+            && matches!(local, b"change" | b"change-start" | b"change-end")
+            && let Some((parent, direct)) = self.container()
+            && let Some(index) = &mut self.revisions
+        {
+            index
+                .markers
+                .push((start..end, super::NodeId(parent), direct));
         }
         if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
             return Ok(Open::HeaderRows);
@@ -472,6 +493,13 @@ impl Builder<'_> {
                     self.control(0, start, end, empty)
                 }
             },
+            (Ns::Text, b"changed-region") if self.stack.last() == Some(&Open::Excluded) => {
+                if let Some(index) = &mut self.revisions {
+                    index.regions.push(start..end);
+                    return Open::Revision((index.regions.len() - 1) as u32);
+                }
+                Open::Plain
+            },
             (Ns::Office, b"automatic-styles") if self.stack.len() == 1 => {
                 if empty {
                     self.automatic_insert = Some(AutomaticInsert::Expand(start, end));
@@ -619,6 +647,11 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
+            Open::Revision(i) => {
+                if let Some(index) = &mut self.revisions {
+                    index.regions[i as usize].end = end;
+                }
+            },
             Open::Index(i) => self.indexes[i as usize].end = end,
             Open::CommentEnd(i) => self.comment_ends[i as usize].1.end = end,
             Open::Numbered(i) => {
@@ -703,6 +736,7 @@ fn common_styles(
     prefixes: &Prefixes,
     out: &mut Vec<StyleData>,
     common_insert: &mut Option<AutomaticInsert>,
+    story_changes: &mut bool,
 ) -> Result<Option<std::ops::Range<u32>>> {
     let mut automatic = None;
     let mut insert = None;
@@ -724,6 +758,7 @@ fn common_styles(
                 let name = tag.name();
                 let resolved = prefixes.style_name(start, name.as_ref());
                 match resolved {
+                    Some((Ns::Text, b"changed-region")) => *story_changes = true,
                     Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
                         automatic = Some(start..end);
                         insert.get_or_insert(AutomaticInsert::Create(start));

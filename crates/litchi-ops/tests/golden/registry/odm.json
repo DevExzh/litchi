@@ -56,6 +56,10 @@
         {
           "element": "formfield",
           "pathSegment": "formfield"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
         }
       ],
       "properties": {
@@ -6283,16 +6287,79 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "odm",
+      "element": "revision",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/revision",
+          "/revision[@type=X]"
+        ],
+        "positional": [
+          "/revision[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "revision",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: ODT tracked changes as revision nodes",
-      "reason": "the ODT body index skips text:tracked-changes"
-    },
     {
       "subject": "element",
       "element": "group",
