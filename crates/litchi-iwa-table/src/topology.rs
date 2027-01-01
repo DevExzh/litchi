@@ -1143,12 +1143,12 @@ fn plan<P: TableLeaf>(
     let mut dropped_tiles = Vec::new();
     let headers = single_bytes(store, 1)?.ok_or(Error::InvalidSource)?;
     let buckets = repeated_bytes(headers, 2)?;
-    let mut redistributed = if let Some(order) = order.filter(|_| step.row_axis && !cells_pending) {
+    let mut redistributed = if step.row_axis && (!cells_pending || step.removed().is_some()) {
         reorder::redistribute(
             working,
             before.rows,
-            order,
-            &tiles,
+            step,
+            if cells_pending { &[] } else { &tiles },
             size,
             &buckets,
             &patched,
@@ -1477,8 +1477,14 @@ pub fn publish<P: TableLeaf>(
 ) -> Result<Published<P>, Error> {
     let mut working = Working::new(source)?;
     working.keep_previews();
+    let mut transition = Transition::default();
     if step.after.rows > before.rows && step.after.rows > 256 {
-        structure::create::extend_storage(&mut working, target.model, step.after.rows)?;
+        structure::create::extend_storage(
+            &mut working,
+            target.model,
+            step.after.rows,
+            &mut transition,
+        )?;
     }
     let planned = plan(&working, target, step, before, false, options.drop_cells)?;
     for replacement in planned.replacements {
@@ -1498,7 +1504,6 @@ pub fn publish<P: TableLeaf>(
             },
         )?;
     }
-    let mut transition = Transition::default();
     if !planned.removed.is_empty() {
         if let Some(registry) = structure::metadata::registry(&working)? {
             transition.remove_objects(&registry, &planned.removed)?;

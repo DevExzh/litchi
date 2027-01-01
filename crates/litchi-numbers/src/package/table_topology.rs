@@ -1,12 +1,12 @@
 //! Implementation of the public [`crate::table::topology`] transactions:
-//! inserting and removing table rows and columns.
+//! inserting, removing and reordering table rows and columns.
 //!
 //! The structural rewrite is the shared table-topology engine
 //! (`litchi_iwa_table::topology`, lifted from this module so Pages and
 //! Keynote run it too); this module keeps the Numbers selectors, the
 //! comment and cell clears of a removed axis, and the verification.
 //!
-//! An axis edit moves every cell after the edited index. One edit rewrites,
+//! An axis edit moves cells on the affected interval. One edit rewrites,
 //! in one staged working set over the exact source:
 //!
 //! - the stored rows of every storage tile (a row edit renumbers the rows
@@ -507,8 +507,8 @@ fn table_cells(
 fn run(source: &Package, sheet: usize, table: usize, step: Step) -> Result<Published, Error> {
     let before = read_geometry(source, sheet, table)?;
     let target = locate(&Working::new(source)?, sheet, table)?;
-    // Check everything before clearing anything.
-    if before == step.after() {
+    // Insertions and permutations need no destructive clear before publication.
+    if step.removed().is_none() {
         let published = engine::publish(source, &target, step, before, engine::Publish::default())?;
         verify(source, &published.package, sheet, table, step)?;
         return Ok(published);

@@ -3,6 +3,7 @@
 use litchi_numbers_wire::table_create::{self, fresh};
 
 use super::{Graph, RowStorage, write_fault};
+use crate::structure::metadata::{self, Transition};
 use crate::structure::{
     Fault, FaultLimit, FaultResult, TableLeaf, Working, copy_bytes, map_core, new_object,
     references, reserve, wire,
@@ -21,11 +22,11 @@ impl Graph {
         working: &mut Working<'_, impl TableLeaf>,
         rows: u32,
     ) -> FaultResult<()> {
-        populate(working, self.model, rows, Some(self)).map(|_| ())
+        populate(working, self.model, rows, Some(self), None).map(|_| ())
     }
 }
 
-/// Supply missing row strips and header buckets in a staged model's component.
+/// Supply missing row strips and header buckets beside the original objects.
 /// Existing cell payloads, references and header versions stay in place.
 ///
 /// # Errors
@@ -35,8 +36,9 @@ pub fn extend_storage(
     working: &mut Working<'_, impl TableLeaf>,
     model: u64,
     rows: u32,
+    transition: &mut Transition,
 ) -> FaultResult<usize> {
-    populate(working, model, rows, None)
+    populate(working, model, rows, None, Some(transition))
 }
 
 fn populate(
@@ -44,6 +46,7 @@ fn populate(
     model_id: u64,
     rows: u32,
     mut graph: Option<&mut Graph>,
+    transition: Option<&mut Transition>,
 ) -> FaultResult<usize> {
     let [message] = working.object(model_id)?.messages.as_slice() else {
         return Err(Fault::Invalid);
@@ -94,7 +97,22 @@ fn populate(
         grid.headers.truncate(buckets);
     }
     let data = grid.fill(&extra, &added_headers, graph.is_none())?;
-    if graph.is_none() {
+    if let Some(transition) = transition {
+        if let Some(registry) = metadata::registry(working)? {
+            let component = |id| -> FaultResult<u64> {
+                let name = working.locate(id)?.ok_or(Fault::Invalid)?;
+                Ok(registry.component_for_entry(&name)?.identifier)
+            };
+            let source = component(model_id)?;
+            for ids in [&extra, &added_headers] {
+                if let Some(&first) = ids.first() {
+                    let target = component(first)?;
+                    for &id in ids {
+                        transition.reference(&registry, source, target, id)?;
+                    }
+                }
+            }
+        }
         let limits = working.archive_limits();
         let object = working.object_mut(model_id)?;
         if !added_headers.is_empty() {
@@ -155,9 +173,7 @@ fn copies(
     if message.type_ != kind {
         return Err(Fault::Invalid);
     }
-    let component = working
-        .locate(if graph.is_some() { source } else { model })?
-        .ok_or(Fault::Invalid)?;
+    let component = working.locate(source)?.ok_or(Fault::Invalid)?;
     let payload = if graph.is_none() {
         let role = if kind == fresh::TILE_MESSAGE_TYPE {
             table_create::Role::Tile

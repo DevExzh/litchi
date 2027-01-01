@@ -950,15 +950,17 @@ fn finish(
         use litchi_iwa_table::structure::{Working, create};
         let mut working = Working::new(&candidate)?;
         working.keep_previews();
+        let mut transition = Default::default();
         let added = create::extend_storage(
             &mut working,
             targets[position].model_identifier.get(),
             table.rows,
+            &mut transition,
         )?;
         if added == 0 {
             (candidate, created_objects)
         } else {
-            let published = working.publish(&Default::default())?;
+            let published = working.publish(&transition)?;
             (published.package, created_objects + added)
         }
     } else {

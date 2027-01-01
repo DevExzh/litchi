@@ -95,15 +95,20 @@ pub(super) fn merges(model: &[u8], rows: bool, order: Reorder) -> Result<Vec<u8>
 pub(super) fn redistribute(
     working: &super::Working<'_, impl super::TableLeaf>,
     count: u32,
-    order: Reorder,
+    step: Step,
     tiles: &[(u32, u64)],
     size: u64,
     buckets: &[&[u8]],
     patched: &BTreeMap<u64, Vec<u8>>,
 ) -> Result<BTreeMap<u64, Vec<u8>>, Error> {
     let mut output = BTreeMap::new();
-    let crosses = |span: u64| u64::from(order.from) / span != u64::from(order.to) / span;
-    if crosses(size) {
+    let crosses = |span: u64| match step.edit {
+        AxisEdit::Reorder(order) => u64::from(order.from) / span != u64::from(order.to) / span,
+        AxisEdit::Insert(at) | AxisEdit::Remove(at) => {
+            u64::from(at) / span < u64::from(count.max(step.after.rows) - 1) / span
+        },
+    };
+    if !tiles.is_empty() && crosses(size) {
         let mut inputs = Vec::new();
         reserve(&mut inputs, tiles.len())?;
         for &(key, id) in tiles {
@@ -114,7 +119,7 @@ pub(super) fn redistribute(
                 patched.get(&id).map_or(original, Vec::as_slice),
             ));
         }
-        spread(&inputs, size, count, order, true, &mut output)?;
+        spread(&inputs, size, count, step, true, &mut output)?;
     }
     if crosses(super::HEADER_BUCKET_ROWS) {
         let mut inputs = Vec::new();
@@ -128,7 +133,7 @@ pub(super) fn redistribute(
             &inputs,
             super::HEADER_BUCKET_ROWS,
             count,
-            order,
+            step,
             false,
             &mut output,
         )?;
@@ -142,15 +147,17 @@ fn spread(
     parts: &[(u64, u64, &[u8])],
     span: u64,
     count: u32,
-    order: Reorder,
+    step: Step,
     tiles: bool,
     output: &mut BTreeMap<u64, Vec<u8>>,
 ) -> Result<(), Error> {
     let field = if tiles { 5 } else { 2 };
     let layout = || refuse(Unsupported::StorageLayout);
     let mut moved = Vec::new();
-    reserve(&mut moved, count as usize)?;
-    moved.resize(count as usize, None);
+    let after = step.after.rows;
+    reserve(&mut moved, after as usize)?;
+    moved.resize(after as usize, None);
+    let mut crossed = false;
     for &(key, _, data) in parts {
         let base = key.checked_mul(span).ok_or_else(layout)?;
         for record in super::repeated_bytes(data, field)? {
@@ -163,17 +170,26 @@ fn spread(
             if row >= u64::from(count) || row / span != key {
                 return Err(layout());
             }
-            let dest = order.apply(row as u32) as usize;
-            if moved[dest].replace(record).is_some() {
+            let Some(dest) = step.shifted(row as u32)? else {
+                if !tiles && single_varint(record, 3)?.unwrap_or(0) != 0 {
+                    return Err(refuse(Unsupported::HiddenAxis));
+                }
+                continue;
+            };
+            crossed |= u64::from(dest) / span != key;
+            if moved[dest as usize].replace(record).is_some() {
                 return Err(Error::InvalidSource);
             }
         }
+    }
+    if !crossed {
+        return Ok(());
     }
     for &(key, id, data) in parts {
         let base = key.checked_mul(span).ok_or_else(layout)?;
         let mut records = Vec::new();
         let mut extent = 0;
-        for row in base..base.saturating_add(span).min(u64::from(count)) {
+        for row in base..base.saturating_add(span).min(u64::from(after)) {
             if let Some(record) = moved[row as usize].take() {
                 let index = if tiles { row - base } else { row };
                 reserve(&mut records, 1)?;

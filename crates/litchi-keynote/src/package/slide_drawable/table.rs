@@ -275,8 +275,9 @@ pub(super) fn add_table(
             if count == 0 {
                 continue;
             }
+            let member = workspace.component_of(source).ok_or(Error::InvalidSource)?;
             *ids = workspace
-                .copy_table_storage(&model_member, source, count)
+                .copy_table_storage(&member, source, count)
                 .map_err(lift)?;
             model_references.extend_from_slice(ids);
         }

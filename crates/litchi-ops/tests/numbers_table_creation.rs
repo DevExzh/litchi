@@ -258,3 +258,39 @@ fn appending_across_a_strip_boundary_allows_text_and_formulas() {
         );
     }
 }
+
+#[test]
+fn insertion_and_removal_carry_the_last_stored_row_across_strips() {
+    let base = open_bytes(BASIC.to_vec())
+        .unwrap()
+        .apply(table(256))
+        .unwrap();
+    let mut insert = BatchItem::new("add");
+    insert.parent = Some("/sheet[1]/table[2]".into());
+    insert.kind = Some("row".into());
+    insert.index = Some(2);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = base
+            .file()
+            .batch(
+                [
+                    set("/sheet[1]/table[2]/B256", "value", "tail"),
+                    insert.clone(),
+                    set("/sheet[1]/table[2]/C257", "value", "new"),
+                ],
+                mode,
+            )
+            .unwrap();
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        let reopened = open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+        check(&reopened, "/sheet[1]/table[2]/B257", "value", "tail");
+        let removed = reopened.remove("/sheet[1]/table[2]/row[3]").unwrap();
+        check(&removed, "/sheet[1]/table[2]/B256", "value", "tail");
+        check(&removed, "/sheet[1]/table[2]/C256", "value", "new");
+    }
+}

@@ -119,7 +119,9 @@ impl<'a> RowStorage<'a> {
                 let slot = starts
                     .get_mut(usize::try_from(key).map_err(|_| Fault::Invalid)?)
                     .ok_or(Fault::Unsupported)?;
-                if !slot.is_empty() {
+                if !slot.is_empty()
+                    || wire::single_varint(node, 1)? != key.checked_mul(u64::from(stride))
+                {
                     return Err(Fault::Unsupported);
                 }
                 *slot = copy_bytes(node)?;
