@@ -1317,8 +1317,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             doc::warn(out, "dump skipped DOC styles at the batch item limit");
         }
     }
+    let document_children = || {
+        #[cfg(feature = "odt")]
+        if let Node::Odt(node) = root {
+            return node.dump_children();
+        }
+        children(root)
+    };
     // Styles first, so the body's style references resolve on replay.
-    for child in children(root) {
+    for child in document_children() {
         let child = child?;
         if child.kind() == ElementKind::Styles {
             styles(out, &child, &mut doc.styles)?;
@@ -1328,7 +1335,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             }
         }
     }
-    for child in children(root) {
+    for child in document_children() {
         let child = child?;
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;

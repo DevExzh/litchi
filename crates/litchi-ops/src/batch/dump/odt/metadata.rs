@@ -31,6 +31,13 @@ pub(in crate::batch::dump) fn document_properties(
     let Some(odt) = root.as_odt() else {
         return Ok(());
     };
+    if odt.has_revisions()? {
+        warn(
+            out,
+            "dump omits ODT tracked changes, including deleted text, authors and dates",
+            None,
+        );
+    }
     let xml = odt.metadata_xml()?.unwrap_or_default();
     let (page, optional, skipped) = odt.page_dump()?;
     if skipped {

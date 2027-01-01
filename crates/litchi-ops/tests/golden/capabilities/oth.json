@@ -196,6 +196,10 @@
         {
           "element": "formfield",
           "pathSegment": "formfield"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
         }
       ],
       "properties": {
@@ -1896,58 +1900,6 @@
           "set": true,
           "get": true
         },
-        "italic": {
-          "type": "bool",
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "rStyle": {
-          "type": "string",
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "underline": {
-          "type": "enum",
-          "values": [
-            "none",
-            "single"
-          ],
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "size": {
-          "type": "font-size",
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "font": {
-          "type": "string",
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "color": {
-          "type": "color",
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "anchor": {
-          "type": "string",
-          "set": false,
-          "get": true,
-          "add": true
-        },
-        "bold": {
-          "type": "bool",
-          "set": false,
-          "get": true,
-          "add": true
-        },
         "url": {
           "type": "string",
           "add": true,
@@ -1964,6 +1916,58 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "anchor": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "rStyle": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
           "get": true
         }
       },
@@ -3006,42 +3010,6 @@
           "set": true,
           "get": true
         },
-        "align": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right",
-            "justify"
-          ],
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "size": {
-          "type": "font-size",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "bold": {
-          "type": "bool",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "italic": {
-          "type": "bool",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "bold.cs": {
-          "type": "bool",
-          "set": true,
-          "get": true,
-          "add": true
-        },
         "citation": {
           "type": "string",
           "add": false,
@@ -3058,39 +3026,45 @@
           "set": false,
           "get": true
         },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "underline": {
           "type": "enum",
           "values": [
             "none",
             "single"
           ],
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
-        },
-        "font": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "font.latin": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "font.ea": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "font.cs": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
+          "get": true
         },
         "direction": {
           "type": "enum",
@@ -3098,27 +3072,57 @@
             "ltr",
             "rtl"
           ],
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
         },
-        "color": {
-          "type": "color",
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "italic.cs": {
           "type": "bool",
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
         },
         "size.cs": {
           "type": "font-size",
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
         }
       },
       "predicates": {
@@ -3182,42 +3186,6 @@
           "set": true,
           "get": true
         },
-        "align": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right",
-            "justify"
-          ],
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "size": {
-          "type": "font-size",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "bold": {
-          "type": "bool",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "italic": {
-          "type": "bool",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "bold.cs": {
-          "type": "bool",
-          "set": true,
-          "get": true,
-          "add": true
-        },
         "citation": {
           "type": "string",
           "add": false,
@@ -3234,39 +3202,45 @@
           "set": false,
           "get": true
         },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "underline": {
           "type": "enum",
           "values": [
             "none",
             "single"
           ],
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
-        },
-        "font": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "font.latin": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "font.ea": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
-        },
-        "font.cs": {
-          "type": "string",
-          "set": true,
-          "get": true,
-          "add": true
+          "get": true
         },
         "direction": {
           "type": "enum",
@@ -3274,27 +3248,57 @@
             "ltr",
             "rtl"
           ],
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
         },
-        "color": {
-          "type": "color",
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "italic.cs": {
           "type": "bool",
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
         },
         "size.cs": {
           "type": "font-size",
+          "add": true,
           "set": true,
-          "get": true,
-          "add": true
+          "get": true
         }
       },
       "predicates": {
@@ -6018,16 +6022,79 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "oth",
+      "element": "revision",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/revision",
+          "/revision[@type=X]"
+        ],
+        "positional": [
+          "/revision[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "revision",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: ODT tracked changes as revision nodes",
-      "reason": "the ODT body index skips text:tracked-changes"
-    },
     {
       "subject": "element",
       "element": "group",

@@ -45,6 +45,8 @@ mod paragraph;
 mod regressions;
 #[path = "odt_unified_write/replay.rs"]
 mod replay;
+#[path = "odt_unified_write/revisions.rs"]
+mod revisions;
 #[path = "odt_unified_write/run.rs"]
 mod run;
 #[path = "odt_unified_write/styles.rs"]
