@@ -549,6 +549,17 @@ impl File {
                     | Verb::Unknown => None,
                 };
                 if let Some(changed) = joined {
+                    #[cfg(feature = "odp")]
+                    if changed && !edit.odp_removals(index).is_empty() {
+                        results.push(ItemResult::Applied(Applied {
+                            path: None,
+                            changed,
+                            found: 0,
+                            warnings: warnings::odp_notices(edit.odp_removals(index), index)
+                                .collect(),
+                        }));
+                        continue;
+                    }
                     results.push(ItemResult::Applied(Applied {
                         path: None,
                         changed,

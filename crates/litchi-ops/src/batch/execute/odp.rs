@@ -184,7 +184,7 @@ fn apply(
                         changed,
                         path,
                         found: 0,
-                        warnings: Box::default(),
+                        warnings: super::warnings::odp_notices(tx.odp_removals(at), at).collect(),
                     }));
                 }
                 // Only the page style planner knows which transitions were

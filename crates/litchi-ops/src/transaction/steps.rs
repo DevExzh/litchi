@@ -124,6 +124,13 @@ impl super::Edit {
 
 #[cfg(feature = "odp")]
 impl super::Edit {
+    pub(crate) fn odp_removals(&self, index: usize) -> &[&'static str] {
+        match &self.pending {
+            super::RunState::Odp(run) => run.removals(index),
+            _ => &[],
+        }
+    }
+
     pub(crate) fn odp_repairs(&self) -> &[&'static str] {
         match &self.current {
             File::Odp(handle) => handle.repairs(),

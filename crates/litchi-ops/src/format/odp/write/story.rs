@@ -148,32 +148,34 @@ pub(super) fn copy(
     };
     // Style and text overrides apply to the copy, including when it
     // precedes the source. A no-op override still leaves the insertion.
-    for change in &mut plan.changes {
+    if !plan.removals.is_empty() {
+        let key = node
+            .props()
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+            .map_or("text", |(k, _)| k.as_str());
+        return Err(super::add_property(
+            key,
+            "Copy the paragraph first, then replace the inline object on the copy.",
+        ));
+    }
+    let staged = !plan.cell_text.is_empty();
+    plan.cell_text.append(&mut plan.changes);
+    for change in &mut plan.cell_text {
         let (story, p, r) = match change {
             Change::SetParagraphText {
+                story, paragraph, ..
+            }
+            | Change::ReplaceInline {
                 story,
-                paragraph,
-                text,
-            } => {
-                if let Some(p) = source
-                    .scene()
-                    .story(story)
-                    .and_then(|s| s.paragraphs().get(*paragraph))
-                    && p.text() != text.as_str()
-                    && p.has_inline_objects()
-                {
-                    let key = node
-                        .props()
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("text"))
-                        .map_or("text", |(k, _)| k.as_str());
-                    return Err(super::add_property(
-                        key,
-                        "copy the paragraph first and edit its runs to keep the inline content",
-                    ));
-                }
-                (story, paragraph, None)
-            },
+                paragraph: Some(paragraph),
+                ..
+            }
+            | Change::FormatInline {
+                story,
+                paragraph: Some(paragraph),
+                ..
+            } => (story, paragraph, None),
             Change::SetRunText {
                 story,
                 paragraph,
@@ -199,7 +201,14 @@ pub(super) fn copy(
         }
     }
     let copy = Change::TransferText { from, to, action };
-    let commit = super::commit_scene(file, &[copy], &plan.changes, limits)?;
+    let commit = if staged {
+        // Inserting the copy, replacing its text and styling the resulting
+        // runs must resolve against successive versions of the same edit.
+        plan.cell_text.insert(0, copy);
+        super::commit_scene(file, &[], &plan.cell_text, limits)?
+    } else {
+        super::commit_scene(file, &[copy], &plan.cell_text, limits)?
+    };
     let mut steps = parent.steps().to_vec();
     steps.push(crate::node::PathStep::at(kind.name(), Position::new(index)));
     Ok((commit, super::owned_path(&steps)))

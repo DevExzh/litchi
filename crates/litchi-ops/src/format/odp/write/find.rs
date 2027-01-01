@@ -149,10 +149,56 @@ pub(crate) fn find_replace(
             }
             Ok(())
         })?;
-        let (runs, keys) = surface_of(scene, content, (!every).then_some(ranges.as_slice()));
+        let matcher = spec.matcher();
+        let mut inline = Vec::new();
+        let mut found = 0;
+        let mut bytes = 0usize;
+        let mut visit = |p: &litchi_odp::scene::Paragraph, at: &StoryRef, index: usize| {
+            if !p
+                .runs()
+                .iter()
+                .any(|r| r.kind() == RunKind::Span && !r.accepts_link_edit())
+                && !matcher.find_iter(p.text()).any(|r| p.crosses_inline(&r))
+            {
+                return false;
+            }
+            let mut hits = Vec::new();
+            for r in matcher.find_iter(p.text()) {
+                found += 1;
+                if &p.text()[r.clone()] == replacement {
+                    continue;
+                }
+                bytes = bytes.saturating_add(replacement.len() + size_of::<Range<usize>>());
+                if bytes > limits.max_staged_bytes() {
+                    break;
+                }
+                hits.push(r);
+            }
+            if !hits.is_empty() {
+                inline.push(Change::ReplaceInline {
+                    story: at.clone(),
+                    paragraph: Some(index),
+                    text: replacement.to_owned(),
+                    matches: hits,
+                });
+            }
+            true
+        };
+        let (runs, keys) = surface_of(
+            scene,
+            content,
+            (!every).then_some(ranges.as_slice()),
+            Some(&mut visit),
+        );
+        super::bound(
+            super::LimitKind::StagedBytes,
+            bytes,
+            limits.max_staged_bytes(),
+        )?;
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Odp, limits)?;
-        let changes = edits(&runs, &keys, changes);
-        Ok((commit_changes(file, &changes, limits)?, matches))
+        let mut changes = edits(&runs, &keys, changes);
+        changes.append(&mut inline);
+        Ok((commit_changes(file, &changes, limits)?, matches + found))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Odp));
     file.check_source()?;
@@ -171,7 +217,7 @@ pub(crate) fn merge(
         file.admit_edit()?;
         let content = file.content_xml()?;
         let scene = &Scene::parse_for_find(content).map_err(super::super::core_error)?;
-        let (runs, keys) = surface_of(scene, content, None);
+        let (runs, keys) = surface_of(scene, content, None, None);
         let mut planner = Planner::new(record, options, limits);
         let changes = surface::merge(&runs, &mut planner, true, FileFormat::Odp, limits)?;
         let summary = planner.finish();
@@ -246,17 +292,21 @@ fn scope_range(scene: &Scene, item: &Item) -> Result<Option<Range<usize>>> {
     }))
 }
 
+type Visit<'a> = dyn FnMut(&litchi_odp::scene::Paragraph, &StoryRef, usize) -> bool + 'a;
+
 /// Every story's runs in document order (slides, then each slide's notes
 /// page), scoped by `ranges` (`None`: everything).
-fn surface_of<'s>(
+fn surface_of<'s, 'a>(
     scene: &'s Scene,
     content: &str,
-    ranges: Option<&[Range<usize>]>,
+    ranges: Option<&'a [Range<usize>]>,
+    visit: Option<&'a mut Visit<'a>>,
 ) -> (Vec<Run<'s>>, Vec<Key>) {
     let mut out = Surface {
         scene,
         content,
         ranges,
+        visit,
         runs: Vec::new(),
         keys: Vec::new(),
         group: 0,
@@ -285,6 +335,7 @@ struct Surface<'s, 'c, 'r> {
     content: &'c str,
     scene: &'s Scene,
     ranges: Option<&'r [Range<usize>]>,
+    visit: Option<&'r mut Visit<'r>>,
     runs: Vec<Run<'s>>,
     keys: Vec<Key>,
     group: usize,
@@ -333,6 +384,16 @@ impl<'s> Surface<'s, '_, '_> {
                 && !ranges
                     .iter()
                     .any(|scope| scope.start < range.end && range.start < scope.end)
+            {
+                continue;
+            }
+            if paragraph.rich_text()
+                && let Some(visit) = &mut self.visit
+                && self.ranges.is_none_or(|rs| {
+                    rs.iter()
+                        .any(|r| r.start <= range.start && r.end >= range.end)
+                })
+                && visit(paragraph, &at, index)
             {
                 continue;
             }

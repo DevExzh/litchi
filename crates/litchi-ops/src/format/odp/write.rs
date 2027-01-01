@@ -88,6 +88,7 @@ pub(crate) struct Plan {
     // property must also see the results of all earlier calls.
     separate: bool,
     placeholder_path: bool,
+    removals: Vec<&'static str>,
     pub(crate) changes: Vec<Change>,
     /// The object whose place this plan was worked out from.
     placement_read: Option<litchi_odp::scene::ObjectRef>,
@@ -512,11 +513,22 @@ fn commit_reporting(
     }
     // A replacement or insertion must be visible to its style edit. Both
     // splices still belong to the same package edit and undo patch.
-    let formatting = changes
-        .iter()
-        .any(|c| matches!(c, Change::SetTextProperties { .. }));
+    let formatting = changes.iter().any(|c| {
+        matches!(
+            c,
+            Change::SetTextProperties { .. } | Change::FormatInline { .. }
+        )
+    });
+    let copying = matches!(changes.first(), Some(Change::TransferText { .. }));
     for group in changes.split_inclusive(|c| {
         matches!(c, Change::Reorder { .. } | Change::ReorderLists(_))
+            || copying
+                && matches!(
+                    c,
+                    Change::TransferText { .. }
+                        | Change::SetRunText { .. }
+                        | Change::ReplaceInline { .. }
+                )
             || formatting
                 && matches!(
                     c,

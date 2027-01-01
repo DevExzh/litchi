@@ -113,16 +113,12 @@ pub(super) fn apply_item(
         result
     };
     #[cfg(feature = "odp")]
-    if matches!(verb, Verb::Remove | Verb::Move | Verb::Swap)
+    if matches!(verb, Verb::Set | Verb::Remove | Verb::Move | Verb::Swap)
         && result.changed
         && !edit.odp_repairs().is_empty()
     {
         let mut warnings = result.warnings.into_vec();
-        warnings.extend(edit.odp_repairs().iter().map(|&message| {
-            Error::new(Code::UnsupportedElement, message)
-                .with_format(litchi_core::FileFormat::Odp)
-                .with_item(index)
-        }));
+        warnings.extend(odp_notices(edit.odp_repairs(), index));
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),
             ..result
@@ -193,6 +189,15 @@ pub(super) fn apply_item(
         });
     }
     Ok(result)
+}
+
+#[cfg(feature = "odp")]
+pub(super) fn odp_notices(messages: &[&'static str], index: usize) -> impl Iterator<Item = Error> {
+    messages.iter().map(move |&message| {
+        Error::new(Code::UnsupportedElement, message)
+            .with_format(litchi_core::FileFormat::Odp)
+            .with_item(index)
+    })
 }
 
 #[cfg(feature = "ppt")]
@@ -279,6 +284,10 @@ pub(super) fn retry_join(
         #[cfg(feature = "ppt")]
         if changed {
             warnings.extend(animations(edit, index, true));
+        }
+        #[cfg(feature = "odp")]
+        if changed {
+            warnings.extend(odp_notices(edit.odp_removals(index), index));
         }
         return Ok(Some(Applied {
             path: None,

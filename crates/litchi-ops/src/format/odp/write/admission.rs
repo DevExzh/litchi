@@ -598,17 +598,17 @@ pub(super) fn admit(
                                 "run text cannot contain a line break",
                             ));
                         }
-                        if let Some(node)=target && let super::Item::Run(owner,p,r)=node.item()
-                            && let Some(item)=node.scene().story(owner).and_then(|s|s.paragraphs().get(*p)).and_then(|p|p.runs().get(*r))
-                            && item.kind()==litchi_odp::scene::RunKind::Field && item.text() != text
-                        {
-                            return Err(Error::new(Code::UnsupportedProperty,"ODP field runs (page numbers, dates) are computed and cannot be set"));
-                        }
-                        if let Some(node) = target {
-                            super::text::check_replacement(node, text)?;
-                        }
                         if kind==Kind::Run && let Some(node)=target && node.text_member()?.as_deref()!=Some(text){
-                            check_inline(node,key)?;
+                            if let super::Item::Run(owner,p,r)=node.item()
+                                && let Some(para)=node.scene().story(owner).and_then(|s|s.paragraphs().get(*p))
+                                && para.runs()[*r].kind()==litchi_odp::scene::RunKind::Field
+                            {
+                                if !para.computed_field(*r) {
+                                    return Err(Error::new(Code::UnsupportedProperty,"This inline element is not a recognized field. Edit the surrounding runs."));
+                                }
+                            } else {
+                                check_inline(node,key)?;
+                            }
                         }
                         values.text = Some(text.to_owned());
                     },

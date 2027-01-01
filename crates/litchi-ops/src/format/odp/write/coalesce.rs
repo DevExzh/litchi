@@ -42,8 +42,18 @@ enum Footprint {
 impl Footprint {
     fn of(change: &Change) -> Option<Self> {
         Some(match change {
-            Change::SetStoryText { story, .. } => Self::Story(story.clone()),
-            Change::SetParagraphText {
+            Change::ReplaceInline {
+                story,
+                paragraph: None,
+                ..
+            }
+            | Change::SetStoryText { story, .. } => Self::Story(story.clone()),
+            Change::ReplaceInline {
+                story,
+                paragraph: Some(paragraph),
+                ..
+            }
+            | Change::SetParagraphText {
                 story, paragraph, ..
             } => Self::Paragraph(story.clone(), *paragraph),
             Change::SetRunText {
@@ -234,6 +244,7 @@ pub(crate) struct Run {
     index: Index,
     first_index: Option<usize>,
     last_set: Option<usize>,
+    removals: Vec<&'static str>,
     staged: usize,
 }
 
@@ -307,6 +318,7 @@ impl Run {
             index: Index::default(),
             first_index: None,
             last_set: None,
+            removals: Vec::new(),
             staged: 0,
         }
     }
@@ -646,6 +658,7 @@ impl Run {
     /// target already pending replaces the pending value.
     pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
         self.last_set = Some(index);
+        self.removals = plan.removals;
         let mut changed = false;
         let mut slide = None;
         let mut settings = false;
@@ -765,6 +778,14 @@ impl Run {
         })
     }
 
+    pub(crate) fn removals(&self, index: usize) -> &[&'static str] {
+        if self.last_set == Some(index) {
+            &self.removals
+        } else {
+            &[]
+        }
+    }
+
     /// Publish the run as one leaf commit.
     pub(crate) fn commit(
         self,
@@ -781,6 +802,7 @@ impl Run {
                 matches!(
                     change,
                     Change::SetStoryText { .. }
+                        | Change::ReplaceInline { .. }
                         | Change::SetParagraphText { .. }
                         | Change::InsertRun { .. }
                 )
