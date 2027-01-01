@@ -140,7 +140,7 @@ impl<'p> Workspace<'p> {
             .map(str::to_owned)
     }
 
-    fn archive(&self, member: &str) -> Option<&Archive> {
+    pub(super) fn archive(&self, member: &str) -> Option<&Archive> {
         self.created
             .get(member)
             .or_else(|| self.changed.get(member))
