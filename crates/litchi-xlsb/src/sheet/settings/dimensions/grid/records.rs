@@ -6,6 +6,7 @@ use super::{Action, Line};
 use super::{
     Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused, spans,
 };
+use crate::cell_values::scalar_sst::is_unsupported_cell_family;
 use crate::raw::Kind;
 
 #[cold]
@@ -14,6 +15,14 @@ fn unhandled(part: &str, k: Kind) -> super::Error {
 }
 
 impl Shift<'_> {
+    #[cold]
+    fn reserved_row(&self, row: u32) -> super::Error {
+        super::Error::GridDependency {
+            reason: format!("row {} of {} has a reserved cell record. Resave the sheet in Excel before changing those cells", row.saturating_add(1), self.sheet_name()).into_boxed_str(),
+            placement: !self.rows,
+        }
+    }
+
     #[cold]
     fn obstacle(&self, error: super::Error, k: Kind, p: &[u8], part: &str) -> super::Error {
         let super::Error::Refused(reason) = error else {
@@ -255,6 +264,7 @@ impl Shift<'_> {
             extent[3] = extent[3].max(col);
         };
         let mut row = 0;
+        let mut header = None;
         let mut row_stays = true;
         let mut anchor = 0;
         let mut content_changed = self.action == Action::Insert;
@@ -272,6 +282,34 @@ impl Shift<'_> {
             let p = r.payload();
             let end = records.offset();
             let context = if in_data { Stream::Data } else { stream };
+            if k == kind::ROW_HDR && in_data {
+                header = Some(p);
+            }
+            if in_data && is_unsupported_cell_family(k) {
+                if local {
+                    let row_header = header.ok_or(super::Short)?;
+                    let count = get(row_header, 13)? as usize;
+                    let first = match self.action {
+                        Action::Move(to) => self.at.min(to),
+                        _ => self.at,
+                    };
+                    // Only the row header identifies the possible columns of
+                    // an opaque cell. Never infer a column from its payload.
+                    if deleted_row || count == 0 || count > 16 {
+                        return Err(self.reserved_row(get(row_header, 0)?));
+                    }
+                    for n in 0..count {
+                        let (a, b) = (get(row_header, 17 + n * 8)?, get(row_header, 21 + n * 8)?);
+                        if a > b || b >= litchi_sheet::COLUMNS || !self.rows && b >= first {
+                            return Err(self.reserved_row(get(row_header, 0)?));
+                        }
+                        include(row, a);
+                        include(row, b);
+                    }
+                }
+                out.extend_from_slice(&data[r.offset()..end]);
+                continue;
+            }
             if in_data && matches!(k, kind::TABLE | kind::ARR_FMLA) {
                 let axis = if self.rows { 0 } else { 8 };
                 if local && self.removed(get(p, axis)?) && self.removed(get(p, axis + 4)?) {
@@ -391,17 +429,33 @@ impl Shift<'_> {
             if local && !self.rows && k == kind::ROW_HDR {
                 row = get(p, 0)?;
                 let mut cols = Vec::new();
+                let mut reserved = false;
+                let mut moved = false;
                 for next in Records::new(&data[end..], self.limits) {
                     let cell = next?;
                     if matches!(cell.kind(), kind::ROW_HDR | kind::END_SHEET_DATA) {
                         break;
                     }
+                    if is_unsupported_cell_family(cell.kind()) {
+                        reserved = true;
+                    }
                     if is_cell_kind(cell.kind()) {
                         let col = get(cell.payload(), 0)?;
                         if !self.removed(col) {
-                            cols.push(self.point(col)?);
+                            let shifted = self.point(col)?;
+                            moved |= col != shifted;
+                            cols.push(shifted);
+                        } else {
+                            moved = true;
                         }
                     }
+                }
+                if reserved {
+                    if moved {
+                        return Err(self.reserved_row(row));
+                    }
+                    out.extend_from_slice(&data[r.offset()..end]);
+                    continue;
                 }
                 let suffix = (get(p, 13)? as usize).saturating_mul(8).saturating_add(17);
                 let mut header = p[..13].to_vec();
@@ -458,11 +512,9 @@ impl Shift<'_> {
                 kind::SHR_FMLA | kind::ARR_FMLA if affected.changed => {
                     effects.insert(row, anchor);
                 },
-                k if is_cell_kind(k) => {
-                    anchor = get(bytes, 0)?;
-                    if affected.changed {
-                        effects.insert(row, anchor);
-                    }
+                _ if affected.group => anchor = get(bytes, 0)?,
+                k if affected.changed && is_cell_kind(k) => {
+                    effects.insert(row, get(bytes, 0)?);
                 },
                 _ => {},
             }

@@ -295,6 +295,60 @@ fn a_known_cell_can_be_overwritten_beside_a_reserved_record() {
         records(&changed, kind::ROW_HDR),
         records(&file, kind::ROW_HDR)
     );
+    // A whole row moves intact. Edits to its right preserve its original
+    // spans, including columns whose cell records are not understood.
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1/col[Q]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = changed
+            .batch(
+                [
+                    add("row", Some(1), Props::new()),
+                    add("column", Some(16), Props::new()),
+                    remove.clone(),
+                ],
+                mode,
+            )
+            .unwrap();
+        let after = result.file();
+        assert_eq!(text(after, "/Sheet1/B5").as_deref(), Some("42"));
+        assert_eq!(
+            records(after, litchi_xlsb::raw::Kind::new(12).unwrap()),
+            [vec![0; 4]]
+        );
+        assert_eq!(
+            &records(after, kind::ROW_HDR)[4][4..],
+            &records(&changed, kind::ROW_HDR)[3][4..]
+        );
+        let undo = result.patch().inverse().apply(after).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), changed.to_bytes().unwrap());
+    }
+    assert!(changed.apply(add("column", Some(0), Props::new())).is_err());
+    for props in [
+        props! {Key::wire("NaMe")=>"A", Key::wire("hidden")=>true},
+        props! {Key::wire("hidden")=>true, Key::wire("NaMe")=>"A"},
+    ] {
+        let item = add("column", None, props);
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let result = changed.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some("NaMe"));
+        assert_eq!(
+            read(result.file(), "/Sheet1/col[Q]", "hidden").as_deref(),
+            Some("true")
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = changed
+                .batch_with([item.clone()], &warn.mode(mode))
+                .unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some("NaMe"))
+            );
+            assert_eq!(
+                batch.file().to_bytes().unwrap(),
+                result.file().to_bytes().unwrap()
+            );
+        }
+    }
     assert!(changed.remove("/Sheet1/B4").is_err());
     assert!(
         changed
