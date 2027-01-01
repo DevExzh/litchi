@@ -180,39 +180,40 @@ pub(super) fn check_sources(
                 break;
             }
             if matches!(item.kind(), kind::LIST_CC_FMLA | kind::LIST_TR_FMLA) {
-                // The column template can outlive every formula cell in it.
-                // Its 3-D operands share the workbook's sheet index just as
-                // cell formulas do, but its name operands need their own edit.
-                let payload = item.payload();
-                let limits = book.raw_limits_value();
-                for [body, extra] in crate::sheet::settings::formulas(item.kind(), payload, limits)?
-                {
-                    let tokens = super::Parser::with_base_cell_and_extra(
-                        &payload[body],
-                        &payload[extra],
-                        0,
-                        0,
-                        limits,
-                    )
-                    .parse()
-                    .map_err(|_error| {
-                        unsupported("a table formula cannot be read. Remove the sheet in Excel")
-                    })?;
-                    names.retain_references(&tokens);
-                    super::check_formula_targets(tokens, tabs, &tables, &book.formula_context, None)
-                        .map_err(|error| {
-                            if matches!(error, Error::InvalidFormula(_)) {
-                                unsupported("a table formula has an unresolved sheet reference. Remove the sheet in Excel")
-                            } else {
-                                error
-                            }
-                        })?;
-                }
+                check_template(book, &item, tabs, &tables, names).map_err(|error| {
+                    if matches!(error, Error::InvalidFormula(_)) {
+                        unsupported("a table formula has an unresolved sheet reference. Remove the sheet in Excel")
+                    } else {
+                        error
+                    }
+                })?;
             }
         }
     }
     blocked.check(book, true)?;
     Ok(tables)
+}
+
+/// Group definitions and calculated columns hold their own name and
+/// table operands. Only their sheet links use the workbook-wide XTI map.
+/// The base cell affects relative coordinates, never these indexes.
+pub(super) fn check_template(
+    book: &Workbook,
+    item: &crate::raw::Record<'_>,
+    removed: &[bool],
+    tables: &HashSet<u32>,
+    names: &mut crate::cell_values::names::Scoped<'_>,
+) -> Result<()> {
+    let p = item.payload();
+    let limits = book.raw_limits_value();
+    for [body, extra] in crate::sheet::settings::formulas(item.kind(), p, limits)? {
+        let tokens = super::Parser::with_base_cell_and_extra(&p[body], &p[extra], 0, 0, limits)
+            .parse()
+            .map_err(|_error| unsupported("a formula cannot be read. Remove the sheet in Excel"))?;
+        names.retain_references(&tokens);
+        super::check_formula_targets(tokens, removed, tables, &book.formula_context, None)?;
+    }
+    Ok(())
 }
 
 /// Only surviving formulas can refer to a discarded table. Work on the
@@ -346,25 +347,14 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
         // Excel stores a cell parameter as a single absolute PtgRef3d
         // with an empty ancillary stream. BrtExternSheet keeps its slot
         // even when its target becomes the deleted-sheet marker.
-        if parameter.parameter_type == ParameterType::CellReference
-            && let Some(ParameterValue::CellFormula(bytes)) = &parameter.value
-            && bytes.len() == 17
-            && let Ok((formula, 17)) =
-                crate::formula::FormulaStreams::parse(bytes, book.raw_limits_value())
-            && let (tokens, []) = formula.parts()
-            && let Ok(
-                [
-                    super::Token::CellRef3d {
-                        sheet_index,
-                        row_relative: false,
-                        col_relative: false,
-                        ..
-                    },
-                ],
-            ) = super::Parser::new(tokens, book.raw_limits_value())
-                .parse()
-                .as_deref()
-            && parameter_target(book, *sheet_index)
+        if let Some(
+            super::Token::CellRef3d { sheet_index, .. }
+            | super::Token::ReferenceError {
+                sheet_index: Some(sheet_index),
+                ..
+            },
+        ) = parameter.cell_token(book.raw_limits_value())
+            && parameter_target(book, sheet_index)
         {
             continue;
         }
