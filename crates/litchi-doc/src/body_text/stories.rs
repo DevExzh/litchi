@@ -1,5 +1,6 @@
 //! Headers, footers and fields: text of any length in every story.
 
+mod objects;
 mod pictures;
 mod watermark;
 use super::{CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};

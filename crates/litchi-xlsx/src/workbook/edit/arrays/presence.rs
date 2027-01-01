@@ -25,7 +25,7 @@ pub(crate) fn has_formula(xml: &[u8]) -> bool {
         return false;
     };
     let xml = decoded.as_ref();
-    if !candidate(xml) || encoding::unsupported(xml) || encoding::unreadable(xml) {
+    if !candidate(xml) || encoding::unreadable(xml) {
         return false;
     }
     let Ok(processed) = process_ooxml(xml) else {

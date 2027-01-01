@@ -31,15 +31,14 @@ use crate::path::navigate::ElementKind;
 use crate::value::{Color, Length};
 use litchi_doc::parts::text::display_text_breaks;
 
-/// The longest DOC path: `/body/tbl[N]/tr[N]/tc[N]/p[N]/r[N]`.
-const MAX_STEPS: usize = 6;
+/// A chart series in a table cell adds two steps below its OLE field.
+const MAX_STEPS: usize = 8;
 
-/// A positional path of at most [`MAX_STEPS`] steps, stored compactly as
-/// kinds and positions: a node no longer carries six full
-/// [`PathStep`]s (336 bytes) and writes them only when its path is read.
+/// DOC character positions and the counts of the document's tables
+/// fit in 32 bits. Expand to full [`PathStep`]s only on a path read.
 #[derive(Clone, Copy)]
 pub(crate) struct Steps {
-    positions: [usize; MAX_STEPS],
+    positions: [u32; MAX_STEPS],
     kinds: [Kind; MAX_STEPS],
     len: u8,
 }
@@ -56,7 +55,7 @@ impl Steps {
     pub(super) const fn then(mut self, kind: Kind, position: Position) -> Self {
         if (self.len as usize) < MAX_STEPS {
             self.kinds[self.len as usize] = kind;
-            self.positions[self.len as usize] = position.get();
+            self.positions[self.len as usize] = position.get() as u32;
             self.len += 1;
         }
         self
@@ -68,7 +67,11 @@ impl Steps {
 
     /// Step `index`, written as the path spells it.
     fn step<'f>(&self, index: usize, doc: &'f Doc) -> PathStep<'f> {
-        step_of(self.kinds[index], Position::new(self.positions[index]), doc)
+        step_of(
+            self.kinds[index],
+            Position::new(self.positions[index] as usize),
+            doc,
+        )
     }
 
     /// The last step, `None` at the root.
@@ -120,6 +123,7 @@ impl Story {
 pub(crate) enum Item<'f> {
     Picture(Arc<super::objects::Picture>),
     Ole(Arc<super::ole::Object>),
+    Chart(Arc<super::chart::Chart>),
     Watermark(Arc<[litchi_doc::shape::Watermark]>),
     Revision(Arc<litchi_doc::Revision>),
     FormField(Arc<litchi_doc::LegacyFormField>),
@@ -415,6 +419,7 @@ impl<'f> Node<'f> {
             Item::Revision(rev) => Ok(Some(display_text_breaks(
                 self.doc.reader()?.revision_text(rev),
             ))),
+            Item::Chart(chart) => Ok(chart.text(self).map(Cow::Borrowed)),
             Item::Watermark(marks) => Ok(marks[0].text.as_deref().map(Cow::Borrowed)),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
@@ -422,7 +427,7 @@ impl<'f> Node<'f> {
             },
             Item::TextBox(text_box) => {
                 // The last stored paragraph mark closes the text-box story.
-                let text = &text_box.text_box.text;
+                let text = &text_box.text;
                 Ok(Some(visible(text.strip_suffix('\r').unwrap_or(text))))
             },
             _ => Ok(None),
@@ -462,7 +467,7 @@ impl<'f> Node<'f> {
     pub(crate) fn body_paragraph_of(&self) -> Option<Position> {
         let steps = &self.steps;
         (steps.len() >= 2 && steps.kinds[0] == Kind::Body && steps.kinds[1] == Kind::Paragraph)
-            .then(|| Position::new(steps.positions[1]))
+            .then(|| Position::new(steps.positions[1] as usize))
     }
 
     /// The kind of the first step of the node's path.
@@ -474,7 +479,7 @@ impl<'f> Node<'f> {
     pub(crate) fn own_position(&self) -> Option<Position> {
         let len = self.steps.len();
         len.checked_sub(1)
-            .map(|last| Position::new(self.steps.positions[last]))
+            .map(|last| Position::new(self.steps.positions[last] as usize))
     }
 
     /// The node's native value.
@@ -608,6 +613,10 @@ impl<'f> Node<'f> {
             Item::Hyperlink(link) => (spec::HYPERLINK_PROPS, NodeProps::Hyperlink { doc, link }),
             Item::Bookmark(bookmark) => (spec::BOOKMARK_PROPS, NodeProps::Bookmark(bookmark)),
             Item::Ole(obj) => (super::ole::PROPS, NodeProps::Ole(obj)),
+            Item::Chart(chart) => (
+                spec::SPEC.elements[self.kind as usize].props,
+                NodeProps::Chart(chart.values(self)),
+            ),
             Item::Watermark(marks) => {
                 return Ok(Format::new(
                     spec::WATERMARK_PROPS,
@@ -652,6 +661,7 @@ pub(crate) enum NodeProps<'a> {
     Document(&'a Doc),
     Picture(&'a super::objects::Picture),
     Ole(&'a super::ole::Object),
+    Chart(&'a [Option<Value<'static>>]),
     Watermark(&'a litchi_doc::shape::Watermark),
     Revision(&'a Doc, &'a litchi_doc::Revision),
     FormField(&'a litchi_doc::LegacyFormField),
@@ -879,6 +889,7 @@ impl<'a> NodeProps<'a> {
             Self::Break(mark) => super::marks::break_value(mark, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Ole(obj) => obj.value(index),
+            Self::Chart(values) => values.get(index)?.as_ref().map(Value::borrowed),
             Self::Watermark(mark) => super::watermark::value(mark, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
             Self::FormField(form) => super::objects::form_value(form, index),
@@ -953,7 +964,9 @@ impl<'f> Project<'f> for Node<'f> {
             Item::Cell(cell, _) => cell.paragraphs()?.len(),
             Item::Story { story, .. } => story.paragraphs().len(),
             Item::TextBox(_) => super::ole::text_box_count(self),
-            Item::Style(..)
+            Item::Chart(chart) if self.kind == Kind::Chart => chart.count(),
+            Item::Chart(_)
+            | Item::Style(..)
             | Item::Num(_)
             | Item::Level { .. }
             | Item::Hyperlink(_)

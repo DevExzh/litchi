@@ -84,6 +84,30 @@ fn hyperlinks_read_shape_clicks_and_link_runs() {
 }
 
 #[test]
+fn chart_type_comes_from_the_chart_even_with_a_preview() {
+    let real = open_bytes(fixture(
+        "libreoffice-core/chart2/qa/extras/data/odp/tdf121189.odp",
+    ))
+    .unwrap();
+    for file in [parts(), real] {
+        let chart = "/slide[1]/chart[1]";
+        assert_eq!(prop(&file, chart, "chartType").as_deref(), Some("column"));
+        assert_eq!(
+            prop(&file, "/slide[1]/chart[1]/series[1]", "chartType").as_deref(),
+            Some("chart:bar")
+        );
+        let node = file.query("chart").unwrap().next().unwrap().unwrap();
+        assert!(
+            node.view()
+                .format()
+                .unwrap()
+                .into_iter()
+                .any(|p| p.key() == "chartType" && p.to_string() == "column")
+        );
+    }
+}
+
+#[test]
 fn line_breaks_columns_media_equations_and_charts_read() {
     let file = parts();
     let paragraph = "/slide[1]/shape[1]/paragraph[2]";

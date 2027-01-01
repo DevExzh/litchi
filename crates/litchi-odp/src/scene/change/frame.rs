@@ -261,7 +261,8 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
 }
 
 // The scene splice and metadata writers audit new XML fragments in these
-// parts, including new outline definitions. An image addition also splices the retained manifest.
+// parts, including new outline definitions. Adding or removing a resource
+// also splices the retained manifest.
 pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'static [&'static str] {
     use crate::content::Operation;
     for op in operations {
@@ -269,13 +270,16 @@ pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'stati
             && changes.iter().any(|c| {
                 matches!(
                     c,
-                    super::Change::AreaFill {
-                        picture: Some(PictureSource::Embedded { .. }),
-                        ..
-                    } | super::Change::InsertPicture {
-                        source: PictureSource::Embedded { .. },
-                        ..
-                    }
+                    super::Change::RemoveObject { .. }
+                        | super::Change::RemovePage { .. }
+                        | super::Change::AreaFill {
+                            picture: Some(PictureSource::Embedded { .. }),
+                            ..
+                        }
+                        | super::Change::InsertPicture {
+                            source: PictureSource::Embedded { .. },
+                            ..
+                        }
                 )
             })
         {
