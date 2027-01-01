@@ -274,9 +274,11 @@ fn a_new_page_shows_the_slide_above_the_text_where_powerpoint_puts_them() {
         let slide = reader.slide_at(0).unwrap().unwrap();
         let page = slide.speaker_notes().unwrap().unwrap();
         assert_eq!(page.slide_id_ref(), slide.slide_id());
-        let places: Vec<_> = page
-            .shapes()
-            .unwrap()
+        let shapes = page.shapes().unwrap();
+        assert_eq!(shapes.len(), 3);
+        assert_eq!(shapes[2].text().unwrap(), "*");
+        assert_eq!(page.text().unwrap(), "Spoken");
+        let places: Vec<_> = shapes[..2]
             .iter()
             .map(|s| {
                 let shape = s.as_placeholder().unwrap();
@@ -287,6 +289,39 @@ fn a_new_page_shows_the_slide_above_the_text_where_powerpoint_puts_them() {
         assert_eq!(
             places,
             [(Kind::NotesSlideImage, image), (Kind::NotesSlideText, text)]
+        );
+    }
+}
+
+#[test]
+fn duplicating_a_later_link_does_not_copy_the_first_slides_notes() {
+    let source = include_bytes!(
+        "../../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt"
+    );
+    let bytes = patched(source, &[(58001, 0, 256)]);
+    let file = open_bytes(bytes.clone()).unwrap();
+    let mut copy = BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.kind = Some("slide".into());
+    copy.props = Some(Props::from_wire([("duplicateFrom", "2")]));
+    let single = file.apply(&copy).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let changed = file.batch([&copy], mode).unwrap();
+        assert!(single.file().to_bytes().unwrap() == changed.file().to_bytes().unwrap());
+        assert_eq!(body(changed.file(), PAGE), body(&file, PAGE));
+        assert_eq!(
+            changed.file().get("/slide[4]/notes").unwrap_err().code(),
+            Code::PathNotFound
+        );
+        assert!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
         );
     }
 }

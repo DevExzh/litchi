@@ -109,7 +109,8 @@ manual line break (a vertical tab).
 
 Add `notes` under `/slide[1]` with `text` set to one nonempty line without
 surrounding whitespace. Litchi creates the notes master if the presentation
-has none. Use `set` on `/slide[1]/notes` to edit an existing page.
+has none. New pages include a slide number in the master's number box.
+Use `set` on `/slide[1]/notes` to edit an existing page.
 If two slides reference the same page, removing it from one slide
 leaves the page and its text attached to the other. Removing the slide
 that owns the page transfers it to the first remaining slide that refers
@@ -128,6 +129,8 @@ allows. Set the name, timing, visibility or background separately on the copy.
 Copies keep notes, transitions, sounds, animations, links, pictures,
 tables and groups, including in PPT files saved by newer PowerPoint versions.
 The copy has its own notes page, comments, embedded charts and OLE objects.
+When slides share a notes page, only a copy of the first slide that
+refers to it gets the notes.
 Copied comments keep their authors, dates and positions. The dump leaves
 comments out and warns about them.
 Use PowerPoint when comparison history depends on slide order or a slide
