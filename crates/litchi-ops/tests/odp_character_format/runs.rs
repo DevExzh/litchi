@@ -354,7 +354,12 @@ fn nested_kerning_keeps_the_neighbouring_field() {
         prop(&reopen(&changed), FIRST, "kern").as_deref(),
         Some("1200")
     );
-    for target in ["/slide[1]/shape[1]/p[1]/r[2]", P, super::BOX] {
+    // A producer-specific element has no known literal replacement.
+    let file = text_fixture(
+        "",
+        r#"<text:p>outer <text:span>inner</text:span><text:unknown>1</text:unknown></text:p>"#,
+    );
+    for target in ["/slide[1]/shape[1]/p[1]/r[3]", P, super::BOX] {
         let (key, v) = ("TeXt", "bad");
         for fields in [
             [(key, v), ("italic", "true")],

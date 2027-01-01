@@ -20,7 +20,7 @@ pub use write::{Change, bounds, valid_program};
 pub(crate) mod markup;
 mod read;
 mod relocate;
-pub(crate) use relocate::relocate;
+pub(crate) use relocate::{legacy_control, relocate};
 mod write;
 
 /// The largest shape id Office supports for an OLE object.

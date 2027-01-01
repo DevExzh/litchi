@@ -44,7 +44,7 @@ pub(super) fn graphic_value<'a>(
     super::super::graphic::outline::read(file, style.as_ref()?, attr, key)
 }
 
-/// A video, audio or equation object's value: the frame keys, then the
+/// A chart, video, audio or equation object's value: the frame keys, then the
 /// media or the equation.
 pub(super) fn special_value<'a>(
     file: &'a Odp,
@@ -55,6 +55,13 @@ pub(super) fn special_value<'a>(
 ) -> Option<Value<'a>> {
     if let Some(value) = object_value(object, key) {
         return Some(value);
+    }
+    if kind == Kind::Chart {
+        if key != "chartType" {
+            return None;
+        }
+        let chart = file.parts().ok()?.chart(reference)?;
+        return Some(Value::Text(Cow::Borrowed(chart.chart_type.as_deref()?)));
     }
     if kind == Kind::Equation {
         return match key {

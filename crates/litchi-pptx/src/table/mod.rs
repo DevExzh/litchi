@@ -15,6 +15,14 @@ pub use shape::{Cell, CellProperties, CellTextIndex, Properties, Row, Table};
 
 pub mod style;
 
+/// The direction of a table reorder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum Axis {
+    Row,
+    Column,
+}
+
 /// The seed-text keys of a new row.
 #[doc(hidden)]
 pub static ROW_CELL_KEYS: [&str; 20] = [

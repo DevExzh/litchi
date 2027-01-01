@@ -7,6 +7,32 @@ use crate::scene::{Run, RunKind, WrappedInline};
 use litchi_core::Result;
 use quick_xml::events::BytesStart;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::scene) struct Inline {
+    pub(in crate::scene) source: std::ops::Range<usize>,
+    pub(in crate::scene) display: std::ops::Range<usize>,
+    pub(in crate::scene) kind: InlineKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::scene) enum InlineKind {
+    Field(u8),
+    Link,
+    Note,
+    Other,
+}
+
+impl super::ParagraphBuilder {
+    pub(super) fn close_object(&mut self, end: usize) {
+        self.object_depth = None;
+        if let Some(object) = self.objects.last_mut() {
+            object.source.end = end;
+            object.display.end =
+                self.text.value.len() + usize::from(self.text.trailing_collapsible_space);
+        }
+    }
+}
+
 impl Projection {
     // Plain text with single interior spaces needs the same bytes in the
     // paragraph and run, even when their preceding whitespace differs.
@@ -157,22 +183,40 @@ impl Scanner<'_> {
             return Ok(Frame::Control);
         }
         if !(ns == Some(TEXT_NS) && local == b"span") {
-            self.note_object(element, start);
+            self.note_object(ns, local, start);
         }
         if is_opaque(ns, local) {
             return Ok(Frame::Opaque);
         }
         Ok(Frame::InRun)
     }
-    /// Record inline content of the open paragraph that is not text: a
-    /// frame, a note, an annotation, a field or a hyperlink.
-    fn note_object(&mut self, element: &BytesStart<'_>, start: usize) {
-        if let Some(paragraph) = &mut self.paragraph
-            && paragraph.objects.len() < 8
-        {
-            let name = String::from_utf8_lossy(element.name().as_ref()).into_owned();
-            paragraph.objects.push((start, name));
+    fn note_object(&mut self, ns: Option<&[u8]>, local: &[u8], start: usize) {
+        let Some(p) = &mut self.paragraph else { return };
+        if p.object_depth.is_some() {
+            // Never discard a child hidden by the outer field or link.
+            if let Some(outer) = p.objects.last_mut() {
+                outer.kind = InlineKind::Other;
+            }
+            return;
         }
+        let kind = match (ns, local) {
+            (Some(TEXT_NS), b"a") => InlineKind::Link,
+            (Some(TEXT_NS), b"note") => InlineKind::Note,
+            (Some(TEXT_NS), name) => {
+                crate::scene::change::text_field(name).map_or(InlineKind::Other, InlineKind::Field)
+            },
+            _ => InlineKind::Other,
+        };
+        let at = p.text.value.len() + usize::from(p.text.trailing_collapsible_space);
+        if p.objects.is_empty() {
+            p.objects.reserve_exact(2);
+        }
+        p.objects.push(Inline {
+            source: start..start,
+            display: at..at,
+            kind,
+        });
+        p.object_depth = Some(self.frames.len());
     }
 
     fn is_control(&self, ns: Option<&[u8]>, local: &[u8]) -> bool {
@@ -247,7 +291,7 @@ impl Scanner<'_> {
         }
         self.finish_plain();
         if !(ns == Some(TEXT_NS) && local == b"span") {
-            self.note_object(element, start);
+            self.note_object(ns, local, start);
         }
         if is_opaque(ns, local) {
             return Ok(Frame::Opaque);

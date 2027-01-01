@@ -322,6 +322,9 @@ impl Xlsx {
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let node = resolve_path(self, &path)?;
+        if node.number().is_some() {
+            return self.reorder_line(source, &node, &placement, false, limits);
+        }
         let source_position = sheet_position(&node)?;
         let destination = move_destination(self, &placement)?;
         self.check_source()?;
@@ -372,7 +375,11 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        let left = sheet_position(&resolve_path(self, &left)?)?;
+        let node = resolve_path(self, &left)?;
+        if node.number().is_some() {
+            return self.reorder_line(source, &node, &Placement::Before(right), true, limits);
+        }
+        let left = sheet_position(&node)?;
         let right = sheet_position(&resolve_path(self, &right)?)?;
         self.check_source()?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;

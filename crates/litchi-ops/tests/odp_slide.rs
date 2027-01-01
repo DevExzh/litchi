@@ -31,6 +31,8 @@ mod pictures;
 mod placement;
 #[path = "odp_slide/powerpoint.rs"]
 mod powerpoint;
+#[path = "odp_slide/removal.rs"]
+mod removal;
 #[path = "odp_slide/reporting.rs"]
 mod reporting;
 #[path = "odp_slide/sequence.rs"]

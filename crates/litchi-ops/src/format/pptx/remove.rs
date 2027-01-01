@@ -30,6 +30,7 @@ const REMOVE_TARGET_BYTES: usize = size_of::<Target>();
 // positions within each slide descend so earlier shape ordinals stay valid.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Target {
+    Design(TreeContainer),
     Slide(usize),
     Shape {
         owner: TreeContainer,
@@ -60,7 +61,7 @@ impl Pptx {
     }
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
-        self.admit_remove_owner()?;
+        self.admit_structural_owner()?;
         if let Some(kind @ (super::spec::Kind::Zoom | super::spec::Kind::Model3d)) =
             super::write::request::target_kind(&target)
         {
@@ -125,7 +126,7 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Option<(Commit, Vec<Vec<String>>)> {
         self.check_source().ok()?;
-        self.admit_remove_owner().ok()?;
+        self.admit_structural_owner().ok()?;
         if self.resumed() || slides.len() < 2 {
             return None;
         }
@@ -146,17 +147,8 @@ impl Pptx {
             .native_edit(&source, limits)
             .ok()?
             .try_remove_linked_slides(slides)?;
-        let (target, proof) = result.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
         self.check_source().ok()?;
-        let commit = Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(proof),
-            slides.len(),
-        );
+        let commit = self.publish_opened(source, result, slides.len());
         Some((self.after_last_block(commit), warnings))
     }
 
@@ -170,13 +162,15 @@ impl Pptx {
         let operations = positions.len();
         let source = self.editable_owner()?;
         let native_limit = native_snapshot_budget(limits);
-        let (target, proof, changed) = match &source {
+        let mut commit = match &source {
             Editable::Source(package)
                 if !whole_package
                     && plan.connectors.is_empty()
-                    && positions.iter().all(
-                        |t| !matches!(t, Target::Shape {owner,..} if owner.slide().is_none()),
-                    ) =>
+                    && positions.iter().all(|t| match t {
+                        Target::Slide(_) => true,
+                        Target::Shape { owner, .. } => owner.slide().is_some(),
+                        Target::Design(_) => false,
+                    }) =>
             {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
@@ -184,6 +178,7 @@ impl Pptx {
                 let mut sections = Vec::new();
                 for position in positions.iter().rev().copied() {
                     match position {
+                        Target::Design(_) => unreachable!("design removal uses the native edit"),
                         Target::Slide(slide) => {
                             sections.extend(edit.slide_section_warning(slide)?);
                             if let Err(e) = edit.remove_slide(Position::new(slide)) {
@@ -229,9 +224,7 @@ impl Pptx {
                     }
                 }
                 plan.warnings.extend(sections);
-                let (target, patch) = edit.commit()?.into_parts();
-                let changed = !patch.is_noop();
-                (Editable::Source(target), Proof::Source(patch), changed)
+                self.commit_source_edit(source, edit, operations)?
             },
             _ => {
                 let mut edit = self.native_edit(&source, limits)?;
@@ -241,6 +234,21 @@ impl Pptx {
                 }
                 for position in positions.iter().rev().copied() {
                     match position {
+                        Target::Design(owner) => {
+                            owner.select(&mut edit)?;
+                            let users = edit
+                                .remove_unused_design()
+                                .map_err(super::structure::structural_error)?;
+                            if !users.is_empty() {
+                                return Err(Error::new(
+                                    Code::UnsupportedCapability,
+                                    format!(
+                                        "Slides {users:?} use {}. Assign them another layout before removing it.",
+                                        owner.path()?
+                                    ),
+                                ));
+                            }
+                        },
                         Target::Slide(slide) => {
                             plan.warnings.extend(edit.remove_slide_with_links(slide)?);
                         },
@@ -261,24 +269,9 @@ impl Pptx {
                         },
                     }
                 }
-                let (target, patch) = self.commit_splice(edit)?.into_parts();
-                let changed = !patch.is_noop();
-                (
-                    Editable::Eager(Arc::new(target)),
-                    Proof::Eager(patch),
-                    changed,
-                )
+                self.publish_opened(source, self.commit_splice(edit)?, operations)
             },
         };
-        let after = if changed {
-            match &target {
-                Editable::Source(package) => self.adopt_source(package.clone())?,
-                Editable::Eager(package) => self.adopt_eager(Arc::clone(package)),
-            }
-        } else {
-            self.clone()
-        };
-        let mut commit = Commit::new(after, source, target, proof, operations);
         commit.warnings = plan.warnings.into_boxed_slice();
         Ok(commit)
     }
@@ -294,16 +287,6 @@ impl Pptx {
                 self.adopt_opened(Arc::clone(after), Some(super::Resume::LastBlockRemoved));
         }
         commit
-    }
-
-    fn admit_remove_owner(&self) -> Result<()> {
-        if self.signature() == super::Signature::Signed {
-            return Err(super::signature::refusal(FileFormat::Pptx));
-        }
-        if !self.0.retain_source {
-            return Err(super::source_not_retained());
-        }
-        Ok(())
     }
 
     /// Whether this owner can enter native shape removal.
@@ -368,6 +351,9 @@ fn append_target(
     limits: &SemanticLimits,
 ) -> Result<()> {
     let position = match node.item() {
+        item @ (Item::Master(_) | Item::Layout(_)) => {
+            Target::Design(TreeContainer::drawing_parent(item)?)
+        },
         Item::Slide(slide) => Target::Slide(slide.position as usize),
         Item::Tree(tree) => {
             if matches!(tree.container, TreeContainer::Notes(_)) {
@@ -384,7 +370,7 @@ fn append_target(
         _ => {
             return Err(error(
                 Code::UnsupportedType,
-                "PPTX removal requires slide or shape targets",
+                "PPTX removal requires slides, masters, layouts or shapes",
             ));
         },
     };

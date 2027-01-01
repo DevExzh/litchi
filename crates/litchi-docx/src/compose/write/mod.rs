@@ -90,7 +90,7 @@ pub fn write_with_options(model: &Document, options: Options) -> Result<Written>
     write_with_resources(model, options, &CompositionResources::default())
 }
 
-/// Builds a package with optional font definitions, latent styles and picture titles.
+/// Builds a package with optional font definitions, latent styles, picture titles and crops.
 ///
 /// # Errors
 /// Returns the same serialization and resource errors as [write_with_options].
@@ -328,7 +328,8 @@ impl Writer<'_, '_> {
                 return Ok(None);
             },
         };
-        let target = format!("media/image{}.{extension}", index + 1);
+        let number = self.resources.picture_crops.media_index(index) + 1;
+        let target = format!("media/image{number}.{extension}");
         self.parts.push(PendingPart {
             name: format!("/word/{target}"),
             content_type: content_type.to_owned(),

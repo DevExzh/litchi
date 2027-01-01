@@ -1,7 +1,8 @@
-//! Section-relative table row and column insertion and removal: the
+//! Table row and column insertion, removal, moves and swaps through the
 //! atomic, exact-source [`Edit`](crate::table::topology::Edit) started
 //! by [`crate::Package::edit_table_topology`], and the
-//! section-relative coordinates it takes.
+//! coordinates it takes. Insertions and removals use section-relative indices.
+//! Moves and swaps use zero-based physical indices across the table.
 //!
 //! The coordinate values describe semantic table positions only; the
 //! transaction resolves them against the table's native header, body and

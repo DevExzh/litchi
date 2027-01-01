@@ -36,6 +36,13 @@ pub enum Error {
     /// (a row that would move between tiles, a hidden or bordered removed
     /// axis, a UID map they would not re-encode byte for byte, ...).
     Unsupported,
+    /// A row or column identity list exceeded its field budget.
+    IdentityLimit {
+        /// Number of fields encountered.
+        observed: usize,
+        /// Maximum identifiers per axis.
+        maximum: usize,
+    },
     /// A bounded allocation failed.
     Allocation {
         /// The requested amount.
@@ -59,6 +66,10 @@ impl std::fmt::Display for Error {
         match self {
             Self::Invalid => formatter.write_str("table topology payload is invalid"),
             Self::Unsupported => formatter.write_str("table topology payload is not supported"),
+            Self::IdentityLimit { observed, maximum } => write!(
+                formatter,
+                "table identity limit exceeded, observed {observed}, maximum {maximum}"
+            ),
             Self::Allocation { amount } => {
                 write!(
                     formatter,

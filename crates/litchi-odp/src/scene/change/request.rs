@@ -139,6 +139,22 @@ pub enum Change {
         /// The new text.
         text: String,
     },
+    /// Replace a paragraph or story using the original inline text positions.
+    /// A nonempty list of matches specifies exact paragraph byte ranges.
+    #[doc(hidden)]
+    ReplaceInline {
+        story: StoryRef,
+        paragraph: Option<usize>,
+        text: String,
+        matches: Vec<std::ops::Range<usize>>,
+    },
+    /// Style the surviving runs at their positions after an inline edit.
+    #[doc(hidden)]
+    FormatInline {
+        story: StoryRef,
+        paragraph: Option<usize>,
+        properties: TextPropertyUpdate,
+    },
     /// Replace one matched piece of a link or its surrounding inline text.
     SetLinkPiece {
         /// The story.
@@ -482,6 +498,39 @@ impl<'a> Planner<'a> {
             },
             Change::SetTableProperties { .. } => {
                 self.tables.push(change);
+                Ok(())
+            },
+            Change::ReplaceInline {
+                story,
+                paragraph,
+                text,
+                matches,
+            } => self.replace_inline(story, *paragraph, text, matches),
+            Change::FormatInline {
+                story,
+                paragraph,
+                properties,
+            } => {
+                let paragraphs = self.story(story)?.paragraphs();
+                let mut character = properties.clone();
+                character.align = None;
+                character.attributes.retain(|(k, _)| !k.paragraph());
+                for (i, p) in paragraphs.iter().enumerate() {
+                    if paragraph.is_some_and(|at| at != i) {
+                        continue;
+                    }
+                    self.set_text_properties(story, i, None, properties)?;
+                    if !character.is_empty() {
+                        for (j, r) in p.runs().iter().enumerate() {
+                            if r.style_name().is_some()
+                                || r.has_nested_styles()
+                                || r.kind() == crate::scene::RunKind::Link
+                            {
+                                self.set_text_properties(story, i, Some(j), &character)?;
+                            }
+                        }
+                    }
+                }
                 Ok(())
             },
             Change::SetStoryText { story, text } => self.set_story_text(story, text),

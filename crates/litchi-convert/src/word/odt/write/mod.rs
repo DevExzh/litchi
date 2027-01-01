@@ -122,7 +122,11 @@ fn package_bytes(
         }
         for (index, image) in w.media.iter().enumerate() {
             if let Some(image) = image {
-                pkg.add_media(&image.path(index), &image.bytes, image.mime)?;
+                pkg.add_media(
+                    &image.path(extra.picture_crops.media_index(index)),
+                    &image.bytes,
+                    image.mime,
+                )?;
             }
         }
         Ok(())
@@ -174,6 +178,7 @@ struct Writer<'d, 'r, 'o> {
     auto: AutoStyles<Automatic>,
     fonts: BTreeSet<String>,
     media: Vec<Option<Media<'d>>>,
+    image_sizes: HashMap<usize, Option<[f64; 2]>>,
     /// Open bookmarks by id; `None` for a repeated copy left unwritten.
     bookmarks: HashMap<u32, Option<String>>,
     bookmark_names: HashSet<String>,
@@ -225,6 +230,7 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             auto: AutoStyles::new("A"),
             fonts: BTreeSet::new(),
             media: Vec::new(),
+            image_sizes: HashMap::new(),
             bookmarks: HashMap::new(),
             bookmark_names: HashSet::new(),
             notes: HashSet::new(),
@@ -316,6 +322,10 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
 
     fn prepare_media(&mut self) -> Result<()> {
         for (index, image) in self.doc.images.iter().enumerate() {
+            if self.extra.picture_crops.resolve(index).0 != index {
+                self.media.push(None);
+                continue;
+            }
             let location = Location::Image { index };
             let info = match image.kind {
                 ImageKind::Png => ("png", "image/png"),

@@ -268,6 +268,52 @@ impl<'p> Workspace<'p> {
         Ok(())
     }
 
+    /// Allocate copies of an empty, newly staged table storage object.
+    /// Validate the destination archive once for the whole set of strips.
+    pub(in crate::package) fn copy_table_storage(
+        &mut self,
+        member: &str,
+        source: u64,
+        count: usize,
+    ) -> Result<Vec<u64>, StructureError> {
+        let limits = self.archive_limits;
+        let template = self.require(source)?;
+        let bytes = template
+            .messages
+            .iter()
+            .map(|m| m.data.len())
+            .sum::<usize>()
+            .saturating_mul(count);
+        if bytes > limits.max_archive_bytes() {
+            return Err(StructureError::Limit {
+                kind: super::StructureLimit::EntryBytes,
+                observed: bytes as u64,
+                maximum: limits.max_archive_bytes() as u64,
+            });
+        }
+        let mut ids = Vec::new();
+        let mut copies = Vec::new();
+        ids.try_reserve(count)
+            .map_err(|_| StructureError::Allocation(count))?;
+        copies
+            .try_reserve(count)
+            .map_err(|_| StructureError::Allocation(count))?;
+        let template = template.clone();
+        for _ in 0..count {
+            let id = self.allocate()?;
+            let mut object = template.clone();
+            object.archive_info.identifier = Some(id);
+            copies.push(object);
+            ids.push(id);
+        }
+        self.archive_mut(member)?.append_objects(copies, limits)?;
+        for &id in &ids {
+            self.located.insert(id, member.to_owned());
+        }
+        self.inserted += count;
+        Ok(ids)
+    }
+
     /// Remove one staged object from its component.
     pub(in crate::package) fn remove_object(
         &mut self,

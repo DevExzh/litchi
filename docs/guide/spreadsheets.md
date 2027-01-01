@@ -468,8 +468,9 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
-When legacy change tracking is on, add, rename or move sheets in Excel so
-it can record the changes in the workbook’s revision history.
+When legacy change tracking is on, make structural edits in Excel to record
+them in the workbook’s revision history. To edit a copy without tracking,
+turn off Share Workbook (Legacy) in the copy first.
 
 Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
 delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
@@ -480,6 +481,16 @@ there is no next tab.
 Keep at least one visible tab. Use Excel to delete macro and dialog sheets.
 
 ## Shifting XLSX cells
+
+Use `move` with `/Sheet1/row[2]` and `--index 4` to cut row 2 and insert it
+as row 5. The index is the final position, counting from zero. Use `swap`
+with `/Sheet1/col[B]` and `/Sheet1/col[D]` to exchange columns B and D.
+Both lines must be on the same sheet. Keep merged cells and array formulas
+together. A move that would split a relative rule can require editing the
+rule in Excel first.
+
+Hyperlinks follow their cells and keep their original destination text.
+You can also read cell hyperlinks on sheets stored as UTF-16.
 
 Deleting a cell normally leaves a gap. To move the cells below it up,
 supply `shift=up` on the removal. Use `shift=left` to move cells from
@@ -507,9 +518,12 @@ formula or table would be split, the command leaves the workbook unchanged.
 
 Inserting or deleting rows and columns and shifting cells moves form and
 ActiveX controls according to their placement settings. Linked cells and
-list ranges follow the cells they refer to. Deleting the linked cell leaves
+list ranges follow the cells they refer to, including on another sheet.
+Deleting the linked cell leaves
 a `#REF!` link. On an unprotected sheet, editable ranges shrink with the
-grid and disappear when their last cell is deleted. Saved custom views
+grid and disappear when their last cell is deleted. Inserting a line
+immediately after an editable range, conditional format or validation
+extends it to include the inserted line. Saved custom views
 keep their original selections and page breaks.
 
 ## Sorting XLSX rows

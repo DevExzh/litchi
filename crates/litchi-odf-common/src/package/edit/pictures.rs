@@ -1,7 +1,7 @@
 //! Add picture members without reserializing the producer's manifest.
 use super::{
     MAX_ADDITION_BYTES,
-    charts::{drop_members, elements, malformed},
+    charts::{drop_members, malformed},
     preserve,
 };
 use crate::{
@@ -158,18 +158,151 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
                     .is_some_and(|ty| ty.starts_with("image/"))
         })
         .collect();
-    // Include links in master pages, fills, and embedded object parts. A
-    // foreign or damaged part cannot prove that the picture is unused.
+    if subtract_references(&package, &mut paths).is_err() || paths.is_empty() {
+        return Ok(source.as_bytes().to_vec());
+    }
+    drop_members(
+        &source,
+        &|path| paths.contains(path),
+        "cannot preserve package members while removing pictures",
+    )
+}
+
+/// Remove live members from the set of candidates. A foreign or damaged
+/// part cannot prove that a resource is unused.
+pub(super) fn subtract_references(
+    package: &crate::core::package::Package<'_>,
+    paths: &mut HashSet<String>,
+) -> Result<()> {
+    let max_directory = paths
+        .iter()
+        .filter(|p| p.ends_with('/'))
+        .map(String::len)
+        .max()
+        .unwrap_or(0);
     for part in package.files()? {
-        if part == ODF_MANIFEST || !(part.ends_with(".xml") || part.ends_with(".rdf")) {
+        let media = package.manifest().get_media_type(&part).unwrap_or_default();
+        if part == ODF_MANIFEST || !xml_minifier::audit::package::is_xml_part(&part, media) {
             continue;
         }
-        let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
-        let scan = package.get_file(&part).and_then(|xml| {
-            elements(&xml, &mut |reader, tag| {
+        // Relationship targets are relative to the owner, one level
+        // above its _rels directory.
+        let base = part.rsplit_once('/').map(|(base, name)| {
+            if name.ends_with(".rels") {
+                base.strip_suffix("/_rels").unwrap_or(base)
+            } else {
+                base
+            }
+        });
+        let xml = package.get_file(&part)?;
+        if !can_name(&xml, paths) {
+            continue;
+        }
+        references(&xml, &mut |value| {
+            let href = value.trim().split(['#', '?']).next().unwrap_or_default();
+            if href.is_empty() || href.contains(':') {
+                return;
+            }
+            if !href.contains(['/', '%']) && base.is_none() && href.len() >= max_directory {
+                paths.remove(href);
+                return;
+            }
+            // An extension can give the package path even in a nested part.
+            // A relative link is resolved from that part's own directory.
+            let mut used = |path: &str| {
+                if let Ok(mut target) = resolve_package_path(path) {
+                    paths.remove(&target);
+                    if max_directory == 0 {
+                        return;
+                    }
+                    // A link from outside a subdocument to any member keeps
+                    // the whole directory. Internal links do not own it.
+                    target.push('/');
+                    for (at, _) in target
+                        .match_indices('/')
+                        .take_while(|(i, _)| *i < max_directory)
+                    {
+                        let dir = &target[..=at];
+                        if !part.starts_with(dir) {
+                            paths.remove(dir);
+                        }
+                    }
+                }
+            };
+            used(href);
+            if let Some(base) = base {
+                used(&format!("{base}/{href}"));
+            }
+        })?;
+        if paths.is_empty() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a part needs parsing to rule out a link to one of `paths`.
+/// Embedded documents can be large and rarely name the candidates. Spellings
+/// that hide a name from a plain search always need the parser.
+fn can_name(xml: &[u8], paths: &HashSet<String>) -> bool {
+    let escaped = |at: usize| {
+        xml.get(at + 1..at + 3)
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    };
+    paths.len() > 8
+        || memchr::memchr(0, xml).is_some()
+        || memchr::memchr_iter(b'%', xml).any(escaped)
+        || memchr::memchr_iter(b'&', xml).any(|at| {
+            // An entity nothing defines could stand for any name, so the
+            // parser must report it and the file stays.
+            !["&amp;", "&lt;", "&gt;", "&quot;", "&apos;"]
+                .iter()
+                .any(|known| xml[at..].starts_with(known.as_bytes()))
+        })
+        || ["<![CDATA[", "<!DOCTYPE"]
+            .iter()
+            .any(|hidden| memchr::memmem::find(xml, hidden.as_bytes()).is_some())
+        || paths.iter().any(|path| {
+            // Every link to the member or directory ends in its own name or
+            // continues below it. Attribute values can fold white space.
+            let name = path.trim_end_matches('/').rsplit('/').next();
+            let word = name
+                .unwrap_or_default()
+                .split_whitespace()
+                .max_by_key(|word| word.len())
+                .unwrap_or_default();
+            !word.is_ascii()
+                || word.contains(['&', '<', '>', '"', '\''])
+                || memchr::memmem::find(xml, word.as_bytes()).is_some()
+        })
+}
+
+// Extension parts can store paths in character data as well as attributes.
+// Read character and entity references together so e.g. A&amp;B stays one path.
+fn references(xml: &[u8], visit: &mut dyn FnMut(&str)) -> Result<()> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut text = String::new();
+    let mut depth = 0usize;
+    loop {
+        let event = reader.read_event().map_err(|_| malformed())?;
+        if !text.is_empty()
+            && !matches!(
+                event,
+                Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+            )
+        {
+            visit(&text);
+            text.clear();
+        }
+        match event {
+            Event::Start(ref tag) | Event::Empty(ref tag) => {
+                depth += usize::from(matches!(event, Event::Start(_)));
                 for attr in tag.attributes() {
                     let attr = attr.map_err(|_| malformed())?;
-                    if !matches!(attr.key.local_name().as_ref(), b"href" | b"resource") {
+                    if attr.key.as_ref() == b"xml:base" {
+                        return Err(malformed());
+                    }
+                    if attr.key.as_namespace_binding().is_some() {
                         continue;
                     }
                     let value = attr
@@ -178,24 +311,50 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
                             reader.decoder(),
                         )
                         .map_err(|_| malformed())?;
-                    let href = value.split(['#', '?']).next().unwrap_or_default();
-                    if let Ok(target) = resolve_package_path(&format!("{base}/{href}")) {
-                        paths.remove(&target);
-                    }
+                    visit(&value);
                 }
-                Ok(false)
-            })
-        });
-        if scan.is_err() || paths.is_empty() {
-            return Ok(source.as_bytes().to_vec());
+            },
+            Event::Text(value) => {
+                text.push_str(std::str::from_utf8(&value).map_err(|_| malformed())?)
+            },
+            Event::CData(value) => {
+                text.push_str(std::str::from_utf8(&value).map_err(|_| malformed())?)
+            },
+            Event::GeneralRef(value) => crate::core::xml::push_reference(&mut text, &value)?,
+            Event::End(_) => depth = depth.checked_sub(1).ok_or_else(malformed)?,
+            Event::Eof if depth == 0 => return Ok(()),
+            Event::DocType(_) | Event::Eof => return Err(malformed()),
+            _ => {},
         }
     }
-    if paths.is_empty() {
-        return Ok(source.as_bytes().to_vec());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_name;
+
+    #[test]
+    fn only_parts_that_can_name_a_candidate_are_parsed() {
+        let paths = |path: &str| [path.to_owned()].into();
+        let object = paths("Object 1/");
+        assert!(!can_name(
+            b"<a width='100%' b='&amp;&quot;'>text</a>",
+            &object
+        ));
+        for xml in [
+            "<a b='../Object 1'/>",
+            "<a b='Object\n1/content.xml'/>",
+            "<a b='%4fbject%201'/>",
+            "<a b='&#79;bject 1'/>",
+            "<a b='&unknown;'/>",
+            "<a>Obj<![CDATA[ect 1]]></a>",
+            "<!DOCTYPE a><a b='&o;'/>",
+            "<\0a\0",
+        ] {
+            assert!(can_name(xml.as_bytes(), &object), "{xml}");
+        }
+        for path in ["Pictures/\u{e4}.png", "Pictures/a&b.png", "Pictures/ "] {
+            assert!(can_name(b"<a/>", &paths(path)), "{path}");
+        }
     }
-    drop_members(
-        &source,
-        &|path| paths.contains(path),
-        "cannot preserve package members while removing pictures",
-    )
 }

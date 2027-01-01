@@ -142,6 +142,7 @@ fn named_cache_source_is_bound_to_its_actual_sheet() {
     let book = package.workbook_ref();
     let check = |index, name: &str| {
         let context = super::markup::Context {
+            order: None,
             book,
             index,
             catalog: vec!["Data", "Other"],
@@ -174,6 +175,7 @@ fn pivot_cache_checks_each_local_consolidation_source() {
     ))
     .unwrap();
     let ctx = super::markup::Context {
+        order: None,
         book: package.workbook_ref(),
         index: 0,
         catalog: vec!["Data", "Other"],
@@ -232,6 +234,7 @@ fn computed_cache_name_must_have_only_remote_inputs() {
     let package = edit.commit().unwrap().into_package();
     for index in 0..2 {
         let ctx = super::markup::Context {
+            order: None,
             book: package.workbook_ref(),
             index,
             catalog: vec!["Data", "Other"],

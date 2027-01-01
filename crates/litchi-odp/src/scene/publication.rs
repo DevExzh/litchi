@@ -30,10 +30,12 @@ pub(crate) fn apply_reporting(
     let content = std::str::from_utf8(part.bytes()).map_err(|error| {
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
-    let scene = if changes
-        .iter()
-        .any(|c| matches!(c, Change::SetLinkPiece { .. }))
-    {
+    let scene = if changes.iter().any(|c| {
+        matches!(
+            c,
+            Change::SetLinkPiece { .. } | Change::ReplaceInline { .. }
+        )
+    }) {
         Scene::parse_for_find(content)?
     } else {
         Scene::parse(content)?
@@ -71,6 +73,10 @@ pub(crate) fn apply_reporting(
     }
     let mut publication = XmlSplicePublication::new(part.clone());
     let mut layout = source_tags::Layout::default();
+    let removing = changes
+        .iter()
+        .any(|c| matches!(c, Change::RemovePage { .. } | Change::RemoveObject { .. }));
+    let mut removed = Vec::new();
     let (mut read, mut written) = (0, 0);
     for (range, fragment) in &mut plan.edits {
         written += range.start - read;
@@ -107,7 +113,18 @@ pub(crate) fn apply_reporting(
                 original
             },
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
-            Fragment::Delete => AuthoredXmlFragment::deletion(),
+            Fragment::Delete => {
+                let markup = &content[range.clone()];
+                if removing
+                    && markup.contains("href")
+                    && ["image", "object", "plugin", "audio", "sound"]
+                        .iter()
+                        .any(|tag| markup.contains(tag))
+                {
+                    removed.push(range.clone());
+                }
+                AuthoredXmlFragment::deletion()
+            },
         };
         written += fragment.bytes().len();
         publication.replace(proof, fragment)?;
@@ -124,5 +141,9 @@ pub(crate) fn apply_reporting(
         layout.finish(stage, &updated, &joins)?
     };
     let bytes = change::frame::embed(bytes, changes)?;
-    crate::model::page_layout::slide::define(bytes, layouts).map(Some)
+    let bytes = crate::model::page_layout::slide::define(bytes, layouts)?;
+    if removed.is_empty() {
+        return Ok(Some(bytes));
+    }
+    litchi_odf_common::package::edit::prune_drawings(bytes, content, &removed).map(Some)
 }
