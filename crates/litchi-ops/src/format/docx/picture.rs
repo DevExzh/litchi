@@ -132,8 +132,14 @@ pub(super) fn link(
 
 /// The story that holds `node`, or `None` for the main one.
 pub(super) fn story_of(node: &Node<'_>) -> Result<Option<StoryKey>> {
-    let key = node
-        .address
+    address_story(node.docx, &node.address)
+}
+
+pub(super) fn address_story(
+    docx: &Docx,
+    address: &super::node::Address,
+) -> Result<Option<StoryKey>> {
+    let key = address
         .steps()
         .iter()
         .find(|step| {
@@ -142,7 +148,7 @@ pub(super) fn story_of(node: &Node<'_>) -> Result<Option<StoryKey>> {
                 Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote
             )
         })
-        .map(|step| super::parts::story_of(node.docx, step.kind, step.ordinal as usize))
+        .map(|step| super::parts::story_of(docx, step.kind, step.ordinal as usize))
         .transpose()?
         .map(|(key, _)| key);
     Ok(key)

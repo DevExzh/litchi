@@ -43,11 +43,11 @@ fn raw_header_records_and_size_rewrite_preserve_unknowns_and_order() {
             .iter()
             .map(|record| record.1.index())
             .collect::<Vec<_>>(),
-        [3, 1, 2]
+        [2, 3, 1]
     );
-    assert_eq!(after.records[0].1.size_bits(), 98.0f32.to_bits());
-    assert!(after.records[0].0.ends_with(&third[third.len() - 3..]));
-    assert_eq!(after.records[1].0, first);
+    assert_eq!(after.records[1].1.size_bits(), 98.0f32.to_bits());
+    assert!(after.records[1].0.ends_with(&third[third.len() - 3..]));
+    assert_eq!(after.records[2].0, first);
     assert!(
         rewritten
             .windows(3)
@@ -289,4 +289,15 @@ fn size_rewrite_scales_linearly_and_refuses_output_max_minus_one() {
         Some(DecodeLimit::Bytes { observed, maximum })
             if observed == exact && maximum == exact - 1
     ));
+}
+
+#[test]
+fn new_sizes_interleave_with_existing_headers() {
+    let size = 18.0f32.to_bits();
+    let source = header_bucket(&[header_record(1, size), header_record(3, size)]);
+    let edits = [4, 0, 2].map(|index| HeaderSizeEdit::set(index, size));
+    let (rewritten, _) =
+        rewrite_header_storage_bucket_sizes(&source, 5, &edits, rewrite_options()).unwrap();
+    let expected = [0, 1, 2, 3, 4].map(|index| header_record(index, size));
+    assert_eq!(rewritten, header_bucket(&expected));
 }

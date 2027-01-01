@@ -2121,7 +2121,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 6] = [
+static XLSX_WRITE_GAPS: [GapSpec; 5] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2133,16 +2133,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 6] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSX dependency-aware and compatibility-aware merge edits",
         reason: "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Workbook,
-            context: "row-column-table-targets",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX row/column payload and table write admission",
-        reason: "Row and column layout targets cannot accept cell values, so set the values on a cell range.",
     },
     GapSpec {
         subject: Subject::Operation {

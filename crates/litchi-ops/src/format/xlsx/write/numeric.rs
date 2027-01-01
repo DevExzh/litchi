@@ -39,15 +39,19 @@ pub(super) fn prepare(
             text.push(crate::view::sheet::display::xlsx(format.as_ref()) == "@");
         }
     }
+    let number = parse((number, token))?;
+    Ok(Some(Box::new(Inferred { number, text })))
+}
+
+pub(super) fn parse((number, token): (f64, &str)) -> Result<Content> {
     let lexical = if crate::import::canonical_number(token) {
         token.to_owned()
     } else {
         number.to_string()
     };
-    let number = Content::Value(Value::Number(
+    Ok(Content::Value(Value::Number(
         xlsx::cell::Number::new(lexical).map_err(native_error)?,
-    ));
-    Ok(Some(Box::new(Inferred { number, text })))
+    )))
 }
 
 pub(super) fn set(
@@ -61,6 +65,14 @@ pub(super) fn set(
         Some(input) if input.text.get(index) != Some(&true) => &input.number,
         _ => content,
     };
+    assign(sheet, at, content)
+}
+
+pub(super) fn assign(
+    sheet: &mut xlsx::workbook::edit::Sheet<'_>,
+    at: Address,
+    content: &Content,
+) -> Result<()> {
     // SpreadsheetML preserves the producer's decimal spelling.
     if let Content::Value(Value::Number(number)) = content
         && let xlsx::State::Cell {

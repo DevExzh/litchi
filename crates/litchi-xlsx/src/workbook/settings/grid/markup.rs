@@ -50,7 +50,9 @@ pub(super) fn check_parts(
     shift: Shift<'_>,
     local: &std::collections::HashMap<String, bool>,
     object_drawing: Option<&litchi_opc::PackURI>,
-) -> crate::Result<()> {
+    mut controls: Option<&mut super::Staged>,
+) -> crate::Result<bool> {
+    let mut changed = false;
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
     let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
@@ -72,13 +74,19 @@ pub(super) fn check_parts(
             }
         }
         let drawing = grid::is_drawing(ty, part.partname().as_str());
-        let checked = shift.band.is_some()
-            && (drawing
-                || matches!(
-                    ty,
-                    "application/vnd.ms-office.chartex+xml"
-                        | crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
-                ));
+        let vml = ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
+            || part.partname().as_str().ends_with(".vml");
+        let owned_control = controls.is_some()
+            && (vml || ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE)
+            && local.contains_key(&part.partname().as_str().to_ascii_lowercase());
+        let checked = owned_control
+            || shift.band.is_some()
+                && (drawing
+                    || matches!(
+                        ty,
+                        "application/vnd.ms-office.chartex+xml"
+                            | crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
+                    ));
         if shift.band.is_some()
             && matches!(
                 ty,
@@ -93,8 +101,6 @@ pub(super) fn check_parts(
             let bytes = opc.get_part(part.partname())?.blob();
             // Some VML contains HTML line breaks. A part without link
             // fields has no formula dependency to decode.
-            let vml = ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
-                || part.partname().as_str().ends_with(".vml");
             static LINKS: &[&[u8]] = &[
                 b"Fmla",
                 b"fmla",
@@ -114,18 +120,30 @@ pub(super) fn check_parts(
                 let stationary = owner == Some(true)
                     && object_drawing != Some(part.partname())
                     && super::links::alternate(bytes);
-                shift
-                    .check_links(bytes, name, owner, stationary)
-                    .map_err(|_| {
-                        shift.dependency(
-                            part.partname(),
-                            unsupported(if ty.contains("chart") {
-                                "chart reference"
-                            } else {
-                                "drawing or control formula"
-                            }),
-                        )
+                if owned_control && let Some(staged) = &mut controls {
+                    let mut edits = super::body::Edits::default();
+                    shift.control_links(bytes, name, true, &mut edits, 0).map_err(|_| crate::Error::GridDependency {
+                        part: part.partname().to_string(),
+                        reason: "cannot shift a form control link. Check its formula in Excel first",
                     })?;
+                    if !edits.0.is_empty() {
+                        changed |=
+                            staged.replace_blob(part.partname(), super::splice(bytes, edits.0)?)?;
+                    }
+                } else {
+                    shift
+                        .check_links(bytes, name, owner, stationary)
+                        .map_err(|_| {
+                            shift.dependency(
+                                part.partname(),
+                                unsupported(if ty.contains("chart") {
+                                    "chart reference"
+                                } else {
+                                    "drawing or control formula"
+                                }),
+                            )
+                        })?;
+                }
             }
         }
         static BLOCKED: [(&str, &str); 6] = [
@@ -157,7 +175,7 @@ pub(super) fn check_parts(
             });
         }
     }
-    Ok(())
+    Ok(changed)
 }
 
 // The selected sheet's own table relationships were checked separately.
