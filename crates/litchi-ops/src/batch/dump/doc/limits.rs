@@ -25,6 +25,9 @@ pub(in crate::batch::dump) fn settle(
         super::pictures::Plan::Checked | super::pictures::Plan::Retry
     ) || dump.items.last().is_some_and(comment)
         || certainly_fits(&dump.items)
+        || dump.doc_header_drawings
+            && plain_headers(&dump.items, &history(&mut dump.items.iter()))
+                <= SemanticLimits::default().max_snapshot_bytes()
         || super::pictures::plain_body(&dump.items)
     {
         return Ok(dump);
@@ -90,27 +93,7 @@ pub(super) fn fit_comments(items: &mut Vec<BatchItem<'static>>, count: usize) ->
     // Best effort retains the first and last edits of each group of
     // up to 256 plain appends. These short commands fit its MiB buffer.
     let limits = SemanticLimits::default();
-    // The blank document already has a paragraph. Its initial set
-    // has its own charge in both modes, included in the atomic bound.
-    let first = if items
-        .get(1)
-        .is_some_and(|item| item.path.as_deref() == Some("/body/p[1]"))
-    {
-        2
-    } else {
-        1
-    };
-    if within_limits(items, limits)
-        && items[first..at].iter().all(|item| {
-            item.kind.as_deref() == Some("paragraph")
-                && item.parent.as_deref() == Some("/body")
-                && item
-                    .props
-                    .as_ref()
-                    .is_none_or(|p| p.iter().all(|(k, _)| k.as_str() == "text"))
-                && text(item) <= 2048
-        })
-    {
+    if within_limits(items, limits) && appends_end(&items[..at]) == at {
         let h = history(&mut items.iter());
         let groups = at.div_ceil(256);
         if h.atomic.saturating_add(h.file.saturating_mul(groups * 4)) <= limits.max_snapshot_bytes()
@@ -424,6 +407,108 @@ pub(super) fn text(item: &BatchItem<'_>) -> usize {
         _ => value.as_text().map_or(0, str::len),
     });
     2 * values.sum::<usize>() + item.doc_fonts.as_deref().map_or(0, str::len)
+}
+
+// The initial set on the blank document's first paragraph is charged
+// separately by both modes.
+fn appends_end(items: &[BatchItem<'static>]) -> usize {
+    let first = if items.get(1).and_then(|i| i.path.as_deref()) == Some("/body/p[1]") {
+        2
+    } else {
+        1
+    };
+    let body = items
+        .iter()
+        .skip(first)
+        .take_while(|i| {
+            i.parent.as_deref() == Some("/body")
+                && i.kind.as_deref() == Some("paragraph")
+                && i.props
+                    .as_ref()
+                    .is_none_or(|p| p.iter().all(|(k, _)| k.as_str() == "text"))
+                && text(i) <= 2048
+        })
+        .count();
+    first + body
+}
+
+/// As for comments, best effort groups short plain appends. A watermark
+/// also creates header slots and resets the page switches after the body.
+/// The atomic bound already charges those separate edits in full.
+fn plain_headers(items: &[BatchItem<'static>], h: &History) -> usize {
+    let end = appends_end(items);
+    if end > items.len()
+        || !within_limits(items, SemanticLimits::default())
+        || !items[end..].iter().all(|i| {
+            i.kind.as_deref() == Some("header")
+                || matches!(i.path.as_deref(), Some("/" | "/section[1]"))
+        })
+    {
+        return usize::MAX;
+    }
+    // Appends publish formatting pages once per group. As in plain_body,
+    // bound the template and the unformatted text and piece records before
+    // any header edits. The final file also includes all the header tables.
+    let body = items[..end]
+        .iter()
+        .fold(65536usize, |n, item| n.saturating_add(1024 + text(item)));
+    h.atomic
+        .saturating_add(body.saturating_mul(end.div_ceil(256) * 4))
+}
+
+/// The watermark comes after all existing commands have settled. Charge
+/// every possible header copy and the two full endpoints of the final edit.
+pub(in crate::batch::dump) fn watermark(dump: &mut Dump, source: &crate::format::doc::Doc) {
+    let replay = crate::format::doc::replay_watermark(source);
+    if matches!(replay, Ok(None)) {
+        return;
+    }
+    // Leave the generic drawing notice in its original position whenever
+    // a different drawing is still missing from the dump.
+    if dump.doc_header_drawings
+        && replay
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .is_none_or(|(_, count)| source.parsed().header_shape_positions().len() == *count)
+    {
+        dump.warnings
+            .retain(|w| w.message() != super::marks::DRAWINGS);
+    }
+    let warning = match replay {
+        Ok(Some((props, _))) => {
+            let history = history(&mut dump.items.iter());
+            let retained = history.total.min(plain_headers(&dump.items, &history));
+            let copies = 3 * (1 + breaks(&dump.items));
+            super::marks::add(&mut dump.items, "/", "watermark", props);
+            let limits = SemanticLimits::default();
+            let bytes = text(dump.items.last().expect("just added the watermark"));
+            let added = copies
+                .saturating_mul(bytes + 4096)
+                .saturating_add(32 * 1024);
+            // Rewriting the story can append another copy of the original
+            // paragraph, character and position tables.
+            let total = retained
+                .saturating_add(history.file.saturating_mul(4))
+                .saturating_add(added.saturating_mul(2));
+            if within_limits(&dump.items, limits)
+                && total <= limits.max_snapshot_bytes()
+                && added <= limits.max_staged_bytes()
+            {
+                return;
+            }
+            dump.items.pop();
+            "dump skipped the DOC watermark to keep the replay within its limits"
+        },
+        _ => {
+            "dump skipped DOC header drawings with a watermark that cannot be recreated as one text watermark"
+        },
+    };
+    dump.warnings.push(
+        Error::new(Code::UnsupportedProperty, warning)
+            .with_format(FileFormat::Doc)
+            .with_property_wire("watermark"),
+    );
 }
 
 #[cfg(test)]

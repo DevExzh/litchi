@@ -14,6 +14,7 @@ use crate::compose::model::{
 };
 use crate::compose::notice::{Aspect, Cause, Place, StoryKind};
 use crate::compose::vocab;
+use crate::header_footer::Kind;
 
 const W_NAMESPACE: (&str, &str) = (
     "xmlns:w",
@@ -530,7 +531,13 @@ impl Writer<'_, '_> {
     }
 
     /// Writes one header or footer part and returns its target.
-    fn header_footer_part(&mut self, header: bool, blocks: &[Block]) -> Result<String> {
+    fn header_footer_part(
+        &mut self,
+        header: bool,
+        blocks: &[Block],
+        section: usize,
+        kind: Kind,
+    ) -> Result<String> {
         let (root, story, content_type, number) = if header {
             self.headers += 1;
             ("w:hdr", StoryKind::Header, ct::WML_HEADER, self.headers)
@@ -550,18 +557,29 @@ impl Writer<'_, '_> {
         };
         writer.story(&mut xml, blocks)?;
         xml.close(root);
-        self.add_part(
-            format!("/word/{target}"),
-            content_type,
-            xml.into_bytes(),
-            rels,
-        );
+        let mut bytes = xml.into_bytes();
+        if header && let Some(mark) = self.resources.watermark(section, kind) {
+            let id = if let Some(index) = mark.image {
+                self.media(index, Place::Image { index })?
+                    .map(|path| rels.add(rt::IMAGE, &path, false))
+            } else {
+                None
+            };
+            if mark.shape.text.is_some() || id.is_some() {
+                bytes = mark
+                    .shape
+                    .compose_header(&bytes, number, id.as_deref())
+                    .map_err(|e| crate::Error::InvalidFormat(e.to_string()))?;
+            }
+        }
+        self.add_part(format!("/word/{target}"), content_type, bytes, rels);
         Ok(target)
     }
 
     fn header_footer_references(
         &mut self,
         xml: &mut Xml,
+        section: usize,
         set: &HeaderFooterSet,
         header: bool,
         rels: &mut Rels,
@@ -572,14 +590,14 @@ impl Writer<'_, '_> {
             ("w:footerReference", rt::FOOTER)
         };
         for (kind, blocks) in [
-            ("default", &set.default),
-            ("first", &set.first),
-            ("even", &set.even),
+            (Kind::Primary, &set.default),
+            (Kind::FirstPage, &set.first),
+            (Kind::EvenPage, &set.even),
         ] {
             if let Some(blocks) = blocks {
-                let target = self.header_footer_part(header, blocks)?;
+                let target = self.header_footer_part(header, blocks, section, kind)?;
                 let id = rels.add(reltype, &target, false);
-                xml.empty(element, &[("w:type", kind), ("r:id", &id)]);
+                xml.empty(element, &[("w:type", kind.to_xml()), ("r:id", &id)]);
             }
         }
         Ok(())
@@ -590,8 +608,8 @@ impl Writer<'_, '_> {
         let props = &section.props;
         let mut xml = Xml::fragment();
         xml.open("w:sectPr", &[]);
-        self.header_footer_references(&mut xml, &section.headers, true, rels)?;
-        self.header_footer_references(&mut xml, &section.footers, false, rels)?;
+        self.header_footer_references(&mut xml, index, &section.headers, true, rels)?;
+        self.header_footer_references(&mut xml, index, &section.footers, false, rels)?;
         let start = match props.start {
             SectionStart::Continuous => "continuous",
             SectionStart::NewColumn => "nextColumn",

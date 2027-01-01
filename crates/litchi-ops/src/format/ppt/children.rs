@@ -62,6 +62,7 @@ enum State<'f> {
     Bands(Box<Bands>),
     /// The paragraphs of one text shape.
     Paragraphs {
+        cell: Option<Arc<super::node::CellText>>,
         parent: Arc<[crate::node::PathStep<'static>]>,
         shape: ShapeItem,
         next: usize,
@@ -151,6 +152,7 @@ impl<'f> Children<'f> {
         charts: super::chart::Domain,
         links: super::nav::Links<'_>,
         removing: bool,
+        cell_text: bool,
     ) -> Self {
         let mut children = Self::of(parent, kinds);
         if let Item::Slide(slide) = parent.item()
@@ -196,6 +198,24 @@ impl<'f> Children<'f> {
         }
         let mut extra = Vec::new();
         let mut failed = None;
+        if let Some(super::elements::Element::Cell { shape, .. }) = parent.element_item()
+            && cell_text
+            && kinds.contains(Kind::Paragraph)
+        {
+            match super::node::CellText::read(parent) {
+                Ok(Some(cell)) => {
+                    children.state = State::Paragraphs {
+                        parent: Arc::clone(&parent.steps),
+                        shape: shape.clone(),
+                        cell: Some(cell),
+                        next: 0,
+                        start: 0,
+                    }
+                },
+                Ok(None) => {},
+                Err(error) => failed = Some(error),
+            }
+        }
         if let Item::Slide(slide) = parent.item()
             && kinds.contains(Kind::Animation)
         {
@@ -471,6 +491,7 @@ impl<'f> Children<'f> {
             Item::Shape(shape) if kinds.contains(Kind::Paragraph) => {
                 if parent.shape().is_some_and(super::node::has_text_body) {
                     State::Paragraphs {
+                        cell: None,
                         parent: Arc::clone(&parent.steps),
                         shape: shape.clone(),
                         next: 0,
@@ -591,19 +612,33 @@ impl<'f> Children<'f> {
                 Ok(Some(node))
             },
             State::Paragraphs {
+                cell,
                 parent,
                 shape,
                 next,
                 start,
             } => {
-                let text = resolve_shape(&shape.source, &shape.path)
-                    .and_then(ShapeEnum::paragraph_text)
+                let text = cell
+                    .as_ref()
+                    .map(|c| c.body.text())
+                    .or_else(|| {
+                        resolve_shape(&shape.source, &shape.path)
+                            .and_then(ShapeEnum::paragraph_text)
+                    })
                     .ok_or_else(super::node::vanished)?;
                 let bytes = paragraph_bytes(text, start).ok_or_else(super::node::vanished)?;
                 let end = bytes.end;
-                let node = Node::paragraph_at(self.file, &parent, shape.clone(), next, bytes);
+                let node = Node::paragraph_at(
+                    self.file,
+                    &parent,
+                    shape.clone(),
+                    cell.clone(),
+                    next,
+                    bytes,
+                );
                 if end < text.len() {
                     self.state = State::Paragraphs {
+                        cell,
                         parent,
                         shape,
                         next: next + 1,

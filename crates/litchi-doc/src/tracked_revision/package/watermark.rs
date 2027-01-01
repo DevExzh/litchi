@@ -139,8 +139,29 @@ impl RevisionEditor {
         if !selected.is_empty() {
             return Err(invalid());
         }
-        if cursor == 0 {
+        let changed = |m: &&Watermark| {
+            update
+                .rotation
+                .is_some_and(|r| crate::shape::turned(m.rotation) != crate::shape::turned(r))
+                || update
+                    .width
+                    .is_some_and(|w| m.extent().map(|e| e.0) != Some(w))
+                || update
+                    .height
+                    .is_some_and(|h| m.extent().map(|e| e.1) != Some(h))
+        };
+        let mut changed = marks.iter().filter(changed).peekable();
+        if cursor == 0 && changed.peek().is_none() {
             return Ok(false);
+        }
+        let mut candidate = self.clone();
+        if changed.peek().is_some() {
+            update_anchors(&mut candidate, changed, update)?;
+        }
+        if cursor == 0 {
+            candidate.commit()?;
+            *self = candidate;
+            return Ok(true);
         }
         bytes.extend_from_slice(&wire[cursor..]);
         let delta = i32::try_from(bytes.len() as i64 - wire.len() as i64).map_err(|_| invalid())?;
@@ -154,10 +175,6 @@ impl RevisionEditor {
                     .ok_or_else(invalid)?,
             )?;
         }
-        let mut candidate = self.clone();
-        if let Some(angle) = update.rotation {
-            turn_anchors(&mut candidate, marks, angle)?;
-        }
         super::append_table_block(
             &mut candidate.word,
             &mut candidate.table,
@@ -170,16 +187,17 @@ impl RevisionEditor {
     }
 }
 
-enum Replacement<'a> {
+pub(super) enum Replacement<'a> {
     Number(i32),
     Text(&'a str),
 }
 
 impl Replacement<'_> {
-    fn write(&self, builder: &mut PropertyBuilder<'_>, id: Id) {
+    #[inline(never)]
+    pub(super) fn write(&self, builder: &mut PropertyBuilder<'_>, id: u16) {
         match self {
             Self::Number(n) => {
-                builder.add_simple(id.raw(), *n);
+                builder.add_simple(id, *n);
             },
             Self::Text(text) => {
                 let bytes: Vec<_> = text
@@ -187,7 +205,7 @@ impl Replacement<'_> {
                     .chain([0])
                     .flat_map(u16::to_le_bytes)
                     .collect();
-                builder.add_complex(id.raw() | 0xc000, bytes);
+                builder.add_complex(id | 0xc000, bytes);
             },
         }
     }
@@ -213,6 +231,10 @@ fn merge<'a>(
                 .map(Text),
         ),
         (
+            Id::GeoTextDefaultPointSize,
+            new.size.filter(|_| new.size != old.size).map(Number),
+        ),
+        (
             Id::GeoTextFontFamilyName,
             new.font
                 .as_deref()
@@ -224,6 +246,12 @@ fn merge<'a>(
             new.color
                 .filter(|&c| Some(c) != old.color)
                 .map(|(r, g, b)| Number(i32::from_le_bytes([r, g, b, 0]))),
+        ),
+        (
+            Id::FillOpacity,
+            new.opacity
+                .filter(|_| new.opacity != old.opacity)
+                .map(Number),
         ),
     ];
     if changes.iter().all(|(_, v)| v.is_none()) {
@@ -240,12 +268,12 @@ fn merge<'a>(
                 && !props.has(*key)
                 && let Some(v) = value.take()
             {
-                v.write(&mut builder, *key);
+                v.write(&mut builder, key.raw());
             }
             if *key == id
                 && let Some(v) = value
             {
-                v.write(&mut builder, id);
+                v.write(&mut builder, id.raw());
                 replaced = true;
             }
         }
@@ -257,22 +285,23 @@ fn merge<'a>(
         if !props.has(id)
             && let Some(value) = value
         {
-            value.write(&mut builder, id);
+            value.write(&mut builder, id.raw());
         }
     }
     Ok(Some(builder))
 }
 
-fn turn_anchors(editor: &mut RevisionEditor, marks: &[Watermark], angle: i32) -> Result<()> {
+fn update_anchors<'a>(
+    editor: &mut RevisionEditor,
+    changed: impl Iterator<Item = &'a Watermark>,
+    update: &WatermarkUpdate,
+) -> Result<()> {
     use crate::parts::spa::{FIB_INDEX_PLC_SPA_HDR, SPA_LEN};
     use crate::shape::turned;
-    if marks.iter().all(|m| turned(m.rotation) == turned(angle)) {
-        return Ok(());
-    }
     let mut table =
         super::parse_cp_table(&editor.word, &editor.table, FIB_INDEX_PLC_SPA_HDR, SPA_LEN)?
             .ok_or_else(invalid)?;
-    for m in marks.iter().filter(|m| turned(m.rotation) != turned(angle)) {
+    for m in changed {
         let n = table
             .cps
             .binary_search(&m.anchor.cp)
@@ -286,18 +315,28 @@ fn turn_anchors(editor: &mut RevisionEditor, marks: &[Watermark], angle: i32) ->
         if u32_at(row, 0)? != s.shape_id {
             return Err(invalid());
         }
-        let (w, h) = (
-            s.right.checked_sub(s.left).ok_or_else(invalid)?,
-            s.bottom.checked_sub(s.top).ok_or_else(invalid)?,
-        );
-        let shift = w.checked_sub(h).ok_or_else(invalid)? / 2;
+        // Word exchanges axes around the frame's centre. Recover the
+        // unrotated origin before applying both dimensions and the angle.
+        let (w, h) = m.extent().ok_or_else(invalid)?;
+        let offset = |w: i32, h: i32, angle| {
+            if turned(angle) {
+                (i64::from(w) - i64::from(h)) / 2
+            } else {
+                0
+            }
+        };
+        let old = offset(w, h, m.rotation);
+        let (w, h) = (update.width.unwrap_or(w), update.height.unwrap_or(h));
+        let angle = update.rotation.unwrap_or(m.rotation);
+        let shift = i32::try_from(offset(w, h, angle) - old).map_err(|_| invalid())?;
+        let (w, h) = if turned(angle) { (h, w) } else { (w, h) };
         let x = s.left.checked_add(shift).ok_or_else(invalid)?;
         let y = s.top.checked_sub(shift).ok_or_else(invalid)?;
         for (bytes, n) in row[4..20].chunks_exact_mut(4).zip([
             x,
             y,
-            x.checked_add(h).ok_or_else(invalid)?,
-            y.checked_add(w).ok_or_else(invalid)?,
+            x.checked_add(w).ok_or_else(invalid)?,
+            y.checked_add(h).ok_or_else(invalid)?,
         ]) {
             bytes.copy_from_slice(&n.to_le_bytes());
         }
@@ -312,5 +351,6 @@ fn turn_anchors(editor: &mut RevisionEditor, marks: &[Watermark], angle: i32) ->
         &mut editor.table,
         FIB_INDEX_PLC_SPA_HDR,
         &data,
-    )
+    )?;
+    Ok(())
 }
