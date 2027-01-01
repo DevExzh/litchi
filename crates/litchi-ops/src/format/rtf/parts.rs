@@ -285,3 +285,35 @@ pub(crate) fn shape_value<'a>(shape: &'a litchi_rtf::Shape<'a>, index: usize) ->
         _ => None,
     }
 }
+
+pub(super) static PERMISSIONS: &[crate::node::spec::PropSpec] = &[
+    crate::node::spec::PropSpec::new("id", crate::value::ValueType::Text),
+    crate::node::spec::PropSpec::new("text", crate::value::ValueType::Text),
+];
+
+/// Named protection exceptions can cross one another. Inline editable
+/// regions are nested and have no ID. The body events order both kinds.
+pub(super) fn permission<'a>(
+    doc: &'a Rtf,
+    cursor: &mut usize,
+) -> Option<(Option<&'a str>, &'a str)> {
+    use litchi_rtf::BodyStoryEvent;
+    let tree = doc.document();
+    if tree.protection_ranges().is_empty() && tree.editable_regions().is_empty() {
+        return None;
+    }
+    while let Some(event) = tree.body_story_events().get(*cursor) {
+        *cursor += 1;
+        match *event {
+            BodyStoryEvent::ProtectionRangeStart(i) => {
+                let p = tree.protection_ranges().get(i)?;
+                return Some((Some(&p.id), &p.content));
+            },
+            BodyStoryEvent::EditableRegionStart(i) => {
+                return Some((None, &tree.editable_regions().get(i)?.content));
+            },
+            _ => {},
+        }
+    }
+    None
+}

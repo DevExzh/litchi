@@ -131,6 +131,9 @@ impl<'f> Children<'f> {
                 }
                 State::List(nodes.into_iter())
             },
+            (Item::TextBox(_), _) if wants(Kind::Ole) => {
+                State::List(super::ole::text_box_nodes(parent)?.into_iter())
+            },
             (Item::Bare, Kind::Styles) => State::List(super::nav::style_nodes(parent)?.into_iter()),
             (Item::Bare, Kind::Numbering) => {
                 State::List(super::nav::numbering_nodes(parent, wants).into_iter())

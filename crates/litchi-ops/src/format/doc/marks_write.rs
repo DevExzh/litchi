@@ -308,6 +308,7 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "embed",
                 "object",
                 "oleobject",
+                "watermark",
                 "img",
                 "image",
             ]
@@ -383,6 +384,7 @@ impl Doc {
                 | Kind::Bookmark
                 | Kind::Tab
                 | Kind::Section
+                | Kind::Watermark
                 | Kind::Picture
                 | Kind::Field
                 | Kind::Toc
@@ -398,6 +400,9 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+        if let Item::Watermark(marks) = node.item() {
+            return super::watermark::set(self, marks, props, limits).map(Some);
+        }
         if let Item::Picture(pic) = node.item() {
             return picture::set(self, pic, props, limits).map(Some);
         }
@@ -863,6 +868,7 @@ impl Doc {
                 return super::edit::notes::remove(&node, limits).map(Some);
             },
             Kind::Ole
+            | Kind::Watermark
             | Kind::Picture
             | Kind::Section
             | Kind::Hyperlink
@@ -875,8 +881,9 @@ impl Doc {
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
+            Item::Watermark(_) => edit.change_watermarks(None)?,
             Item::Ole(object) => {
-                if node.top_kind() != Some(Kind::Body) {
+                if object.story != litchi_doc::FieldStory::Main {
                     return Err(unsupported("remove objects outside the DOC body in Word"));
                 }
                 let id = object.id.ok_or_else(|| {
@@ -886,6 +893,7 @@ impl Doc {
                     use litchi_doc::body_text::{Error::Refused, Refusal};
                     use litchi_doc::package::edit::Error::Body;
                     match error {
+                        Body(Refused(Refusal::TrackedText)) => object.tracked_removal(self),
                         Body(Refused(Refusal::ResourceNotFound { .. })) => unsupported(
                             "the DOC object storage cannot be identified. Repair the object in Word",
                         ),

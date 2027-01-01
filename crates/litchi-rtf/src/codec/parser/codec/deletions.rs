@@ -161,6 +161,9 @@ impl Parser<'_> {
                         None => return Ok(false),
                     },
                 };
+                if self.text_provenance.tracking.is_some() {
+                    self.story_text(self.pos, self.pos + 1, value);
+                }
                 self.pos += 1;
                 value
             },
