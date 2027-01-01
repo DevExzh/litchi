@@ -210,3 +210,42 @@ fn table_captions_do_not_reserve_palette_slots() {
         Some("#334455")
     );
 }
+
+#[test]
+fn automatic_chart_and_shape_colors_keep_their_entries() {
+    // The one series of this chart has the automatic color, entry 24.
+    let chart = include_bytes!("../../../../test-data/ole/xls/SimpleChart.xls").to_vec();
+    // Excel stores the fill of a shape as a scheme index into the palette.
+    let mut shape =
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/44010-TwoCharts.xls")
+            .to_vec();
+    let fill = shape
+        .windows(6)
+        .position(|w| w == [0x81, 0x01, 9, 0, 0, 8])
+        .unwrap();
+    shape[fill + 2] = 62;
+    for (bytes, entry, rgb) in [
+        (chart, 24, [0x99, 0x99, 0xff]),
+        (shape, 62, [0x33, 0x33, 0x99]),
+    ] {
+        let sets: Vec<_> = (1..=56)
+            .map(|i| {
+                colors(
+                    &format!("/sheet[1]/Z{}", 100 + i),
+                    "#000000",
+                    &format!("#{:02X}{:02X}77", i * 4, 255 - i * 3),
+                )
+            })
+            .collect();
+        let change = open_owner(&bytes, true)
+            .batch(&sets, BatchMode::Atomic)
+            .unwrap();
+        let saved = change.file().to_bytes().unwrap();
+        let palette = saved
+            .windows(6)
+            .position(|w| w == [0x92, 0, 0xe2, 0, 56, 0])
+            .unwrap();
+        let at = palette + 6 + 4 * (entry - 8);
+        assert_eq!(saved[at..at + 3], rgb);
+    }
+}

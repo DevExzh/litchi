@@ -1,14 +1,25 @@
 //! Reserve BIFF8 palette entries before changing any XF or font.
 
 use super::{CellAppearance, Color, Globals, Result, Styles, stream, u16_at};
-use crate::chart::wire::{AREA_FORMAT, LINE_FORMAT, MARKER_FORMAT, TEXT, TICK};
+use crate::chart::wire::{
+    AREA_FORMAT, CHART, CHART_FORMAT, DATA_FORMAT, LINE_FORMAT, MARKER_FORMAT, SERIES, TEXT, TICK,
+};
 
+/// The reserved entries, then the series and the most points of the current chart.
 #[derive(Default)]
-struct Used(u64);
+struct Used(u64, u16, u16);
 
 impl Used {
     fn reserve(&mut self, index: u16) {
         self.0 |= 1u64.checked_shl(index.into()).unwrap_or(0);
+    }
+
+    // Excel paints automatic series with the entries from 24 and draws their
+    // lines with the entries from 32. Both continue at entry 8 after the last.
+    fn automatic(&mut self, series: u16) {
+        for first in [16, 24] {
+            self.reserve(8 + (first + series % 56) % 56);
+        }
     }
 
     fn number_format(&mut self, code: &str) {
@@ -140,11 +151,33 @@ impl Used {
                     }
                 }
             },
-            // The palette-index form of OfficeArtCOLORREF carries the
-            // index in its low word and fPaletteIndex in the high byte.
-            stream::MSO_DRAWING | stream::MSO_DRAWING_GROUP | stream::OBJ | 0x1066 => {
+            CHART => {
+                (self.1, self.2) = (0, 0);
+                // Automatic plot areas and their borders.
+                self.reserve(22);
+                self.reserve(23);
+            },
+            SERIES if data.len() >= 8 => {
+                self.automatic(self.1);
+                self.1 = self.1.saturating_add(1);
+                self.2 = self.2.max(u16_at(data, 6));
+            },
+            DATA_FORMAT if data.len() >= 6 => self.automatic(u16_at(data, 4)),
+            // The points of a chart group can have a color each.
+            CHART_FORMAT if data.get(16).is_some_and(|flags| flags & 1 != 0) => {
+                for point in 0..self.2.min(56) {
+                    self.automatic(point);
+                }
+            },
+            // OfficeArtCOLORREF carries the index in its low byte. Excel marks
+            // it with fPaletteIndex or, in its own files, with fSchemeIndex.
+            stream::MSO_DRAWING
+            | stream::MSO_DRAWING_GROUP
+            | stream::CONTINUE
+            | stream::OBJ
+            | 0x1066 => {
                 for color in data.windows(4) {
-                    if color[1..] == [0, 0, 1] {
+                    if matches!(color[1..], [0, 0, 1 | 8]) {
                         self.reserve(color[0].into());
                     }
                 }
