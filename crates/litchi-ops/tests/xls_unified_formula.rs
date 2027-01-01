@@ -632,7 +632,10 @@ fn formula_names_bind_by_scope_and_are_declared_before_replay() {
             );
         }
         let error = owner
-            .set("/Data/B1", props! {Key::wire("FoRmUlA")=>"Missing!UnboundName+1"})
+            .set(
+                "/Data/B1",
+                props! {Key::wire("FoRmUlA")=>"Missing!UnboundName+1"},
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         assert_eq!(error.property_wire(), Some("FoRmUlA"));
