@@ -9,6 +9,8 @@ use quick_xml::{Reader, events::Event};
 use std::fmt::Write as _;
 
 mod hidden;
+mod run;
+pub(super) use run::sync;
 const FRAME: &str = "drs/e2oDoc.xml";
 
 fn invalid() -> Error {
@@ -449,7 +451,7 @@ pub(in crate::slide_order) fn rewrite_text(
         .next()
         .transpose()?
         .ok_or_else(invalid)?;
-    replace_header(bytes, group, &|_| {
+    replace_header(bytes, group, None, &|_| {
         patch(header, None, &|xml| {
             let tr = *parts(xml, "a:tr")?.get(row.get())?;
             let cell = *parts(tr, "a:tc")?.get(column.get())?;
@@ -472,7 +474,7 @@ pub(in crate::slide_order) fn rewrite_text(
 // PowerPoint scales the margins when the alternate frame still has the
 // old extent. Only a hidden boundary requires keeping the alternate frame.
 pub(crate) fn resize(bytes: &[u8], table: &TableShape, after: crate::Anchor) -> Result<Vec<u8>> {
-    replace_header(bytes, table.id(), &|header| {
+    replace_header(bytes, table.id(), None, &|header| {
         resize_header(header, table, after)
     })
 }
@@ -547,12 +549,16 @@ pub(in crate::slide_order) fn resize_header(
 fn replace_header(
     bytes: &[u8],
     group: u32,
+    site: Option<&super::Site<'_>>,
     change: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
     let drawing = unique(bytes, &[super::DRAWING])?;
     let dg = unique(drawing, &[super::DG])?;
     let parent = unique(dg, &[super::GROUP])?;
-    let target = super::selected_table(parent, group)?;
+    let target = match site {
+        Some(s) => s.select(parent)?,
+        None => super::selected_table(parent, group)?,
+    };
     let old = wire::children(target)?
         .next()
         .transpose()?
@@ -562,7 +568,12 @@ fn replace_header(
     let mut out = bytes[..at].to_vec();
     out.extend(new);
     out.extend_from_slice(&target[wire::HEADER_LEN + old.len()..]);
-    super::finish_group(&mut out, [bytes, drawing, dg, parent, target])?;
+    let owners = [bytes, drawing, dg, parent, target];
+    if let Some(site) = site {
+        site.finish(&mut out, owners)?;
+    } else {
+        super::finish_group(&mut out, owners)?;
+    }
     Ok(out)
 }
 

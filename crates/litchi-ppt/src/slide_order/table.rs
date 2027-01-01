@@ -14,6 +14,8 @@ pub(super) use group::is_size;
 mod join;
 pub(crate) mod metro;
 mod reset;
+mod run;
+pub use run::TableRun;
 mod rewrite;
 use rewrite::rewrite;
 
