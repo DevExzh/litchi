@@ -197,3 +197,19 @@ fn chart_reads_and_read_only_warnings_observe_the_batch_revision() {
         assert!(restored.to_bytes().unwrap() == EXCEL);
     }
 }
+
+#[test]
+fn charts_of_workbooks_with_only_the_very_hidden_flag_are_read() {
+    let mut source = EXCEL.to_vec();
+    let windows: Vec<usize> = source
+        .windows(4)
+        .enumerate()
+        .filter_map(|(at, w)| (w == [0x3d, 0, 18, 0]).then_some(at + 12))
+        .collect();
+    assert!(!windows.is_empty());
+    for at in windows {
+        source[at] = source[at] & !1 | 4;
+    }
+    let file = open_bytes(source).unwrap();
+    assert_eq!(property(&file, CHART, "chartType"), "doughnut");
+}
