@@ -614,8 +614,10 @@ keeping its paragraph, remove the picture directly, for example with
 `litchi remove draft.docx '/body/p[3]/picture[1]'`.
 
 While a deletion is pending, the package keeps its pictures and notes so
-you can reject it. Accepting the deletion removes pictures and notes that
-lose their last reference. Converting a DOCX to binary DOC keeps pending
+you can reject it. Accepting the deletion removes VML shapes and releases
+pictures, embedded objects and notes that lose their last reference.
+A bookmark that crosses the deletion still marks the surviving text.
+Converting a DOCX to binary DOC keeps pending
 deletions of text in the body and its tables as tracked deletions. Deleted
 table rows, pictures and notes, and deleted text in headers, footers, notes
 and comments, are left out with a warning. Review pending table edits before

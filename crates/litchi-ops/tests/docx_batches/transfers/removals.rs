@@ -76,3 +76,73 @@ fn a_comment_survives_until_its_reference_is_deleted() {
         }
     }
 }
+
+#[test]
+fn accepting_a_deletion_shortens_crossing_bookmarks_and_drops_enclosed_ones() {
+    let xml = XML.replace("<w:body><w:p>", r#"<w:body><w:p>
+        <w:bookmarkStart w:id="3" w:name="Left"/>
+        <w:r><w:t>left</w:t></w:r>
+        <w:del w:id="9" w:author="Ada" xmlns:b="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <b:bookmarkEnd b:id="3"/><b:bookmarkStart b:id="5" b:name="Gone"/>
+          <w:r><w:delText>old</w:delText></w:r>
+          <w:r><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" id="Box"/></w:pict></w:r>
+          <b:bookmarkStart b:id="4" b:name="Right"/><b:bookmarkEnd b:id="5"/>
+        </w:del>"#).replace("tail</w:t></w:r>",r#"tail</w:t></w:r><w:bookmarkEnd w:id="4"/>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    for path in ["/revision", "/revision[1]"] {
+        let edited = check(
+            &file,
+            &format!(r#"[{{"command":"set","path":"{path}","props":{{"action":"accept"}}}}]"#),
+        );
+        let xml = main_document_xml(&edited);
+        for lost in ["w:del", "w:pict", "Gone", "old"] {
+            assert!(!xml.contains(lost), "{xml}");
+        }
+        assert!(xml.contains("xmlns:b="));
+        assert!(xml.find("b:bookmarkEnd").unwrap() < xml.find("b:bookmarkStart").unwrap());
+        assert!(xml.find("Right").unwrap() < xml.find("FIRST_PRIVATE").unwrap());
+        assert_eq!(edited.query("bookmark").unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn accepting_an_embedded_equation_deletion_keeps_only_shared_parts() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../../../test-data/libreoffice-core/sw/qa/core/data/ooxml/pass/fdo78906.docx"
+        )
+        .as_slice(),
+    )
+    .unwrap();
+    let xml = main_document_xml(&file);
+    let start = xml[..xml.find("<w:object").unwrap()]
+        .rfind("<w:r ")
+        .unwrap();
+    let end = xml[start..].find("</w:r>").unwrap() + start + 6;
+    let object = &xml[start..end];
+    for shared in [false, true] {
+        let other = if shared { object } else { "" };
+        let source = with_xml(
+            &file,
+            xml.replace(
+                object,
+                &format!(r#"<w:del w:id="12" w:author="Ada">{object}</w:del>{other}"#),
+            ),
+            SourceMode::Auto,
+        );
+        let edited = check(
+            &source,
+            r#"[{"command":"set","path":"/revision","props":{"action":"accept"}}]"#,
+        );
+        let result = parts(&edited);
+        for name in ["word/media/image1.wmf", "word/embeddings/oleObject1.bin"] {
+            assert_eq!(result.contains_key(name), shared);
+            if shared {
+                assert_eq!(result[name], parts(&file)[name]);
+            }
+        }
+        let doc = main_document_xml(&edited);
+        assert_eq!(doc.matches("<w:object").count(), usize::from(shared));
+        assert!(!doc.contains("<w:del "));
+    }
+}
