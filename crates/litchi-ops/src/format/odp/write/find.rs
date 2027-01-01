@@ -3,10 +3,9 @@
 //!
 //! The leaf scene lists every story: a drawing object's text (group members
 //! included), each table cell's text and each notes page's objects. A
-//! paragraph's runs are one group; a hyperlink is a group of its own and a
-//! field a boundary that is not searched. The edit surface and writer
-//! index the same segments of character data and ODF controls. Matches
-//! keep the style of their first character, even in split hyperlinks.
+//! paragraph-wide match crossing an inline object uses its displayed range.
+//! Searches within link labels and template merges retain the existing
+//! groups of linked pieces. Both paths use the scanner's source positions.
 //!
 //! Scope: the presentation searches every slide and notes page (OfficeCLI's
 //! root fan-out); a slide its objects; an object, table, row, cell,

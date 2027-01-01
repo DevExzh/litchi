@@ -206,3 +206,20 @@ fn independent_object_edits_share_one_commit() {
         }
     }
 }
+
+#[test]
+fn an_exact_find_covers_one_link_while_a_partial_label_stays_linked() {
+    let body = format!("<text:p>Go {LINK} now</text:p>");
+    for f in presentations("lr-tb", &body) {
+        for (find, expected, removed) in [("Site", "Go X now", true), ("it", "Go SXe now", false)] {
+            let cmd = item(P, Props::from_wire([("find", find), ("replace", "X")]));
+            let commit = f.apply(&cmd).unwrap();
+            assert_eq!(text(commit.file(), P), expected);
+            assert_eq!(commit.value().warnings.len(), usize::from(removed));
+            assert_eq!(
+                markup(commit.file()).contains("https://example.org"),
+                !removed
+            );
+        }
+    }
+}

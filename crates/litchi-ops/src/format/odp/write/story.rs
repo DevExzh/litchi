@@ -148,7 +148,13 @@ pub(super) fn copy(
     };
     // Style and text overrides apply to the copy, including when it
     // precedes the source. A no-op override still leaves the insertion.
-    if !plan.removals.is_empty() {
+    if !plan.removals.is_empty()
+        && from.paragraph.is_none()
+        && source
+            .scene()
+            .story(&from.story)
+            .is_some_and(|s| s.paragraphs()[from.index].has_inline_objects())
+    {
         let key = node
             .props()
             .iter()
@@ -159,7 +165,6 @@ pub(super) fn copy(
             "Copy the paragraph first, then replace the inline object on the copy.",
         ));
     }
-    let staged = !plan.cell_text.is_empty();
     plan.cell_text.append(&mut plan.changes);
     for change in &mut plan.cell_text {
         let (story, p, r) = match change {
@@ -201,15 +206,22 @@ pub(super) fn copy(
         }
     }
     let copy = Change::TransferText { from, to, action };
-    let commit = if staged {
-        // Inserting the copy, replacing its text and styling the resulting
-        // runs must resolve against successive versions of the same edit.
-        plan.cell_text.insert(0, copy);
-        super::commit_scene(file, &[], &plan.cell_text, limits)?
-    } else {
-        super::commit_scene(file, &[copy], &plan.cell_text, limits)?
-    };
+    let commit = super::commit_scene(file, &[copy], &plan.cell_text, limits)?;
     let mut steps = parent.steps().to_vec();
     steps.push(crate::node::PathStep::at(kind.name(), Position::new(index)));
     Ok((commit, super::owned_path(&steps)))
+}
+
+// A copy with overrides has three successive layouts in the same edit.
+// Apply the new text to the copy before resolving its remaining runs.
+pub(super) fn before_format(change: &Change, first: &[Change]) -> bool {
+    matches!(
+        change,
+        Change::InsertParagraph { .. }
+            | Change::InsertParagraphBefore { .. }
+            | Change::SetStoryText { .. }
+            | Change::SetParagraphText { .. }
+            | Change::ReplaceInline { .. }
+    ) || matches!(first, [Change::TransferText { .. }])
+        && matches!(change, Change::SetRunText { .. })
 }

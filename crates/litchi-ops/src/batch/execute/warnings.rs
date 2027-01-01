@@ -113,8 +113,10 @@ pub(super) fn apply_item(
         result
     };
     #[cfg(feature = "odp")]
-    if matches!(verb, Verb::Set | Verb::Remove | Verb::Move | Verb::Swap)
-        && result.changed
+    if matches!(
+        verb,
+        Verb::Set | Verb::Add | Verb::Remove | Verb::Move | Verb::Swap
+    ) && result.changed
         && !edit.odp_repairs().is_empty()
     {
         let mut warnings = result.warnings.into_vec();

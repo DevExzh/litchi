@@ -138,20 +138,23 @@ impl Paragraph {
         if o.display.start >= range.end {
             return false;
         }
-        if o.kind == InlineKind::Link {
-            if o.display.start > range.start {
-                return true;
-            }
-            if range.end <= o.display.end {
+        if o.kind == InlineKind::Link && o.display.start <= range.start {
+            if range.end <= o.display.end && range != &o.display {
                 return false;
             }
-            // Adjacent pieces of the same Impress link are grouped by URL.
-            if let Some(next) = self.objects.get(i + 1)
-                && next.kind == InlineKind::Link
-                && next.display.start < range.end
-                && self.text[o.display.end..next.display.start]
-                    .trim()
-                    .is_empty()
+            // A label may consist of adjacent anchors around an explicit
+            // space. The link writer groups those pieces by their targets.
+            let adjacent = |left: &Inline, right: &Inline| {
+                left.kind == InlineKind::Link
+                    && right.kind == InlineKind::Link
+                    && self
+                        .text
+                        .get(left.display.end..right.display.start)
+                        .is_some_and(|gap| gap.trim().is_empty())
+            };
+            if self.objects.get(i + 1).is_some_and(|next| {
+                adjacent(o, next) && (range == &o.display || range.end <= next.display.end)
+            }) || range == &o.display && i > 0 && adjacent(&self.objects[i - 1], o)
             {
                 return false;
             }

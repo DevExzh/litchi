@@ -599,16 +599,7 @@ pub(super) fn admit(
                             ));
                         }
                         if kind==Kind::Run && let Some(node)=target && node.text_member()?.as_deref()!=Some(text){
-                            if let super::Item::Run(owner,p,r)=node.item()
-                                && let Some(para)=node.scene().story(owner).and_then(|s|s.paragraphs().get(*p))
-                                && para.runs()[*r].kind()==litchi_odp::scene::RunKind::Field
-                            {
-                                if !para.computed_field(*r) {
-                                    return Err(Error::new(Code::UnsupportedProperty,"This inline element is not a recognized field. Edit the surrounding runs."));
-                                }
-                            } else {
-                                check_inline(node,key)?;
-                            }
+                            check_inline(node,key)?;
                         }
                         values.text = Some(text.to_owned());
                     },
@@ -932,16 +923,22 @@ fn clears_timer(value: &PropValue<'_>) -> bool {
 }
 
 fn check_inline(node: &Node<'_>, key: &str) -> Result<()> {
+    use litchi_odp::scene::RunKind;
     if let super::Item::Run(at, p, r) = node.item()
-        && let Some(item) = node
-            .scene()
-            .story(at)
-            .and_then(|s| s.paragraphs().get(*p))
-            .and_then(|p| p.runs().get(*r))
-        && (item.kind() == litchi_odp::scene::RunKind::Link || key.eq_ignore_ascii_case("text"))
-        && !item.accepts_link_edit()
+        && let Some(para) = node.scene().story(at).and_then(|s| s.paragraphs().get(*p))
+        && let Some(item) = para.runs().get(*r)
     {
-        return Err(super::protected_link(key));
+        let text = key.eq_ignore_ascii_case("text");
+        if text && item.kind() == RunKind::Field {
+            if !para.computed_field(*r) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "This inline element is not a recognized field. Edit the surrounding runs.",
+                ));
+            }
+        } else if (item.kind() == RunKind::Link || text) && !item.accepts_link_edit() {
+            return Err(super::protected_link(key));
+        }
     }
     Ok(())
 }

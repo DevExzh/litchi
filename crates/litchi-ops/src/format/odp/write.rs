@@ -519,24 +519,9 @@ fn commit_reporting(
             Change::SetTextProperties { .. } | Change::FormatInline { .. }
         )
     });
-    let copying = matches!(changes.first(), Some(Change::TransferText { .. }));
     for group in changes.split_inclusive(|c| {
         matches!(c, Change::Reorder { .. } | Change::ReorderLists(_))
-            || copying
-                && matches!(
-                    c,
-                    Change::TransferText { .. }
-                        | Change::SetRunText { .. }
-                        | Change::ReplaceInline { .. }
-                )
-            || formatting
-                && matches!(
-                    c,
-                    Change::InsertParagraph { .. }
-                        | Change::InsertParagraphBefore { .. }
-                        | Change::SetStoryText { .. }
-                        | Change::SetParagraphText { .. }
-                )
+            || formatting && story::before_format(c, cell_text)
     }) {
         edit.splice_scene_with_notices(group, unchanged, &mut notices, &policy)
             .map_err(leaf_error)?;
