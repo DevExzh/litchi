@@ -403,6 +403,18 @@ fn parse_params(walker: &mut RecordWalker<'_, '_>, connection: &mut Connection) 
     }
 }
 
+/// A query table names its connection by ID and its destination by a
+/// worksheet-local name. Leave the walker at the optional refresh records.
+pub(crate) fn query_binding(walker: &mut RecordWalker<'_, '_>) -> Result<(u32, String)> {
+    let begin = walker.required_begin(crate::raw::Kind::new(0x01bf)?, "BrtBeginQsi")?;
+    let mut qsi = Cursor::new(begin.payload(), "BrtBeginQsi", walker.limits());
+    qsi.skip(6)?;
+    let id = qsi.read_u32()?;
+    let name = qsi.read_wide_string()?;
+    qsi.finish()?;
+    Ok((id, name))
+}
+
 impl Parameter {
     /// A cell parameter ends with one absolute PtgRef3d or, after Excel
     /// deletes the input, PtgRefErr3d with the old address still present.

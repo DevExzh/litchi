@@ -5,7 +5,6 @@ use super::{Result, Shift, blocked, kind, put};
 use crate::formula::{Token, ptg_types};
 use crate::package::connections::{ParameterType, parse_param};
 use crate::package::walker::RecordWalker;
-use crate::raw::{Cursor, Kind};
 use litchi_sheet::names::NameScope;
 
 impl Shift<'_> {
@@ -15,11 +14,7 @@ impl Shift<'_> {
             return Ok(None);
         }
         let mut walker = RecordWalker::new(data, self.limits);
-        let begin = walker.required_begin(Kind::new(0x01bf)?, "BrtBeginQsi")?;
-        let mut qsi = Cursor::new(begin.payload(), "BrtBeginQsi", self.limits);
-        qsi.skip(10)?;
-        let name = qsi.read_wide_string()?;
-        qsi.finish()?;
+        let (_, name) = crate::package::connections::query_binding(&mut walker)?;
         let end = walker.required("BrtEndQsi")?;
         if end.kind().get() != 0x01c0 || !end.is_empty() || walker.next()?.is_some() {
             return Ok(None);
