@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODP and FODP text edits preserve inline objects outside the replacement and report removals. Dumps of slides with many text boxes replay in groups.
 - In DOCX, swap tables with comments or note references and track paragraph and table transfers between stories. Replacing story text releases unused pictures, and mixed note queries skip unrelated blocks.
 - In Numbers, move or swap rows and columns and edit large tables. New Pages and Keynote tables accept text and numbers beyond row 256.
 - In PPTX, remove unused slide masters and layouts, move table rows and columns without breaking merges, and split a merged range from any of its cells.

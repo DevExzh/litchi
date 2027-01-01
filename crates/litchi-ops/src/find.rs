@@ -226,7 +226,16 @@ impl<'a> Spec<'a> {
     /// `unsupported_capability` for a regular expression, `limit_exceeded`
     /// for an over-long text, and `missing_property` (`replace`) when the
     /// call neither replaces nor formats.
+    #[cfg(test)]
     pub(crate) fn admit(props: &Props<'a>) -> Result<Self> {
+        Self::admit_for(props, None)
+    }
+
+    pub(crate) fn admit_for(
+        props: &Props<'a>,
+        format: Option<litchi_core::FileFormat>,
+    ) -> Result<Self> {
+        let odp = format == Some(litchi_core::FileFormat::Odp);
         let mut pattern = None;
         let mut replacement = None;
         let mut match_case = None;
@@ -236,10 +245,10 @@ impl<'a> Spec<'a> {
         for (key, value) in props.iter() {
             let name = key.as_str();
             let slot = if name.eq_ignore_ascii_case(FIND) {
-                admit_text(&mut pattern, FIND, value)?;
+                admit_text(&mut pattern, FIND, value, odp)?;
                 continue;
             } else if name.eq_ignore_ascii_case(REPLACE) {
-                admit_text(&mut replacement, REPLACE, value)?;
+                admit_text(&mut replacement, REPLACE, value, odp)?;
                 continue;
             } else if name.eq_ignore_ascii_case(MATCH_CASE) {
                 (&mut match_case, MATCH_CASE)
@@ -346,7 +355,7 @@ pub(crate) fn set(
     target: crate::TargetArg<'_>,
     props: &Props<'_>,
 ) -> Result<crate::File> {
-    let spec = Spec::admit(props)?;
+    let spec = Spec::admit_for(props, file.format())?;
     let limits = crate::transaction::SemanticLimits::default();
     let _ = (&target, &limits);
     match file {
@@ -424,6 +433,7 @@ fn admit_text<'a>(
     slot: &mut Option<Cow<'a, str>>,
     name: &'static str,
     value: &PropValue<'a>,
+    odp: bool,
 ) -> Result<()> {
     if slot.is_some() {
         return Err(repeated(name));
@@ -444,7 +454,10 @@ fn admit_text<'a>(
         )
         .with_property_wire(name));
     }
-    if text.chars().any(char::is_control) {
+    if text
+        .chars()
+        .any(|ch| ch.is_control() && !(odp && matches!(ch, '\t' | '\n')))
+    {
         return Err(Error::new(
             Code::InvalidValue,
             "find and replace text cannot hold tabs, line breaks or other control characters",

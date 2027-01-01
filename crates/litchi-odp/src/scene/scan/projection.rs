@@ -13,6 +13,20 @@ pub(in crate::scene) struct Piece {
     pub(super) edges: (bool, bool),
 }
 
+impl Piece {
+    /// Whether this piece has white space that folds into the text
+    /// ending at `end`. A literal space shares the place of the visible
+    /// one, which an earlier piece owns.
+    pub(in crate::scene) fn folds_into(&self, end: usize, paragraph: &str) -> bool {
+        let start = self.display.start;
+        if self.literal {
+            self.display.is_empty() && (start + 1 == end || start == 0 && end == 0)
+        } else {
+            self.edges.0 && start == end && !paragraph[self.display.clone()].starts_with(' ')
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Index {
     pub(super) pieces: Vec<Piece>,

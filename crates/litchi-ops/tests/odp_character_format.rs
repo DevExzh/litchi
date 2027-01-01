@@ -324,12 +324,16 @@ fn links_fields_and_common_styles() {
             .as_deref(),
         Some("1")
     );
-    // The field still refuses a text set, inside its formatting span.
-    let error = changed
+    // Typing over a field inside a formatting span leaves the span in place.
+    let literal = changed
         .set(field, props! { litchi_ops::Key::wire("text") => "2" })
-        .map(drop)
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
+        .unwrap();
+    assert_eq!(prop(&literal, field, "color").as_deref(), Some("#C00000"));
+    assert!(
+        !String::from_utf8(literal.to_bytes().unwrap())
+            .unwrap()
+            .contains("text:page-number")
+    );
 }
 
 #[test]
@@ -952,6 +956,9 @@ fn independent_replacements_keep_new_text_and_overrides_in_one_batch() {
         file.to_bytes().unwrap()
     );
 }
+
+#[path = "odp_character_format/inline.rs"]
+mod inline;
 
 #[path = "odp_character_format/batches.rs"]
 mod batches;

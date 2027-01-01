@@ -730,8 +730,24 @@ command removes its effects from the old slide and reports the change.
 When you set a shape’s `text`, separate paragraphs with newlines. In a
 list, each line keeps the corresponding paragraph’s level and bullet or
 numbering style. Extra lines use the last paragraph’s level and continue
-its numbering. To keep a field, link or embedded object, set the text
-of the runs around it.
+its numbering. An existing manual line break stays within its paragraph
+when the line count stays the same.
+
+Setting paragraph or shape text preserves fields, links, tabs, line breaks
+and notes outside the changed text. A search can span a field or link.
+For example, on a slide showing “Page 1” with an automatic page number,
+the first command keeps the number automatic. The second replaces it
+with ordinary text and reports the removed field.
+
+```sh
+litchi set deck.odp '/slide[1]/shape[1]/paragraph[1]' --find Page --replace Slide
+litchi set deck.odp '/slide[1]/shape[1]/paragraph[1]' --find 'Slide 1' --replace Introduction
+```
+
+Setting the text of a page number or date run also replaces the field
+with ordinary text. To change a hyperlink's label and keep its destination,
+set the link run's text. Edit the surrounding runs separately when a text
+box contains an embedded drawing or an unrecognized element.
 
 Setting `bold`, `italic` or `color` on a shape, paragraph or run applies
 to nested spans too. Other formatting stays with each span. In an empty

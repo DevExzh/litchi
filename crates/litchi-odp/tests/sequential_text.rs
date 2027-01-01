@@ -58,6 +58,22 @@ fn write_owned(presentation: &Presentation, options: TextOutputOptions<'_>) -> (
 }
 
 #[test]
+fn an_inline_note_has_its_own_paragraphs() {
+    let bytes = package(concat!(
+        "<draw:page><draw:frame><draw:text-box><text:p>Before",
+        r#"<text:note text:id="n" text:note-class="footnote"><text:note-citation>1</text:note-citation>"#,
+        "<text:note-body><text:p>Note &amp; <![CDATA[more]]></text:p></text:note-body></text:note>",
+        " after</text:p></draw:text-box></draw:frame></draw:page>",
+    ));
+    let deck = Package::from_bytes(&bytes).unwrap().presentation().unwrap();
+    assert_eq!(deck.slides().unwrap()[0].all_text(), "Before after");
+    assert_eq!(
+        write_owned(&deck, TextOutputOptions::default()).0,
+        b"Before after"
+    );
+}
+
+#[test]
 fn semantic_slide_text_matches_all_text_and_preserves_empty_slide_objects() {
     let presentation = Package::from_bytes(&representative_package())
         .unwrap()
