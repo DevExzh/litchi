@@ -22,6 +22,7 @@ pub struct Picture {
     pub(super) width_twips: u32,
     /// Display height in twips.
     pub(super) height_twips: u32,
+    pub(super) crop: Option<[i32; 4]>,
 }
 
 impl Picture {
@@ -95,6 +96,7 @@ impl Picture {
             kind,
             width_twips: 0,
             height_twips: 0,
+            crop: None,
         };
         picture.with_dimensions_twips(width_twips, height_twips)
     }
@@ -118,6 +120,26 @@ impl Picture {
         self.width_twips = width_twips;
         self.height_twips = height_twips;
         Ok(self)
+    }
+
+    /// Set the source crop in signed 16.16 fractions, left, top, right,
+    /// bottom. Display dimensions describe the area after cropping.
+    /// Use zero edges on an uncropped copy sharing a cropped metafile
+    /// so all copies have the same original dimensions.
+    #[must_use]
+    pub fn with_crop(mut self, crop: [i32; 4]) -> Self {
+        self.crop = Some(crop);
+        self
+    }
+
+    /// Read the native size of a metafile with physical bounds, in twips.
+    #[must_use]
+    pub fn metafile_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+        let kind = sniff_kind(data).ok()?;
+        if !kind.is_meta() {
+            return None;
+        }
+        intrinsic_dimensions_twips(kind, data)
     }
 
     /// Raw image bytes.

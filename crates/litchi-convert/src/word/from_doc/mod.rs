@@ -30,8 +30,8 @@ use crate::word::model::{
 pub(super) fn read(
     package: &litchi_doc::Package,
     recorder: &mut Recorder<'_>,
-    resources: Option<&mut litchi_docx::compose::CompositionResources>,
-) -> Result<(Document, Option<String>)> {
+    watermarks: bool,
+) -> Result<(super::model::Composition, Option<String>)> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
     // An unreadable property-set stream costs only the properties it
@@ -54,19 +54,16 @@ pub(super) fn read(
     reader.read_styles()?;
     reader.read_notes_and_comments()?;
     reader.read_body()?;
-    if resources.is_some() && !document.header_shape_positions().is_empty() {
+    if watermarks && !document.header_shape_positions().is_empty() {
         reader.watermarks = watermark::Headers::read(&document, reader.recorder)?;
     }
     reader.read_sections()?;
-    if let (Some(target), Some(headers)) = (resources, reader.watermarks.take()) {
-        *target = headers.output;
-    }
     reader.read_settings();
     if let Some(vba) = vba_payload(package)? {
         reader.model.vba_project = Some(vba);
     }
     reader.report_unsupported(package)?;
-    Ok((reader.model, reader.main_source_text))
+    Ok(((reader.model, reader.resources), reader.main_source_text))
 }
 
 /// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
@@ -245,6 +242,7 @@ struct Reader<'d, 'r, 'o> {
     document: &'d litchi_doc::Document,
     recorder: &'r mut Recorder<'o>,
     model: Document,
+    resources: super::model::CompositionResources,
     /// Complete source text when reading a table already decoded all main-story paragraphs.
     main_source_text: Option<String>,
     fonts: HashMap<u16, Option<String>>,
@@ -295,6 +293,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             document,
             recorder,
             model: Document::default(),
+            resources: Default::default(),
             main_source_text: None,
             fonts: HashMap::new(),
             styles: HashMap::new(),

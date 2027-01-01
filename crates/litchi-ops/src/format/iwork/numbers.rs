@@ -23,7 +23,7 @@
 //! | `add`/`remove` | `sheet` | `edit_sheet_lifecycle` (+ `edit_sheet_order` for a position) |
 //! | `add`/`remove` | `table` | `edit_table_lifecycle` (+ `edit_table_order` for a position) |
 //! | `set` | `row` height or `col` width | `with_table_dimension_sizes` |
-//! | `add`/`remove` | `row`/`col` of a table | `edit_table_topology` |
+//! | `add`/`remove`/`move`/`swap` | `row`/`col` of a table | `edit_table_topology` |
 //! | `swap` | two `sheet`s | two `edit_sheet_order` moves |
 //! | `swap` | two `table`s of one sheet | two `edit_table_order` moves |
 //! | `swap` | two `table`s of two sheets | two `edit_table_relocation`s, then two `edit_table_order` moves (two tables of one name pass through a temporary `edit_names` rename) |
@@ -36,6 +36,7 @@ use assignment::cached_formula_write;
 pub(crate) mod coalesce;
 mod commit;
 mod dimensions;
+mod reorder;
 mod typed;
 pub(crate) use commit::commit_cells;
 pub(crate) mod import;
@@ -181,7 +182,7 @@ static GAPS: [GapSpec; 1] = [GapSpec {
     reason: "formula text is parsed with local A1 references and the authorable function subset; references to other tables need source-bound table handles",
 }];
 
-static OPERATION_GAPS: [GapSpec; 5] = [
+static OPERATION_GAPS: [GapSpec; 3] = [
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
@@ -211,26 +212,6 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         code: Code::UnsupportedCapability,
         follow_up: "not supported yet",
         reason: "user-hidden rows and columns require updating the visibility state of each axis by its stable identifier",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "move",
-            element: "row",
-            context: "rows and columns",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "a row and column move in `table::topology`",
-        reason: "the leaf topology transaction inserts and removes rows and columns but does not reorder them; reordering must carry storage, headers, UIDs, borders, merges and every formula coordinate that reads the table",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "swap",
-            element: "row",
-            context: "rows and columns",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "a row and column move in `table::topology`",
-        reason: "a swap is two moves, and the leaf topology transaction does not reorder rows or columns; sheets and tables swap",
     },
 ];
 
@@ -331,7 +312,7 @@ pub(crate) static WRITES: super::Writes = super::Writes {
     settable: &["cell", "sheet", "table", "chart", "row", "col"],
     addable: &["col", "mergeCell", "row", "sheet", "table"],
     removable: &["cell", "col", "mergeCell", "row", "sheet", "table"],
-    movable: &["sheet", "table"],
+    movable: &["sheet", "table", "row", "col"],
     gaps: &OPERATION_GAPS,
 };
 
@@ -2416,6 +2397,7 @@ pub(crate) fn move_to(
     let node = node_at::<Numbers>(file, path)?;
     let mut chain = Chain::new(package.clone());
     match node.item().type_name() {
+        "row" | "col" => reorder::apply(file, &mut chain, &node, reorder::Action::Move(placement))?,
         "sheet" => {
             if matches!(placement, crate::Placement::Into(..)) {
                 return Err(refusal(
@@ -2505,13 +2487,7 @@ pub(crate) fn move_to(
 
 // ---------------------------------------------------------------------- swap
 
-/// Exchange two sheets, or two tables (of one sheet or of two sheets).
-///
-/// The exchange equals two moves applied one at a time: the first element
-/// takes the second's place, then the second takes the first's. Every step
-/// is one leaf transaction on the previous step's package, so the swap
-/// publishes all of them or none. Rows and columns are refused: the leaf's
-/// topology transaction inserts and removes them but does not reorder them.
+/// Exchange rows or columns of a table, sheets, or tables.
 pub(crate) fn swap(
     file: &Iwork,
     package: &Package,
@@ -2519,12 +2495,6 @@ pub(crate) fn swap(
     right: &PathArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    if axis_target(file, left.path()).is_some() || axis_target(file, right.path()).is_some() {
-        return Err(refusal(
-            Code::UnsupportedCapability,
-            "Numbers rows and columns are inserted and removed, not reordered; the leaf topology transaction has no row or column move",
-        ));
-    }
     let left = node_at::<Numbers>(file, left)?;
     let right = node_at::<Numbers>(file, right)?;
     let (left_kind, right_kind) = (left.item().type_name(), right.item().type_name());
@@ -2532,6 +2502,9 @@ pub(crate) fn swap(
     let [right_sheet, right_table, _, _] = right.item().leaf().map(|value| value as usize);
     let mut chain = Chain::new(package.clone());
     match (left_kind, right_kind) {
+        ("row" | "col", _) => {
+            reorder::apply(file, &mut chain, &left, reorder::Action::Swap(&right))?
+        },
         ("sheet", "sheet") => {
             let (first, second) = (left_sheet.min(right_sheet), left_sheet.max(right_sheet));
             if first != second {

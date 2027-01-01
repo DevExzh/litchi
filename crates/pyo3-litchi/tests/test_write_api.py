@@ -1115,14 +1115,15 @@ class PatchTests(WriteAssertions):
         self.assertIsInstance(error, L.LitchiError)
 
     def test_a_numbers_swap_patch(self) -> None:
-        # A Numbers sheet swap, and its inverse.
         workbook = L.create(F.Numbers)
         workbook, _ = workbook.add("/", K.Sheet, {"name": "Second"})
         commit = workbook.edit(lambda tx: tx.swap("/sheet[1]", "/sheet[2]"))
         self.assertEqual(commit.file.get("/sheet[1]", 0)["format"]["name"], "Second")
         self.assertRoundTrip(workbook, commit)
-        with self.assertRaises(L.UnsupportedError):
-            workbook.swap("/sheet[1]/table[1]/row[1]", "/sheet[1]/table[1]/row[2]")
+        workbook = workbook.set("/sheet[1]/table[1]/B2", {"value": 5})
+        commit = workbook.edit(lambda tx: tx.swap("/sheet[1]/table[1]/row[1]", "/sheet[1]/table[1]/row[2]"))
+        self.assertEqual(commit.file.get("/sheet[1]/table[1]/B1", 0)["format"]["value"], 5)
+        self.assertRoundTrip(workbook, commit)
 
 
 # ---------------------------------------------------------------------------

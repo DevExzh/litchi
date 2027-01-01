@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     constants::{ODF_CHART, ODF_CHART_TEMPLATE, ODF_MANIFEST},
-    core::OwnedPackage,
-    namespace::{MANIFESTNS, XLINKNS, namespaced_attribute},
+    core::{AuthoredXmlFragment, OwnedPackage, XmlSourcePart, XmlSplicePublication},
+    namespace::{MANIFESTNS, XLINKNS, namespace_matches, namespaced_attribute},
     package::resolve_package_path,
 };
 use litchi_core::{Error, Result};
@@ -229,11 +229,15 @@ pub(super) fn drop_members(
         .map(String::as_str)
         .filter(|p| remove(p))
         .collect();
-    let raw = package.get_file(ODF_MANIFEST)?;
-    let mut out = Vec::with_capacity(raw.len());
-    let mut from = 0;
-    for entry in elements(&raw, &mut |reader, tag| {
-        Ok(tag.local_name().as_ref() == b"file-entry"
+    let part = XmlSourcePart::load(source, ODF_MANIFEST)?;
+    let raw = part.bytes();
+    let xml = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+    let offset = raw.len() - xml.len();
+    let mut publication = XmlSplicePublication::new(part.clone());
+    for entry in elements(xml, &mut |reader, tag| {
+        let (ns, local) = reader.resolver().resolve_element(tag.name());
+        Ok(local.as_ref() == b"file-entry"
+            && namespace_matches(&ns, MANIFESTNS, reader.decoder(), "ODF manifest")?
             && namespaced_attribute(
                 reader,
                 tag,
@@ -244,10 +248,10 @@ pub(super) fn drop_members(
             .as_deref()
             .is_some_and(remove))
     })? {
-        out.extend_from_slice(&raw[from..entry.start]);
-        from = entry.end;
+        let proof = part.checked_range(offset + entry.start..offset + entry.end, &xml[entry])?;
+        publication.replace(proof, AuthoredXmlFragment::deletion())?;
     }
-    out.extend_from_slice(&raw[from..]);
+    let (_, out, _) = publication.assemble()?;
     preserve(source, ODF_MANIFEST, out, false, Vec::new(), Some(&omitted))
         .ok_or_else(|| unpreserved(source, unpreservable))
 }

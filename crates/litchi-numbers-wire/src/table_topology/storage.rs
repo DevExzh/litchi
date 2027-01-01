@@ -8,10 +8,14 @@
 //! `table_delete` and `stroke_layers` storage phases.
 
 use super::wire::{
-    Field, bytes_field, fields, push_bytes_field, push_varint_field, rebuild, repeated_bytes,
-    repeated_varints, single_bytes, single_varint, varint, varint_field,
+    bytes_field, fields, push_bytes_field, push_varint_field, rebuild, repeated_bytes,
+    single_bytes, single_varint, varint, varint_field,
 };
 use super::{Error, Result, reserve};
+
+mod reorder;
+mod uid;
+pub use reorder::Reorder;
 
 /// Rows one native header bucket covers.
 pub const HEADER_BUCKET_ROWS: u64 = 65_536;
@@ -26,6 +30,8 @@ pub enum AxisEdit {
     Insert(u32),
     /// The row or column at `index` is removed.
     Remove(u32),
+    /// Move or exchange two physical positions.
+    Reorder(Reorder),
 }
 
 impl AxisEdit {
@@ -39,6 +45,7 @@ impl AxisEdit {
             Self::Remove(index) if value == index => None,
             Self::Remove(index) if value > index => Some(value - 1),
             Self::Remove(_) => Some(value),
+            Self::Reorder(order) => Some(order.apply(value)),
         })
     }
 }
@@ -112,7 +119,7 @@ pub fn tile_rows(tile: &[u8], key: u32, size: u32, edit: AxisEdit) -> Result<Opt
             Ok(None)
         })?;
     }
-    Ok(Some(output))
+    reorder::ordered(output, 5, edit).map(Some)
 }
 
 /// Splice one cell-offset table (`2` bytes per column) for a column edit.
@@ -134,6 +141,7 @@ fn splice_offsets(offsets: &[u8], columns: u32, edit: AxisEdit) -> Result<Option
         return Err(Error::Unsupported);
     }
     match edit {
+        AxisEdit::Reorder(_) => return Err(Error::Invalid),
         AxisEdit::Insert(index) => {
             let index = usize::try_from(index).map_err(|_error| Error::Invalid)?;
             if index >= entries {
@@ -292,6 +300,14 @@ fn remove_slot(
     if spare {
         cells.push(None);
     }
+    encode_slots(storage, cells, unit)
+}
+
+fn encode_slots(
+    storage: &[u8],
+    cells: Vec<Option<(usize, usize)>>,
+    unit: usize,
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut new_storage = Vec::new();
     reserve(&mut new_storage, storage.len())?;
     let mut new_offsets = Vec::new();
@@ -354,16 +370,30 @@ pub fn pre_bnc_remove_column(
 
 fn row_columns(row: &[u8], columns: u32, edit: AxisEdit) -> Result<Option<Vec<u8>>> {
     let columns_usize = usize::try_from(columns).map_err(|_error| Error::Invalid)?;
-    if let AxisEdit::Remove(index) = edit {
-        let column = usize::try_from(index).map_err(|_error| Error::Invalid)?;
+    if !matches!(edit, AxisEdit::Insert(_)) {
+        let column = match edit {
+            AxisEdit::Remove(index) => index as usize,
+            _ => 0,
+        };
         let wide = single_varint(row, 8)?.unwrap_or(0) != 0;
         let mut replacements: Vec<(u32, Vec<u8>)> = Vec::new();
         let mut removed_bnc = false;
         for (storage_field, offsets_field, unit) in [(6, 7, if wide { 4 } else { 1 }), (3, 4, 1)] {
-            let (Some(storage), Some(offsets)) = (
-                single_bytes(row, storage_field)?,
-                single_bytes(row, offsets_field)?,
-            ) else {
+            let storage = single_bytes(row, storage_field)?;
+            let offsets = single_bytes(row, offsets_field)?;
+            if let AxisEdit::Reorder(order) = edit {
+                if let Some((data, table)) = order.columns(
+                    storage.unwrap_or_default(),
+                    offsets.unwrap_or_default(),
+                    unit,
+                    columns_usize,
+                )? {
+                    replacements.push((storage_field, data));
+                    replacements.push((offsets_field, table));
+                }
+                continue;
+            }
+            let (Some(storage), Some(offsets)) = (storage, offsets) else {
                 continue;
             };
             if offsets.is_empty() {
@@ -394,18 +424,19 @@ fn row_columns(row: &[u8], columns: u32, edit: AxisEdit) -> Result<Option<Vec<u8
         }
         // A BNC row the host's column shift rebuilds (no spare slot, or a
         // cell after the removed column) states its offset width.
-        let rebuilt_by_shift = match single_bytes(row, 7)? {
-            Some(offsets) => {
-                let slots = offsets.len() / 2;
-                slots == columns_usize
-                    || offsets
-                        .chunks_exact(2)
-                        .skip(column + 1)
-                        .take(columns_usize.saturating_sub(column + 1))
-                        .any(|pair| pair != MISSING)
-            },
-            None => false,
-        };
+        let rebuilt_by_shift = matches!(edit, AxisEdit::Remove(_))
+            && match single_bytes(row, 7)? {
+                Some(offsets) => {
+                    let slots = offsets.len() / 2;
+                    slots == columns_usize
+                        || offsets
+                            .chunks_exact(2)
+                            .skip(column + 1)
+                            .take(columns_usize.saturating_sub(column + 1))
+                            .any(|pair| pair != MISSING)
+                },
+                None => false,
+            };
         let state_width = rebuilt_by_shift
             && replacements.iter().any(|(number, _)| *number == 7)
             && single_varint(row, 8)?.is_none();
@@ -568,7 +599,10 @@ pub fn header_bucket(
         })?;
         bytes_field(2, &header).map(Some)
     })?;
-    Ok(changed.then_some(output))
+    if !changed {
+        return Ok(None);
+    }
+    reorder::ordered(output, 2, edit).map(Some)
 }
 
 /// Whether a `TST.HeaderStorageBucket.Header` holds only its index, a zero
@@ -634,19 +668,6 @@ struct UidAxis {
 }
 
 impl UidAxis {
-    fn read(payload: &[u8], first: u32) -> Result<Self> {
-        let mut sorted = Vec::new();
-        for record in repeated_bytes(payload, first)? {
-            reserve(&mut sorted, 1)?;
-            sorted.push(decode_uuid(record)?);
-        }
-        Ok(Self {
-            sorted,
-            index_for_uid: repeated_varints(payload, first + 1)?,
-            uid_for_index: repeated_varints(payload, first + 2)?,
-        })
-    }
-
     fn write(&self, output: &mut Vec<u8>, first: u32) -> Result<()> {
         for uuid in &self.sorted {
             encode_uuid(output, first, *uuid)?;
@@ -656,17 +677,6 @@ impl UidAxis {
         }
         for value in &self.uid_for_index {
             push_varint_field(output, first + 2, *value)?;
-        }
-        Ok(())
-    }
-
-    fn check(&self, length: u32) -> Result<()> {
-        let length = usize::try_from(length).map_err(|_error| Error::Invalid)?;
-        if self.sorted.len() != length
-            || self.index_for_uid.len() != length
-            || self.uid_for_index.len() != length
-        {
-            return Err(Error::Unsupported);
         }
         Ok(())
     }
@@ -685,6 +695,7 @@ impl UidAxis {
 
     fn apply(&mut self, edit: AxisEdit) -> Result<()> {
         match edit {
+            AxisEdit::Reorder(order) => order.uids(self)?,
             AxisEdit::Insert(index) => {
                 // A fresh identity above every existing one keeps the list
                 // sorted, as the host editor allocates it.
@@ -756,21 +767,14 @@ impl UidMap {
     /// Decode `payload`, refusing a map this module would not re-encode
     /// byte for byte or whose lengths disagree with the table.
     pub fn read(payload: &[u8], rows: u32, columns: u32) -> Result<Self> {
-        if fields(payload)?
-            .iter()
-            .any(|field: &Field<'_>| !(1..=6).contains(&field.number))
-        {
-            return Err(Error::Unsupported);
-        }
+        let mut rest = payload;
         let map = Self {
-            columns: UidAxis::read(payload, 1)?,
-            rows: UidAxis::read(payload, 4)?,
+            columns: uid::read(&mut rest, 1, columns)?,
+            rows: uid::read(&mut rest, 4, rows)?,
         };
-        if map.encode()? != payload {
+        if !rest.is_empty() || map.encode()? != payload {
             return Err(Error::Unsupported);
         }
-        map.columns.check(columns)?;
-        map.rows.check(rows)?;
         Ok(map)
     }
 
@@ -856,6 +860,7 @@ fn stroke_runs(layer: &[u8], length: u32, edit: AxisEdit) -> Result<Option<Vec<u
             })
         };
         let replacement = match edit {
+            AxisEdit::Reorder(order) => order.stroke(field.payload, start, end)?,
             AxisEdit::Insert(index) if index <= start => Some(bytes_field(
                 2,
                 &patch(field.payload, start + 1, run_length)?,
@@ -891,7 +896,10 @@ fn stroke_runs(layer: &[u8], length: u32, edit: AxisEdit) -> Result<Option<Vec<u
     if changed && runs == 0 {
         return Err(Error::Unsupported);
     }
-    Ok(changed.then_some(output))
+    if !changed {
+        return Ok(None);
+    }
+    reorder::ordered(output, 2, edit).map(Some)
 }
 
 /// The stroke-sidecar rewrite of one axis edit: the sidecar's new payload
@@ -921,6 +929,7 @@ pub fn strokes<'p>(
         return Err(Error::Unsupported);
     }
     let (rows_after, columns_after) = match (row_axis, edit) {
+        (_, AxisEdit::Reorder(_)) => (rows, columns),
         (true, AxisEdit::Insert(_)) => (rows + 1, columns),
         (true, AxisEdit::Remove(_)) => (rows - 1, columns),
         (false, AxisEdit::Insert(_)) => (rows, columns + 1),
@@ -969,71 +978,4 @@ pub fn strokes<'p>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{AxisEdit, remove_slot, splice_offsets, stroke_runs};
-    use crate::table_topology::wire::{bytes_field, push_varint_field};
-
-    #[test]
-    fn shift_moves_indices_at_or_after_the_edit() {
-        assert_eq!(AxisEdit::Insert(2).shift(1).unwrap(), Some(1));
-        assert_eq!(AxisEdit::Insert(2).shift(2).unwrap(), Some(3));
-        assert_eq!(AxisEdit::Remove(2).shift(2).unwrap(), None);
-        assert_eq!(AxisEdit::Remove(2).shift(3).unwrap(), Some(2));
-    }
-
-    #[test]
-    fn offsets_keep_capacity_and_refuse_a_stored_removed_cell() {
-        let offsets = [0, 0, 0xff, 0xff, 4, 0, 0xff, 0xff];
-        let inserted = splice_offsets(&offsets, 3, AxisEdit::Insert(1))
-            .unwrap()
-            .unwrap();
-        assert_eq!(inserted, [0, 0, 0xff, 0xff, 0xff, 0xff, 4, 0]);
-        let removed = splice_offsets(&offsets, 3, AxisEdit::Remove(1))
-            .unwrap()
-            .unwrap();
-        assert_eq!(removed, [0, 0, 4, 0, 0xff, 0xff, 0xff, 0xff]);
-        assert!(splice_offsets(&offsets, 3, AxisEdit::Remove(0)).is_err());
-        // A stored cell leaves with its bytes; the next cell moves up.
-        let storage = [1, 2, 3, 4, 9, 9];
-        let (storage, offsets) = remove_slot(&storage, &offsets, 1, 0, 3).unwrap();
-        assert_eq!(storage, [9, 9]);
-        assert_eq!(offsets, [0xff, 0xff, 0, 0, 0xff, 0xff, 0xff, 0xff]);
-        let exact = [0, 0, 4, 0];
-        let grown = splice_offsets(&exact, 2, AxisEdit::Insert(2));
-        assert_eq!(grown.unwrap(), None);
-        let grown = splice_offsets(&exact, 2, AxisEdit::Insert(0))
-            .unwrap()
-            .unwrap();
-        assert_eq!(grown, [0xff, 0xff, 0, 0, 4, 0]);
-    }
-
-    fn run(origin: u64, length: u64) -> Vec<u8> {
-        let mut payload = Vec::new();
-        push_varint_field(&mut payload, 1, origin).unwrap();
-        push_varint_field(&mut payload, 2, length).unwrap();
-        bytes_field(2, &payload).unwrap()
-    }
-
-    #[test]
-    fn perpendicular_runs_split_and_shorten() {
-        let mut layer = Vec::new();
-        push_varint_field(&mut layer, 1, 0).unwrap();
-        layer.extend(run(1, 3));
-        let split = stroke_runs(&layer, 5, AxisEdit::Insert(2))
-            .unwrap()
-            .unwrap();
-        let mut expected = Vec::new();
-        push_varint_field(&mut expected, 1, 0).unwrap();
-        expected.extend(run(1, 1));
-        expected.extend(run(3, 2));
-        assert_eq!(split, expected);
-        let shortened = stroke_runs(&layer, 5, AxisEdit::Remove(2))
-            .unwrap()
-            .unwrap();
-        let mut expected = Vec::new();
-        push_varint_field(&mut expected, 1, 0).unwrap();
-        expected.extend(run(1, 2));
-        assert_eq!(shortened, expected);
-        assert_eq!(stroke_runs(&layer, 5, AxisEdit::Insert(4)).unwrap(), None);
-    }
-}
+mod tests;

@@ -15,6 +15,62 @@ use litchi_core::{FileFormat, Position};
 use std::sync::Arc;
 
 impl Pptx {
+    // Admit the owner without promoting a source-backed presentation.  The
+    // native source transaction retains the positional source and returns its
+    // own exact-source proof.
+    pub(super) fn admit_structural_owner(&self) -> Result<()> {
+        if self.signature() == super::Signature::Signed {
+            return Err(super::signature::refusal(FileFormat::Pptx));
+        }
+        if !self.0.retain_source {
+            return Err(super::source_not_retained());
+        }
+        Ok(())
+    }
+
+    pub(super) fn commit_source_edit(
+        &self,
+        source: Editable,
+        edit: litchi_pptx::source::Edit,
+        operations: usize,
+    ) -> Result<Commit> {
+        let (target, patch) = edit.commit()?.into_parts();
+        let after = if patch.is_noop() {
+            self.clone()
+        } else {
+            self.adopt_source(target.clone())?
+        };
+        Ok(Commit::new(
+            after,
+            source,
+            Editable::Source(target),
+            Proof::Source(patch),
+            operations,
+        ))
+    }
+
+    pub(super) fn publish_opened(
+        &self,
+        source: Editable,
+        commit: litchi_pptx::opened::Commit,
+        operations: usize,
+    ) -> Commit {
+        let (target, patch) = commit.into_parts();
+        let target = Arc::new(target);
+        let after = if patch.is_noop() {
+            self.clone()
+        } else {
+            self.adopt_eager(Arc::clone(&target))
+        };
+        Commit::new(
+            after,
+            source,
+            Editable::Eager(target),
+            Proof::Eager(patch),
+            operations,
+        )
+    }
+
     #[cold]
     pub(super) fn layout_error(&self, cause: litchi_pptx::Error, key: &str) -> Error {
         let ambiguous = matches!(cause, litchi_pptx::Error::AmbiguousSlideLayoutName { .. });
@@ -643,4 +699,11 @@ pub(super) fn bound(kind: LimitKind, observed: usize, maximum: usize) -> Result<
 }
 pub(super) fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Pptx)
+}
+
+pub(super) fn structural_error(cause: litchi_pptx::Error) -> Error {
+    if let Some(refusal) = cause.refusal() {
+        return error(crate::error::refusal_code(refusal.kind()), refusal.reason());
+    }
+    super::write::native_error(cause)
 }

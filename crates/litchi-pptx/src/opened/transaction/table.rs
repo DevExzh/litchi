@@ -469,6 +469,26 @@ impl Edit {
         Ok(true)
     }
 
+    /// Move a row or column to a final zero-based position in the same table.
+    ///
+    /// # Errors
+    /// The positions must exist and the move must keep each merge intact.
+    #[doc(hidden)]
+    pub fn move_table_line(
+        &mut self,
+        slide: usize,
+        shape: Position,
+        axis: crate::table::Axis,
+        from: usize,
+        to: usize,
+    ) -> Result<bool> {
+        self.change_table_columns(
+            slide.into(),
+            shape.get().into(),
+            Change::Move { axis, from, to },
+        )
+    }
+
     fn change_table_columns(
         &mut self,
         slide: crate::slide::Selector<'_>,
@@ -527,7 +547,8 @@ impl Edit {
         let column_delta = |count: usize| match change {
             Change::Insert { .. } => count.checked_add(1),
             Change::Remove { .. } => count.checked_sub(1),
-            Change::Width { .. }
+            Change::Move { .. }
+            | Change::Width { .. }
             | Change::Widths(_)
             | Change::UniformRowHeight(_)
             | Change::Heights(_)
@@ -542,7 +563,8 @@ impl Edit {
             Change::RemoveRow { row } => {
                 expected_cells.remove(row);
             },
-            Change::Width { .. }
+            Change::Move { .. }
+            | Change::Width { .. }
             | Change::Widths(_)
             | Change::UniformRowHeight(_)
             | Change::Heights(_)

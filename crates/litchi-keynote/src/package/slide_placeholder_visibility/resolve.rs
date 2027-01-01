@@ -190,3 +190,26 @@ fn slide_name(source: &[u8], limits: WireLimits) -> Result<Option<&str>, Error> 
         .transpose()
         .map_err(|_error| Error::InvalidSource)
 }
+
+/// An animation step points at a build. Only the build addresses a drawable.
+/// Prove that each step belongs to a build checked by the visibility edit.
+pub(super) fn check_steps(
+    package: &Package,
+    slide: &WireView<'_>,
+    builds: &HashSet<u64>,
+    limits: WireLimits,
+    budget: &mut TransactionBudget,
+) -> Result<(), Error> {
+    for step in slide.fields().filter(|field| field.number() == 43) {
+        let id = strict_reference(step, limits)?;
+        let object = package.object(id).ok_or(Error::InvalidSource)?;
+        let (_, payload) = selected_message(object, 153)?;
+        budget.charge_work(payload.len())?;
+        budget.charge_reference()?;
+        let reference = nested_unique_field(payload, &[1], limits)?.ok_or(Error::InvalidSource)?;
+        if !builds.contains(&strict_reference(reference, limits)?) {
+            return Err(Error::InvalidSource);
+        }
+    }
+    Ok(())
+}

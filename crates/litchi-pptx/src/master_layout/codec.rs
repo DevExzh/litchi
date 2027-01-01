@@ -613,7 +613,7 @@ pub(super) fn root_start_end(xml: &[u8]) -> Result<usize> {
 }
 
 /// Remove the ID-list entry whose `r:id` matches `relationship_id`.
-pub(super) fn remove_id_list_entry(
+pub(crate) fn remove_id_list_entry(
     xml: &[u8],
     entry_local: &str,
     relationship_id: &str,
@@ -626,8 +626,10 @@ pub(super) fn remove_id_list_entry(
         let before = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("XML source position exceeds usize"))?;
-        match reader.read_event() {
-            Ok(Event::Empty(element)) => {
+        let event = reader.read_event()?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Empty(element) | Event::Start(element) => {
                 nodes += 1;
                 if nodes > MAX_SCAN_NODES {
                     return Err(invalid("part XML resource limit exceeded"));
@@ -635,59 +637,26 @@ pub(super) fn remove_id_list_entry(
                 if local_name(element.name().as_ref()) == entry_local.as_bytes()
                     && element_relationship_id(&element)?.as_deref() == Some(relationship_id)
                 {
+                    // An entry can own extension children. Remove the whole
+                    // element without reserializing its siblings.
+                    if !empty {
+                        reader.read_to_end(element.name())?;
+                    }
                     let span = ElementSpan {
                         start: before,
                         end: origin
                             .offset(reader.buffer_position())
                             .ok_or_else(|| invalid("XML source position exceeds usize"))?,
                         close_start: before,
-                        empty: true,
+                        empty,
                     };
                     return replace_span(xml, &span, b"");
                 }
             },
-            Ok(Event::Start(element)) => {
-                nodes += 1;
-                if nodes > MAX_SCAN_NODES {
-                    return Err(invalid("part XML resource limit exceeded"));
-                }
-                if local_name(element.name().as_ref()) == entry_local.as_bytes()
-                    && element_relationship_id(&element)?.as_deref() == Some(relationship_id)
-                {
-                    // Consume events up to the matching closing tag so entries
-                    // with extension children are removed whole.
-                    let mut depth = 1usize;
-                    loop {
-                        match reader.read_event() {
-                            Ok(Event::Start(_)) => depth += 1,
-                            Ok(Event::End(_)) => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    let span = ElementSpan {
-                                        start: before,
-                                        end: origin.offset(reader.buffer_position()).ok_or_else(
-                                            || invalid("XML source position exceeds usize"),
-                                        )?,
-                                        close_start: before,
-                                        empty: false,
-                                    };
-                                    return replace_span(xml, &span, b"");
-                                }
-                            },
-                            Ok(Event::Eof) => {
-                                return Err(invalid("unterminated ID-list entry"));
-                            },
-                            Err(error) => return Err(Error::Xml(error.to_string())),
-                            _ => {},
-                        }
-                    }
-                }
-            },
-            Ok(Event::DocType(_) | Event::PI(_)) => {
+            Event::DocType(_) | Event::PI(_) => {
                 return Err(invalid("DTDs and processing instructions are rejected"));
             },
-            Ok(Event::Eof) => break,
-            Err(error) => return Err(Error::Xml(error.to_string())),
+            Event::Eof => break,
             _ => {},
         }
     }

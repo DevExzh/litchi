@@ -21,7 +21,10 @@ impl TableItem {
 
 pub(super) fn target(cell: &TableItem, values: &super::TextValues) -> Result<(TextTarget, usize)> {
     let span = values.span;
-    let anchor = if span == [None, None] {
+    // Splitting through a continuation changes the same rectangle as
+    // splitting through its first cell. Other merges still start at the
+    // addressed cell and must not overlap a neighbour.
+    let anchor = if span.into_iter().flatten().all(|n| n == 1) {
         cell.anchor()?
     } else {
         None
