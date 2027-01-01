@@ -71,7 +71,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
                 &[(at, end, super::MAX_ROWS)],
                 Some(at),
                 &mut remaining,
-                &mut edits,
+                (refs, &mut edits),
             )?
         {
             continue;
@@ -227,7 +227,7 @@ impl Grid<'_> {
                         &[(to, to + 1, super::MAX_ROWS)],
                         None,
                         &mut remaining,
-                        edits,
+                        (refs, edits),
                     )?;
                     return Ok(());
                 }

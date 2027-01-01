@@ -179,10 +179,18 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
+In a DOCX body paragraph, replacing plain text around an inline equation
+keeps the equation in place. To preserve a field result or a content
+control's displayed value, set the surrounding runs separately. With
+`--unsupported warn`, a blocked paragraph text change leaves those runs
+alone and other supported properties still apply.
+
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. Adding a run immediately before or after a run
 in a tracked insertion keeps it in that insertion, with the same author.
-Rejecting the insertion removes the added run too.
+Rejecting the insertion removes the added run too. When the anchor is a
+direct run, `--after` puts the new run, field, picture, link or inline equation
+before any control, revision or range marker that follows it.
 
 When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
@@ -1649,7 +1657,25 @@ with `font.latin`, `font.ea` (East Asian) and `font.cs` (complex script).
 Likewise, `bold.cs`, `italic.cs` and `size.cs` override `bold`, `italic` and
 `size` for complex scripts. The specific setting wins in either order.
 
-## DOCX block content controls
+## DOCX content controls
+
+Use `add` with `--type sdt` on a paragraph to append a control. To wrap
+existing text, use a run path or give a paragraph and a unique, case-sensitive
+`find` value. A match can span adjacent text runs. Their formatting stays
+with the text. Select plain runs outside field results, links, revision
+wrappers and other controls.
+
+```sh
+litchi add report.docx '/body/p[1]' --type sdt --prop type=text --prop text=Draft
+litchi add report.docx '/body/p[2]/r[1]' --type sdt --prop type=date --prop format=yyyy-MM-dd
+litchi add report.docx '/body/p[3]' --type sdt --prop type=dropdown --prop find=Blue --prop items=Blue,Red
+litchi add report.docx '/body/p[4]' --type sdt --prop type=checkbox --prop find=Approved --prop checked=true
+```
+
+A checkbox keeps the selected label and puts the box before it. If the
+selection already contains a single ☒ or ☐, the control uses that symbol
+and sets it to the requested state. Read the resulting inline control at
+`/body/p[N]/sdt[M]`. The runs outside it keep their order.
 
 Read `/body/sdt[N]` to inspect the displayed text, control type, lock,
 placeholder state and, where applicable, choices, stored selection, date

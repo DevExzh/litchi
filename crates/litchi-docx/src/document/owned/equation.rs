@@ -3,6 +3,7 @@
 //! The verbs are the main-document transaction's; [`Edit::edit_story`] runs
 //! them on a header, footer or note.
 
+use crate::document::RunAnchor;
 use litchi_core::Position;
 
 use super::super::{ElementAnchor, ElementPath, ParagraphEquation, Result};
@@ -40,6 +41,21 @@ impl<P: Clone> Edit<P> {
         math: &OfficeMath,
     ) -> Result<Position> {
         self.inner_mut()?.insert_equation_at(paragraph, at, math)
+    }
+
+    /// As [`Self::insert_equation_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_equation_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_equation(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
+        math: &OfficeMath,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_anchored_equation(paragraph, at, math)
     }
 
     /// Insert a display-equation paragraph holding `math`; see

@@ -250,6 +250,38 @@ fn validate_worksheet_uris(package: &OpcPackage, uris: &[PackURI]) -> Result<()>
     Ok(())
 }
 
+/// A sheet copy only adds occurrences. No string moves or needs recounting.
+pub(super) fn add_references(
+    package: &mut OpcPackage,
+    count: u32,
+    limits: RawLimits,
+) -> Result<()> {
+    let uri = shared_strings_uri(package)?;
+    let part = package.get_part_mut(&uri)?;
+    let mut data = part.blob().to_vec();
+    let mut records = Records::new(&data, limits);
+    while let Some(item) = records.next() {
+        let record = item?;
+        if record.kind() == kind::BEGIN_SST {
+            let at = records.offset() - record.len();
+            let total =
+                crate::raw::Cursor::new(record.payload(), "BrtBeginSst", limits).read_u32()?;
+            let total = total
+                .checked_add(count)
+                .filter(|&n| n <= MAX_SST_COUNT)
+                .ok_or(Error::CapacityOverflow {
+                    resource: "shared-string occurrence count",
+                })?;
+            data[at..at + 4].copy_from_slice(&total.to_le_bytes());
+            part.set_blob(data);
+            return Ok(());
+        }
+    }
+    Err(Error::InvalidFormat(
+        "shared-string table has no BrtBeginSst",
+    ))
+}
+
 fn shared_strings_uri(package: &OpcPackage) -> Result<PackURI> {
     let workbook = package.main_document_part()?;
     let mut found = None;

@@ -743,7 +743,7 @@ impl Edit {
         if self.raw_mut()?.is_removed(reference) {
             return Ok(false);
         }
-        self.raw_mut()?.edit_group(reference, Assignment::Value)?;
+        self.raw_mut()?.edit_group(reference, Assignment::Remove)?;
         if self.raw_mut()?.current_cell(reference)?.is_none() {
             if self.raw_mut()?.source_has_cell(reference)? {
                 return Err(Error::refused(

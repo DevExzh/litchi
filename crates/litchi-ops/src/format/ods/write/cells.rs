@@ -902,7 +902,7 @@ pub(super) fn merge_range(
     let spans = matches!(anchor.merge, Merge::Span { rows, columns }
             if rows.get() as u64 == u64::from(last_row - first_row) + 1
                 && columns.get() as u64 == u64::from(last_column - first_column) + 1);
-    if (!merge && !spans) || (matches!(edit, MergeEdit::Cell(true)) && spans) {
+    if merge == spans {
         return Ok(());
     }
     if merge && (first_row, first_column) == (last_row, last_column) {
@@ -945,11 +945,6 @@ pub(super) fn merge_range(
                     cell.merge = Merge::None;
                 }
             } else {
-                // A covered cell carries no content (ODF 1.3 §9.1.5); merging
-                // keeps the anchor's value, as spreadsheet applications do.
-                if merge {
-                    clear_content(&mut cell);
-                }
                 cell.set_covered(merge);
             }
             cells.insert((row, column), cell);

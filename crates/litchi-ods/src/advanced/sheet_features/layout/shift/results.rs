@@ -763,7 +763,7 @@ impl Results<'_> {
         if !expressions.is_empty() {
             for f in &self.formulas {
                 let span = &grid.spans[f.span];
-                if span.local == "table-cell"
+                if matches!(span.local.as_str(), "table-cell" | "covered-table-cell")
                     && edits
                         .get(f.edit)
                         .is_some_and(|(r, _)| r.start == span.start)
@@ -806,11 +806,13 @@ impl Results<'_> {
             if let Some(next) = links.remove(&i) {
                 pending.extend(next);
             }
-            if grid.spans[f.span].local != "table-cell"
-                || self
-                    .supplied
-                    .get(&(f.at.sheet, f.at.lo))
-                    .is_some_and(|&at| at >= order)
+            if !matches!(
+                grid.spans[f.span].local.as_str(),
+                "table-cell" | "covered-table-cell"
+            ) || self
+                .supplied
+                .get(&(f.at.sheet, f.at.lo))
+                .is_some_and(|&at| at >= order)
             {
                 continue;
             }

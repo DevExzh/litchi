@@ -648,7 +648,7 @@ pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 /// `dueDate` (string, read only): modernComment in pptx.
 pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
 
-/// `duplicateFrom` (int): slide in ppt.
+/// `duplicateFrom` (int): sheet, slide in ppt, xlsb.
 pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
 /// `duration` (int): animation in pptx.
@@ -776,6 +776,9 @@ pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 
 /// `filters` (string): pivottable in xls, xlsb, xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
+
+/// `find` (string): sdt in docx.
+pub const FIND: PropKey<Text> = PropKey::new("find");
 
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
@@ -11318,6 +11321,10 @@ pub mod sdt {
     /// Declared by docx.
     pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
 
+    /// `find` (string), scoped to the `sdt` element.
+    /// Declared by docx.
+    pub const FIND: PropKey<Text> = PropKey::new("find");
+
     /// `format` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
@@ -12760,6 +12767,10 @@ pub mod sheet {
     /// `direction` (enum), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
+
+    /// `duplicateFrom` (int), scoped to the `sheet` element.
+    /// Declared by xlsb.
+    pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
     /// `evenFooter` (string), scoped to the `sheet` element.
     /// Declared by xls.
