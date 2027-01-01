@@ -65,7 +65,8 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools import officecli_capability_delta as capability_delta  # noqa: E402
+from tools import officecli_capability_delta as capability_delta
+from tools import officecli_context_skips as context_skips  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 OUTCOMES = Path("crates/litchi-cli/tests/officecli_corpus/outcomes.tsv")
@@ -357,27 +358,6 @@ RULES: list[Rule] = [
         lambda c, e: c.verb == "add" and c.kind == "style" and c.result == "duplicate_name",
     ),
     When(
-        "D4", "delta", "Bare slide insertion",
-        "`add / --type slide` picks the deck's first layout; layout-type words "
-        "(`blank`, `title`) also select a layout",
-        "`layout` names a layout exactly; the harness adds "
-        "`layout=Title Slide` (the first layout of Litchi's blank deck) or maps `title` "
-        "and `blank` to `Title Slide` and `Blank`, and counts the line as translated",
-        lambda c, e: c.detail == "translated:D4",
-    ),
-    When(
-        "D4b", "delta", "Bare slide insertion inside a batch",
-        "a batch `add` of a slide without `layout`, or with a layout-type word "
-        "(`blank`), picks a layout as on the command line",
-        "the harness translates only command-line slide insertions (D4), not batch "
-        "items, so the batch refuses (`missing_property` layout, or `not_found` for "
-        "`layout=blank`) once its other properties are admitted",
-        lambda c, e: c.verb == "batch" and c.fmt == "pptx" and (
-            (c.result == "missing_property" and c.detail == "layout")
-            or (c.result == "not_found" and not c.detail)
-        ),
-    ),
-    When(
         "D5", "delta", "Resident mode",
         "`open`/`close` start and stop a resident process that later commands reuse",
         "absent; every command opens and saves the file, so the "
@@ -420,13 +400,6 @@ RULES: list[Rule] = [
             and c.detail == "src" and c.script.endswith("pictures-basic.sh")),
     ),
     When(
-        "D8", "delta", "Formula with a leading `=`",
-        "the help schema documents `formula` \"without leading =\" (cell.json), but the "
-        "cell handler also strips a leading `=`",
-        "the documented contract: a leading `=` is `invalid_value`",
-        lambda c, e: c.result == "invalid_value" and c.detail == "formula",
-    ),
-    When(
         "D9", "delta", "Chart formatting the chart type cannot carry",
         "a chart-level key the chart group's schema omits (`labelPos` on an area, "
         "doughnut, radar or stock chart) is reported as unsupported and the chart is "
@@ -458,33 +431,37 @@ RULES: list[Rule] = [
     When(
         "G2", "gap", "Copying an element (`add --from`)",
         "`add <file> <parent> --from <path>` clones an element",
-        "PPTX supports slide and top-level drawing copies within a presentation. "
-        "DOCX and XLSX copies are unsupported.",
+        "copies DOCX elements across stories, worksheets in XLS/ODS and slides or "
+        "top-level drawings in PPTX; XLSX/XLSB element copies, PPTX copies on decks with "
+        "embedded font lists or custom data, and PPTX table row/column/cell copies remain refused",
         lambda c, e: c.verb == "add" and c.kind == "(from)",
     ),
     When(
         "G3", "gap", "Find and replace on `set`",
         "`set --find T --replace R` (or `--prop find=`/`replace=`) rewrites matching text",
-        "the CLI maps the options to `find=`/`replace=` props; "
-        "the engine is integrated for DOCX, PPTX, XLSX and RTF, and extends "
-        "to DOCX headers, footers, notes, comments and field results and PPTX table cells "
-        "and notes; regular expressions (`regex=true`), tracked-change "
-        "finds, XLSX rich-text cells and the other formats remain refused",
+        "supported across DOCX stories (including tracked changes), PPTX slides, groups, "
+        "table cells and notes, RTF and XLSX shared strings; regular expressions (`regex=true` "
+        "or `r\"...\"`), PPTX masters and layouts, DOCX `mc:AlternateContent` content and "
+        "XLSX inline rich strings or phonetic runs remain refused",
         lambda c, e: c.verb == "set" and c.detail.lower() in ("find", "replace", "regex"),
     ),
     When(
         "G4", "gap", "Revision-tracked removal (`remove --prop`)",
         "`remove` takes `--prop revision.author=...` to record a tracked deletion",
-        "the CLI passes the props; `remove` admits no props "
-        "(invalid_argument)",
-        lambda c, e: c.verb == "remove" and c.result == "invalid_argument",
+        "admits `revision.*` on DOCX `remove` and tracks paragraph and run deletions across "
+        "stories; removals of unsupported targets or table rows/cells whose grid columns, "
+        "merges or pending deletions would be affected are refused (`unsupported_property`)",
+        lambda c, e: c.verb == "remove" and (
+            c.result == "invalid_argument"
+            or (c.result == "unsupported_property" and c.detail.lower().startswith("revision."))
+        ),
     ),
     When(
         "G5", "gap", "Path grammar: OfficeCLI-only steps",
-        "`cell[R,C]` table-cell steps, `@id`/`@author` revision identities and other "
+        "native identities such as `shape[@id=...]` outside raw-admitted paths and other "
         "OfficeCLI path forms",
-        "`invalid_path`: the selector grammar has no such step or "
-        "identity yet",
+        "`invalid_path`: the selector grammar or the path's admission policy refuses "
+        "this step or identity",
         lambda c, e: c.result == "invalid_path",
     ),
     When(
@@ -585,7 +562,7 @@ def classify(calls: list[Call], registries: dict[str, Registry]) -> list[Verdict
         verdict = None
         if call.result in FATAL:
             verdict = Verdict("bug", "fatal", call.result)
-        elif call.passed and call.detail != "translated:D4":
+        elif call.passed:
             verdict = Verdict("passed", "")
         elif call.warned:
             verdict = Verdict("warned", "F3")
@@ -625,7 +602,7 @@ def registries(repo: Path) -> dict[str, Registry]:
 
 
 COLUMNS = (
-    "lines", "passed", "translated", "warned", "gap", "delta", "cascade", "bug", "resident",
+    "lines", "passed", "warned", "gap", "delta", "cascade", "bug", "resident",
 )
 
 
@@ -643,8 +620,6 @@ def tally(pairs) -> dict[str, int]:
         counts["lines"] += 1
         if call.passed:
             counts["passed"] += 1
-            if verdict.rule == "D4":
-                counts["translated"] += 1
         elif verdict.kind in counts:
             counts[verdict.kind] += 1
     counts["readback"] = f"{readback[0]}/{readback[1]}"
@@ -674,10 +649,10 @@ def table_rows(groups: dict[str, list]) -> list[str]:
 
 
 HEADER_ROW = (
-    "| {} | Lines | Passed | of which translated | Warned | Gap | Delta | Cascade | Bug | "
+    "| {} | Lines | Passed | Warned | Gap | Delta | Cascade | Bug | "
     "Resident (not run) | Read-back |"
 )
-RULE_ROW = "|---|" + "---:|" * 10
+RULE_ROW = "|---|" + "---:|" * 9
 
 
 def cites(calls: list[Call], limit: int = 3) -> str:
@@ -744,6 +719,11 @@ def call_skipped(call: Call, loaded: dict[str, Registry] | None) -> list[tuple[C
                        "unsupported_property", name, call.target)
         verdict = cross_check(refused, (loaded or {}).get(call.fmt))
         if verdict.kind == "bug":
+            contextual = context_skips.skipped_group_key(call, name, verdict.rule)
+            if contextual is not None:
+                key, note = contextual
+                found.append((call, Verdict("gap", key, note)))
+                continue
             verdict = Verdict("bug", verdict.rule, f"skipped {name}: {verdict.note}")
             found.append((refused, verdict))
             continue
@@ -960,8 +940,6 @@ def corpus_problems(calls: list[Call], verdicts: list[Verdict], classes: CorpusD
             check(name, classes.rule(rule, call), rule.kind)
         elif verdict.kind == "gap" and "|" in verdict.rule:
             check(verdict.rule, classes.group(verdict.rule), "gap")
-        if call.detail == "translated:D4":
-            check("D4", classes.rule(RULES_BY_ID["D4"]), "delta")
         for _, skipped in call_skipped(call, loaded):
             if skipped.kind == "gap":
                 check(skipped.rule, classes.group(skipped.rule), "gap")
@@ -1075,8 +1053,7 @@ def render(calls: list[Call], verdicts: list[Verdict], commit: str,
         "",
         "Kinds:",
         "",
-        "- **passed**: `litchi` exited 0. *Translated* lines needed a recorded translation "
-        "first (delta D4).",
+        "- **passed**: `litchi` exited 0.",
         "- **gap**: Litchi lacks the verb, option, path form, element or property. Element "
         "and property refusals are cross-checked against the registry export "
         f"(`{REGISTRY.as_posix()}/<format>.json`, the golden of `schema()`, which "
@@ -1144,8 +1121,6 @@ def render(calls: list[Call], verdicts: list[Verdict], commit: str,
         if rule.kind != "delta":
             continue
         hits = [call for call, verdict in pairs if verdict.rule == rule.id]
-        if rule.id == "D4":
-            hits = [call for call, verdict in pairs if call.detail == "translated:D4"]
         out.append(f"| {rule.id} | {rule.title} | {rule.officecli} | {rule.litchi} | "
                    f"{len(hits)} | {cites(hits)} | {rule_cell(rule, hits)} | "
                    f"{rule_reason(rule, hits)} |")

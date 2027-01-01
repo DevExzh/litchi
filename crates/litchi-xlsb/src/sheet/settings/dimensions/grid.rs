@@ -2,6 +2,7 @@
 
 mod effect;
 mod formulas;
+mod parameters;
 mod policy;
 use policy::Stream;
 mod records;
@@ -274,10 +275,12 @@ impl Shift<'_> {
                     let overlaps = match self.action {
                         Action::Delete => a < self.at + self.count && b >= self.at,
                         Action::Insert => a < self.at && b >= self.at,
-                        Action::Move(to) => (a..=b).contains(&self.at) || (a..=b).contains(&to),
+                        Action::Move(to) => {
+                            a != b && ((a..=b).contains(&self.at) || (a..=b).contains(&to))
+                        },
                     };
-                    // Keep unrelated templates verbatim. The ordinary grid
-                    // shifter cannot translate offsets relative to each member.
+                    // Expand only if members need different translations.
+                    // A changed result alone can keep its shared formula.
                     if k == kind::SHR_FMLA
                         && (overlaps
                             || self
@@ -288,7 +291,7 @@ impl Shift<'_> {
                                     self.point(a).ok() == Some(a),
                                     &Effects::default(),
                                 )
-                                .map_or(true, |impact| impact.changed))
+                                .is_err())
                     {
                         expand.push(r.offset());
                     }
@@ -379,10 +382,21 @@ impl Shift<'_> {
                 ));
             }
         }
+        let mut queries = Vec::new();
         let mut tables = Vec::new();
         for rel in staged.opc().get_part(&owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "printerSettings" | "hyperlink" | "xlBinaryIndex" => {},
+                "queryTable" if !rel.is_external() => {
+                    let uri = rel.target_partname()?;
+                    let part = staged.opc().get_part(&uri)?;
+                    let ordinal = self
+                        .query_output(part.content_type(), part.blob())?
+                        .ok_or_else(|| {
+                            blocked(uri.as_str(), "use Excel to move the query output")
+                        })?;
+                    queries.push(ordinal);
+                },
                 "table" => {
                     let table = rel.target_partname()?;
                     if staged.opc().get_part(&table)?.content_type()
@@ -400,6 +414,7 @@ impl Shift<'_> {
                 },
             }
         }
+        let mut connections = None;
         let mut parts = Vec::new();
         let sheet = self.sheet_name();
         let moves = |area| self.moves(area);
@@ -426,6 +441,8 @@ impl Shift<'_> {
                 let local =
                     uri.is_equivalent_to(&owner) || tables.iter().any(|t| t.is_equivalent_to(uri));
                 parts.push((uri.clone(), worksheet, local));
+            } else if content == crate::package::connections::package::CONNECTIONS_CONTENT_TYPE {
+                connections = Some(uri.clone());
             } else if LINKED.iter().any(|k| content.contains(k)) {
                 return Err(blocked(
                     uri.as_str(),
@@ -437,6 +454,11 @@ impl Shift<'_> {
             return Err(refused("unrecognized worksheet part"));
         }
         let mut changed = false;
+        if let Some(uri) = connections
+            && let Some(output) = self.parameters(staged.blob(&uri)?)?
+        {
+            changed = staged.replace_blob(&uri, output)?;
+        }
         let mut effects = Effects::default();
         for uri in &tables {
             for record in Records::new(staged.blob(uri)?, self.limits) {
@@ -479,7 +501,19 @@ impl Shift<'_> {
                 Stream::Table
             };
             let mut out = if stream == Stream::Book {
-                self.names(data, &mut effects, uri.as_str())?
+                let out = self.names(data, &mut effects, uri.as_str())?;
+                for &index in &queries {
+                    if effects
+                        .names
+                        .get(index)
+                        .is_none_or(|name| name.area != Some(true) || name.changed)
+                    {
+                        return Err(refused(
+                            "keep part of the query output or remove the query in Excel",
+                        ));
+                    }
+                }
+                out
             } else {
                 self.rewrite(data, local, &mut effects, lines, stream, uri.as_str())?
             };

@@ -137,6 +137,24 @@ impl BodyEdits {
         *count
     }
 
+    /// Writer may reuse an ID across notes hidden in different deletions.
+    pub(super) fn restore_note_id(&mut self, body: Body<'_>, tag: &mut String) {
+        let p = body.prefixes();
+        if let Some(id) = xml::attribute(tag, p, Ns::Text, "id")
+            && !self.generated.notes(body).ids.insert(id.into_owned())
+        {
+            let prefix =
+                if xml::attribute(tag, p, Ns::Text, "note-class").as_deref() == Some("endnote") {
+                    "edn"
+                } else {
+                    "ftn"
+                };
+            let id = self.note_id(body, prefix);
+            self.generated.notes(body).ids.insert(id.clone());
+            super::apply_attribute(tag, p, Ns::Text, "id", Some(&id));
+        }
+    }
+
     fn note_id(&mut self, body: Body<'_>, prefix: &str) -> String {
         let notes = self.generated.notes(body);
         loop {

@@ -36,7 +36,14 @@ pub(in crate::format::ppt::write) fn add_run(
         .with_property_wire(key.as_str()));
     }
     let mut fonts = NewFonts::default();
-    let values = admit_run(Operation::Add, file, node.props(), limits, &mut fonts)?;
+    let values = admit_run(
+        Operation::Add,
+        false,
+        file,
+        node.props(),
+        limits,
+        &mut fonts,
+    )?;
     let text = if line_break {
         "\u{b}"
     } else {

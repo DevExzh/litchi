@@ -21,6 +21,8 @@ fn records(file: &File, kind: litchi_xlsb::raw::Kind) -> Vec<Vec<u8>> {
 fn cutting_a_shared_range_shifts_each_members_original_references() {
     use litchi_xlsb::builder::{Builder, Worksheet};
     let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_cell(1, 2, 0.);
+    sheet.set_cell(5, 3, 0.);
     sheet.set_shared_formula(1, 2, 5, 3, "A2+$A$1").unwrap();
     let mut book = Builder::new();
     book.add_worksheet(sheet);
@@ -68,6 +70,9 @@ fn cutting_a_shared_range_shifts_each_members_original_references() {
             .unwrap();
         let shifted = below.remove("/Sheet1/row[8]").unwrap();
         assert_eq!(text(&shifted, "/Sheet1/G9").as_deref(), Some("9"));
+        for path in ["/Sheet1/C2", "/Sheet1/D6"] {
+            assert_eq!(read(&shifted, path, "cachedValue").as_deref(), Some("0"));
+        }
     }
     let changed = file.remove("/Sheet1/col[B]").unwrap();
     assert_eq!(
@@ -295,10 +300,221 @@ fn a_known_cell_can_be_overwritten_beside_a_reserved_record() {
         records(&changed, kind::ROW_HDR),
         records(&file, kind::ROW_HDR)
     );
+    // A whole row moves intact. Edits to its right preserve its original
+    // spans, including columns whose cell records are not understood.
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1/col[Q]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = changed
+            .batch(
+                [
+                    add("row", Some(1), Props::new()),
+                    add("column", Some(16), Props::new()),
+                    remove.clone(),
+                ],
+                mode,
+            )
+            .unwrap();
+        let after = result.file();
+        assert_eq!(text(after, "/Sheet1/B5").as_deref(), Some("42"));
+        assert_eq!(
+            records(after, litchi_xlsb::raw::Kind::new(12).unwrap()),
+            [vec![0; 4]]
+        );
+        assert_eq!(
+            &records(after, kind::ROW_HDR)[4][4..],
+            &records(&changed, kind::ROW_HDR)[3][4..]
+        );
+        let undo = result.patch().inverse().apply(after).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), changed.to_bytes().unwrap());
+    }
+    assert!(changed.apply(add("column", Some(0), Props::new())).is_err());
+    for props in [
+        props! {Key::wire("NaMe")=>"A", Key::wire("hidden")=>true},
+        props! {Key::wire("hidden")=>true, Key::wire("NaMe")=>"A"},
+    ] {
+        let item = add("column", None, props);
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let result = changed.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some("NaMe"));
+        assert_eq!(
+            read(result.file(), "/Sheet1/col[Q]", "hidden").as_deref(),
+            Some("true")
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = changed
+                .batch_with([item.clone()], &warn.mode(mode))
+                .unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some("NaMe"))
+            );
+            assert_eq!(
+                batch.file().to_bytes().unwrap(),
+                result.file().to_bytes().unwrap()
+            );
+        }
+    }
     assert!(changed.remove("/Sheet1/B4").is_err());
     assert!(
         changed
             .set("/Sheet1/AAA4", props! {Key::wire("value")=>1})
             .is_err()
     );
+}
+
+#[test]
+fn a_relative_shared_definition_moves_with_its_members_and_inputs() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_shared_formula(2, 2, 5, 2, "A3+1").unwrap();
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let mut expected = records(&file, kind::SHR_FMLA);
+    expected[0][0] += 1;
+    expected[0][4] += 1;
+    expected[0][8] += 1;
+    expected[0][12] += 1;
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch(
+                [
+                    add("row", Some(0), Props::new()),
+                    add("column", Some(0), Props::new()),
+                ],
+                mode,
+            )
+            .unwrap();
+        let after = result.file();
+        assert_eq!(records(after, kind::SHR_FMLA), expected);
+        for n in 4..=7 {
+            assert_eq!(
+                read(after, &format!("/Sheet1/D{n}"), "formula").unwrap(),
+                format!("(B{n}+1)")
+            );
+        }
+        let back = after
+            .remove("/Sheet1/row[1]")
+            .unwrap()
+            .remove("/Sheet1/col[A]")
+            .unwrap();
+        assert_eq!(
+            records(&back, kind::SHR_FMLA),
+            records(&file, kind::SHR_FMLA)
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn deleting_an_array_input_discards_every_result_and_its_readers() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec())
+        .unwrap()
+        .set("/Sheet1/F6", props! {Key::wire("formula")=>"C7+1"})
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1/col[A]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch([remove.clone()], mode).unwrap();
+        let after = result.file();
+        for n in 4..=7 {
+            let path = format!("/Sheet1/B{n}");
+            assert_eq!(read(after, &path, "arrayref").as_deref(), Some("B4:B7"));
+            assert!(read(after, &path, "formula").unwrap().contains("#REF!"));
+            assert_eq!(read(after, &path, "cachedValue"), None);
+        }
+        assert_eq!(read(after, "/Sheet1/E6", "cachedValue"), None);
+        assert_eq!(read(after, "/Sheet2/D4", "cachedValue"), None);
+        assert_eq!(text(after, "/Sheet1/C5").as_deref(), Some("10"));
+        let mut shared = records(&file, kind::SHR_FMLA);
+        for definition in &mut shared {
+            definition[8] -= 1;
+            definition[12] -= 1;
+        }
+        assert_eq!(records(after, kind::SHR_FMLA), shared);
+        assert_eq!(text(after, "/Sheet1/C103").as_deref(), Some("206"));
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn a_cell_added_after_the_layout_block_of_the_next_row_stays_in_its_row() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec())
+        .unwrap()
+        .set("/Sheet1/F50", props! {Key::wire("value")=>5})
+        .unwrap();
+    let removed = file.remove("/Sheet1/row[51]").unwrap();
+    assert_eq!(text(&removed, "/Sheet1/F50").as_deref(), Some("5"));
+    assert_eq!(text(&removed, "/Sheet1/F51").as_deref(), Some("(empty)"));
+    for (row, index, expected) in [(50, 59, 60), (51, 59, 50)] {
+        let mut item = BatchItem::new("move");
+        item.path = Some(format!("/Sheet1/row[{row}]").into());
+        item.index = Some(index);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch([item.clone()], mode).unwrap();
+            for n in [49, 50, 51, 60, 61] {
+                let value = text(result.file(), &format!("/Sheet1/F{n}"));
+                let want = if n == expected { "5" } else { "(empty)" };
+                assert_eq!(value.as_deref(), Some(want), "row {row} F{n}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_result_that_reads_a_reserved_cell_is_left_to_excel() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    let mut package = OpcPackage::from_bytes(OWNERS, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut data = part.blob().to_vec();
+    let at = Records::new(&data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == kind::ROW_HDR)
+        .nth(50)
+        .unwrap()
+        .offset();
+    // A cell record without a column stands to the right of the cell
+    // before it, here in E50. It contains the number 7.
+    let mut cell = vec![16, 12, 0, 0, 0, 0];
+    cell.extend(7f64.to_le_bytes());
+    data.splice(at..at, cell);
+    part.set_blob(data);
+    let index = part.rels_mut().remove("rId1").unwrap();
+    package.remove_part(&index.target_partname().unwrap());
+    let file = litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap())
+        .unwrap()
+        .set(
+            "/Sheet1/F60",
+            props! {Key::wire("formula")=>"SUM(D50:E50)+ROW()"},
+        )
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch([add("row", Some(0), Props::new())], mode)
+            .unwrap();
+        assert_eq!(read(result.file(), "/Sheet1/F61", "cachedValue"), None);
+        // Formulas that the edit does not affect keep their results.
+        assert_eq!(text(result.file(), "/Sheet1/C5"), text(&file, "/Sheet1/C4"));
+    }
 }

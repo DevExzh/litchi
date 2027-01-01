@@ -4,6 +4,7 @@ use crate::record_wire as wire;
 use crate::writer::spec::SlideLayoutType as Geometry;
 use crate::{PlaceholderAtom, PlaceholderContext, PlaceholderKind as P, RecordType, SourceLimits};
 
+mod binding;
 pub(super) mod outline;
 mod title;
 
@@ -424,14 +425,26 @@ pub(super) fn master_record(
     Ok((bytes, context))
 }
 
-fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholders> {
+fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<(Placeholders, Vec<u8>)> {
     let (bytes, context) = master_record(snapshot, id, title)?;
-    drawing(&bytes, context, snapshot.limits, &mut |shape| {
+    let mut slots = drawing(&bytes, context, snapshot.limits, &mut |shape| {
         if shape.placeholder.is_some() {
             super::order::placeholder(shape.bytes)?;
         }
         Ok(())
-    })
+    })?;
+    // Title masters have a centered title and subtitle in the same two
+    // slots occupied by the main master's title and body.
+    if context == PlaceholderContext::TitleMaster {
+        master_record(snapshot, super::read_payload_u32(&bytes, 28)?, false)?;
+        slots
+            .roles
+            .swap(P::MasterTitle as usize, P::MasterCenterTitle as usize);
+        slots
+            .roles
+            .swap(P::MasterBody as usize, P::MasterSubTitle as usize);
+    }
+    Ok((slots, bytes))
 }
 
 impl Transaction {
@@ -441,7 +454,15 @@ impl Transaction {
         geometry: Option<Geometry>,
         master_id: Option<u32>,
     ) -> Result<()> {
-        self.stage_records(Some(position), false, |view| {
+        let update_roles = master_id.is_some()
+            && matches!(geometry, Some(Geometry::TitleSlide | Geometry::TitleBody));
+        let persist = if update_roles {
+            self.require_position(position)?;
+            self.document.slides()?[position.get()].persist_id()
+        } else {
+            0
+        };
+        self.stage_records(Some(position), update_roles, |view| {
             let source = view.slide.ok_or_else(ambiguous)?.bytes;
             let mut atom = None;
             let mut round_trip = false;
@@ -460,19 +481,19 @@ impl Transaction {
                 round_trip |= ty == RecordType::RoundTripContentMasterId12Atom.as_u16();
             }
             let old = atom.ok_or_else(ambiguous)?;
-            let override_layout = round_trip && geometry.is_some();
+            let requested = geometry;
+            let override_layout = round_trip && geometry.is_some() && master_id.is_none();
             let geometry = geometry.unwrap_or(old.geometry);
             let id = master_id.unwrap_or(old.master_id);
             if geometry == old.geometry && id == old.master_id {
                 return Ok(Replacement {
-                    slide: if override_layout { without_binding(source)? } else { None },
+                    slide: if override_layout {
+                        without_binding(source)?
+                    } else {
+                        None
+                    },
                     document: None,
                 });
-            }
-            if round_trip && old.master_id != id {
-                return Err(refuse(
-                    "the slide has a PowerPoint 2007 layout binding. Change its master in PowerPoint",
-                ));
             }
             let mut output = source.to_vec();
             let new_title = geometry == Geometry::TitleSlide;
@@ -482,16 +503,16 @@ impl Transaction {
                 }
                 None
             } else {
-                Some((
-                    master(
-                        view.snapshot,
-                        old.master_id,
-                        old.geometry == Geometry::TitleSlide,
-                    )?,
-                    master(view.snapshot, id, new_title)?,
-                ))
+                let (before, _) = master(
+                    view.snapshot,
+                    old.master_id,
+                    old.geometry == Geometry::TitleSlide,
+                )?;
+                let (after, target) = master(view.snapshot, id, new_title)?;
+                Some((before, after, target))
             };
             let mut positions = [None; 8];
+            let mut roles = binding::Roles::default();
             let slide = drawing(
                 source,
                 PlaceholderContext::PresentationSlide,
@@ -508,27 +529,45 @@ impl Transaction {
                     if shape.placeholder.is_some_and(|ph| ph.position >= 0) || binding.is_some() {
                         super::order::placeholder(shape.bytes)?;
                     }
-                    if old.geometry != geometry && let Some(ph) = shape.placeholder {
+                    if old.geometry != geometry
+                        && let Some(ph) = shape.placeholder
+                    {
                         let index = if ph.position >= 0 {
                             Some(ph.position as usize)
                         } else {
                             // A detached outline placeholder still owns a
                             // specific text header. Inline text has no slot.
-                            super::blank::find_nested(shape.bytes, &[0xf00d, RecordType::OutlineTextRefAtom as u16])?
-                                .map(|r|super::read_payload_u32(r,8))
-                                .transpose()?.map(|n| outline_slot(geometry,n as usize))
+                            super::blank::find_nested(
+                                shape.bytes,
+                                &[0xf00d, RecordType::OutlineTextRefAtom as u16],
+                            )?
+                            .map(|r| super::read_payload_u32(r, 8))
+                            .transpose()?
+                            .map(|n| outline_slot(geometry, n as usize))
                         };
-                        if let Some(pos) = index.and_then(|n|positions.get_mut(n)) {
+                        if let Some(pos) = index.and_then(|n| positions.get_mut(n)) {
                             let slot = super::blank::find_nested(
-                                shape.bytes, &[0xf011, RecordType::OEPlaceholderAtom as u16],
-                            )?.ok_or_else(ambiguous)?;
+                                shape.bytes,
+                                &[0xf011, RecordType::OEPlaceholderAtom as u16],
+                            )?
+                            .ok_or_else(ambiguous)?;
                             let offset = slot.as_ptr() as usize - shape.bytes.as_ptr() as usize;
-                            if pos.replace((shape.offset + offset + 8, ph.kind as u8)).is_some() {
+                            let at = shape.offset + offset + 8;
+                            let kind = if remap.is_some() {
+                                binding::role(old.geometry, geometry, ph.kind)
+                            } else {
+                                ph.kind
+                            };
+                            if kind != ph.kind {
+                                roles.change(&shape, &mut output, ph.kind, kind)?;
+                                output[at + 4] = kind as u8;
+                            }
+                            if pos.replace((at, kind as u8)).is_some() {
                                 return Err(ambiguous());
                             }
                         }
                     }
-                    if let Some(((before, after), (pos, reference))) = binding {
+                    if let Some(((before, after, _), (pos, reference))) = binding {
                         let role = before
                             .roles
                             .iter()
@@ -542,11 +581,15 @@ impl Transaction {
                 },
             )?;
             if old.geometry != geometry {
-                let placeholders = hints(geometry, &slide.occupied)
-                    .or_else(|_| hints(geometry, &[0; 8]))?;
+                let placeholders =
+                    hints(geometry, &slide.occupied).or_else(|_| hints(geometry, &[0; 8]))?;
                 for (i, position) in positions.into_iter().enumerate() {
-                    if let Some((at,kind)) = position {
-                        let index = if placeholders[i] == kind { i as i32 } else { -1 };
+                    if let Some((at, kind)) = position {
+                        let index = if placeholders[i] == kind {
+                            i as i32
+                        } else {
+                            -1
+                        };
                         output[at..at + 4].copy_from_slice(&index.to_le_bytes());
                     }
                 }
@@ -554,12 +597,14 @@ impl Transaction {
                 output[20..28].copy_from_slice(&placeholders);
             }
             output[28..32].copy_from_slice(&id.to_le_bytes());
-            if round_trip {
+            if let Some((_, _, target)) = remap {
+                binding::retarget(&mut output, &target, requested)?;
+            } else if round_trip {
                 output = without_binding(&output)?.ok_or_else(ambiguous)?;
             }
             Ok(Replacement {
                 slide: Some(output),
-                document: None,
+                document: roles.apply(view.document, persist)?,
             })
         })
         .map(drop)
