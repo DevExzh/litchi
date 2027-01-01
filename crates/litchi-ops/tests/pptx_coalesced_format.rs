@@ -403,14 +403,19 @@ fn format_reports_match_the_native_splice_on_empty_text() {
                 .map(|path| item(path.to_owned(), Props::from_wire([(property, value)])));
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let batch = source.batch(&commands, mode).unwrap();
-                assert!(!batch.diagnostics().changed());
-                for result in batch.value() {
-                    assert!(
-                        matches!(result, ItemResult::Applied(a) if !a.changed),
-                        "{mode:?} {property} {result:?}"
-                    );
-                }
-                assert!(batch.file().to_bytes().unwrap() == bytes);
+                // A shape-wide edit sets the empty paragraph mark. The
+                // run-only paragraph edit still has no runs to format.
+                assert!(batch.diagnostics().changed());
+                assert_eq!(changes(batch.value()), [true, false]);
+                assert_eq!(
+                    prop(batch.file(), "/slide[1]/shape[1]", property).as_deref(),
+                    Some(value),
+                );
+                let replay = batch.file().batch(&commands, mode).unwrap();
+                assert_eq!(changes(replay.value()), [false, false]);
+                assert!(replay.file().to_bytes().unwrap() == batch.file().to_bytes().unwrap());
+                let restored = batch.patch().inverse().apply(batch.file()).unwrap();
+                assert!(restored.to_bytes().unwrap() == bytes);
             }
         }
     }

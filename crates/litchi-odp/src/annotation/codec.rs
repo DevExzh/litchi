@@ -288,6 +288,7 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
     }
 
     let mut reader = NsReader::from_str(xml);
+    let offsets = litchi_odf_common::core::private::XmlOffsets::new(xml);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -301,14 +302,14 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
     let mut attributes = 0usize;
 
     loop {
-        let start = position(&reader)?;
+        let start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = {
             let (resolved, event) = reader
                 .read_resolved_event_into(&mut buffer)
                 .map_err(|error| invalid_error(format!("invalid presentation XML: {error}")))?;
             (namespace(&resolved), event.into_owned())
         };
-        let end = position(&reader)?;
+        let end = offsets.position(reader.buffer_position())?;
         check_event_budget(&event, start, end, &mut attributes, limits)?;
         events = events
             .checked_add(1)
@@ -872,11 +873,6 @@ fn namespace(resolved: &ResolveResult<'_>) -> NamespaceKind {
             NamespaceKind::Other
         },
     }
-}
-
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|_err| invalid_error("presentation XML position overflow"))
 }
 
 fn qname(value: &[u8]) -> Result<String> {
