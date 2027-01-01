@@ -451,6 +451,8 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+When legacy change tracking is on, add, rename or move sheets in Excel so
+it can record the changes in the workbook’s revision history.
 
 Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
 delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
@@ -485,6 +487,13 @@ fn main() -> litchi::Result<()> {
 The formula in B1 becomes `A3*10`. References to deleted cells become
 `#REF!` and ranges shrink when an entire edge is removed. If an array
 formula or table would be split, the command leaves the workbook unchanged.
+
+Inserting or deleting rows and columns and shifting cells moves form and
+ActiveX controls according to their placement settings. Linked cells and
+list ranges follow the cells they refer to. Deleting the linked cell leaves
+a `#REF!` link. On an unprotected sheet, editable ranges shrink with the
+grid and disappear when their last cell is deleted. Saved custom views
+keep their original selections and page breaks.
 
 ## Sorting XLSX rows
 
