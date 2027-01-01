@@ -2156,7 +2156,7 @@ pub(crate) fn remove(
                 && error.code() == Code::UnsupportedCapability
             {
                 return error.with_suggestion(format!(
-                    "check the objects linked to {} in Keynote",
+                    "in Keynote, check the objects linked to {} and the animations that start automatically after its own",
                     node.path()
                 ));
             }

@@ -2,7 +2,9 @@
 
 #![cfg(feature = "keynote")]
 
-use litchi_ops::{BatchItem, BatchMode, File, ItemResult, Key, NewNode, Placement, open_bytes};
+use litchi_ops::{
+    BatchItem, BatchMode, File, ItemResult, Key, NewNode, Placement, open_bytes, props,
+};
 
 const FIRST: &str = "/slide[1]/table[1]";
 const SECOND: &str = "/slide[1]/table[2]";
@@ -89,4 +91,38 @@ fn remove_native_and_added_tables_in_either_order() {
             );
         }
     }
+}
+
+#[test]
+fn removing_a_commented_table_keeps_the_comment_author() {
+    let source = fixture("slide-table-read-native.key");
+    let file = source
+        .add(
+            "/slide[1]",
+            NewNode::wire("table")
+                .prop(Key::wire("name"), "Forecast")
+                .prop(Key::wire("data"), "Region,Q1;North,12"),
+        )
+        .unwrap()
+        .file;
+    let removed = file.remove(FIRST).unwrap();
+    // A new comment resolves the author list that the old comment used.
+    let commented = reopen(&removed)
+        .set(
+            "/slide[1]/table[1]/tr[1]/tc[1]",
+            props! { Key::wire("comment") => "Checked" },
+        )
+        .unwrap();
+    let cell = reopen(&commented);
+    let comment = cell
+        .get("/slide[1]/table[1]/tr[1]/tc[1]")
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key() == "comment")
+        .unwrap()
+        .to_string();
+    assert!(comment.contains("Checked"));
 }
