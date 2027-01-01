@@ -2589,6 +2589,11 @@ impl Reader<'_, '_, '_> {
             TransitionDirection::RightUp => Some(Direction::RightUp),
             _ => None,
         };
+        if info.transition_type == TransitionType::None && info.advance_mode == AdvanceMode::OnClick
+        {
+            // PowerPoint stores such a record for a hidden slide; it says nothing.
+            return Ok(None);
+        }
         let mut exact = true;
         let effect = match info.transition_type {
             TransitionType::None => TransitionEffect::None,
