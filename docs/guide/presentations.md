@@ -294,9 +294,12 @@ litchi set deck.ppt '/slide[1]/group[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]
 ```
 
 Omit `/group[1]` for a table directly on the slide. Choose the first cell
-of a merge. If PowerPoint saved two copies with different run boundaries,
-edit the text in PowerPoint. Ungroup before editing a whole cell. Dumps
-preserve plain table text and omit individual run formatting.
+of a merge. In a group, PowerPoint keeps the old table size and may shrink
+all of its text when a row needs more lines. If a grouped table holds two
+copies with different run boundaries, edit the text in PowerPoint. Ungroup
+before editing a whole cell. Dumps preserve plain table text and omit
+individual run formatting. To select runs in cells, name the table, row or
+cell, as in `table run`. A plain `run` selects only the runs in shapes.
 
 To merge cells in a PPT table, set `rowspan` and `colspan` on the
 top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty

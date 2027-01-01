@@ -152,6 +152,7 @@ impl<'f> Children<'f> {
         charts: super::chart::Domain,
         links: super::nav::Links<'_>,
         removing: bool,
+        cell_text: bool,
     ) -> Self {
         let mut children = Self::of(parent, kinds);
         if let Item::Slide(slide) = parent.item()
@@ -198,6 +199,7 @@ impl<'f> Children<'f> {
         let mut extra = Vec::new();
         let mut failed = None;
         if let Some(super::elements::Element::Cell { shape, .. }) = parent.element_item()
+            && cell_text
             && kinds.contains(Kind::Paragraph)
         {
             match super::node::CellText::read(parent) {

@@ -108,3 +108,61 @@ fn cell_run_warnings_name_only_the_unsupported_assignment() {
         assert_eq!(error.code(), Code::InvalidValue, "{key}: {error}");
     }
 }
+
+#[test]
+fn a_bare_text_selector_keeps_to_shapes_and_a_table_selector_reaches_cells() {
+    let file = open(DECK);
+    let paths = |selector: &str| {
+        file.query(selector)
+            .unwrap()
+            .map(|n| n.unwrap().path().to_string())
+            .collect::<Vec<_>>()
+    };
+    let in_cell = |path: &String| path.contains("/tc[");
+    for bare in [
+        "run",
+        "paragraph",
+        "run, table",
+        "/slide[2] run",
+        "group run",
+    ] {
+        assert!(!paths(bare).iter().any(in_cell), "{bare}");
+    }
+    for named in [
+        "table run",
+        "tc > paragraph",
+        "/slide[2]/table[1] run",
+        "/slide[2]/table[1]/tr[1]/cell[1] paragraph",
+    ] {
+        let found = paths(named);
+        assert!(!found.is_empty() && found.iter().all(in_cell), "{named}");
+    }
+    assert!(!paths("table:has(run)").is_empty());
+    // Formatting every paragraph of a slide does not fail on its table.
+    let next = set(&file, "/slide[2] paragraph", &["align=right"]);
+    let shape = paths("/slide[2] paragraph").remove(0);
+    assert_eq!(props(&next, &shape)["align"], "right");
+}
+
+#[test]
+fn a_run_in_a_direct_table_drops_the_copy_with_the_old_row_heights() {
+    let copies = |file: &litchi_ops::File| {
+        let bytes = file.to_bytes().unwrap();
+        let name = b"drs/e2oDoc.xml";
+        bytes.windows(name.len()).filter(|w| w == name).count()
+    };
+    let file = open("microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    let run = "/slide[3]/table[1]/tr[2]/tc[1]/paragraph[1]/run[1]";
+    assert!(copies(&file) > 0);
+    let mut item = BatchItem::new("set");
+    item.path = Some(run.into());
+    item.props = Some(Props::from_wire([(
+        "text",
+        "A longer text that fills several lines",
+    )]));
+    let next = file.batch([&item], BatchMode::Atomic).unwrap();
+    // Saving appends the new slide record after the old one.
+    assert_eq!(copies(next.file()), copies(&file));
+    let undone = next.patch().inverse().apply(next.file()).unwrap();
+    assert!(undone.to_bytes().unwrap() == file.to_bytes().unwrap());
+}

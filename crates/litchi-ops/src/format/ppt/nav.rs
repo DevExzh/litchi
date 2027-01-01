@@ -49,6 +49,9 @@ pub(crate) struct Nav<'f> {
     file: &'f Ppt,
     links: Links<'f>,
     pub(super) removing: bool,
+    /// The selector names a table, row or cell, so it also reaches the text
+    /// inside cells.
+    pub(super) cell_text: bool,
 }
 
 impl<'f> Nav<'f> {
@@ -58,6 +61,7 @@ impl<'f> Nav<'f> {
             charts: super::chart::Domain::Strict,
             links: Links::Resolved,
             removing: false,
+            cell_text: false,
         }
     }
 
@@ -715,6 +719,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 self.charts,
                 self.links,
                 self.removing,
+                self.cell_text,
             ))
         })
     }

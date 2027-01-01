@@ -111,7 +111,11 @@ impl Transaction {
             {
                 updated = Some(bytes);
             }
+            // PowerPoint fits the DrawingML copy into the old table size, which
+            // shrinks all text when a row grows. A direct table without hidden
+            // edges opens from its native records, where the rows grow.
             if site.table.embedded_grid.is_some()
+                && (!site.parents.is_empty() || site.table.has_hidden_edges())
                 && let Some(bytes) = updated.as_deref()
             {
                 updated = Some(metro::sync(

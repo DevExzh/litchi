@@ -1348,7 +1348,7 @@ fn append_node<'f>(
                 (node.native_shape_target(), node.paragraph_index())
             else {
                 return Err(unsupported_target(
-                    "ungroup the shape before editing its paragraphs",
+                    "select the whole table cell, or ungroup the shape before editing its paragraphs",
                 ));
             };
             TargetIdentity::Paragraph {
@@ -1847,7 +1847,7 @@ fn build_paragraph_plans(
         let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
         else {
             return Err(unsupported_target(
-                "ungroup the shape before editing its paragraphs",
+                "select the whole table cell, or ungroup the shape before editing its paragraphs",
             ));
         };
         let key = (target.slide().get(), target.shape().get());
