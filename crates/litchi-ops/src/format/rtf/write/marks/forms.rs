@@ -23,6 +23,12 @@ struct Settings<'a> {
 
 impl<'a> Settings<'a> {
     fn parse(props: &'a Props<'_>) -> Result<Self> {
+        if props.is_empty() {
+            return Err(Error::new(
+                Code::MissingProperty,
+                "supply at least one form field property",
+            ));
+        }
         let mut s = Self::default();
         for (key, value) in props.iter() {
             let key = key.as_str();
@@ -227,7 +233,7 @@ pub(super) fn edit(
                         s.keys[4],
                         p.items.is_some_and(|items| items != form.list_entries),
                     ),
-                    (s.keys[7], p.enabled == Some(form.protected)),
+                    (s.keys[7], p.enabled.is_some_and(|on| on != form.enabled())),
                 ] {
                     if let Some(key) = key
                         && changed
@@ -239,10 +245,7 @@ pub(super) fn edit(
                     }
                 }
             }
-            if !(file.package().form_fillable(i)
-                || form.protected
-                    && p.enabled == Some(true)
-                    && !file.document().protection().is_protected())
+            if !file.package().form_fillable(i, p.enabled)
                 && (p
                     .text
                     .is_some_and(|t| Some(t) != file.package().form_result(i))
@@ -251,7 +254,7 @@ pub(super) fn edit(
             {
                 return Err(unsupported(
                     key,
-                    "enable the form field or unlock it in Word before filling it",
+                    "enable the field or edit its locked or nested result in Word",
                 ));
             }
         }

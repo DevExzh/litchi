@@ -83,7 +83,7 @@ pub(super) fn value(doc: &Rtf, i: usize, index: usize) -> Option<Value<'_>> {
             }),
             FormFieldType::DropDown => Cow::Owned(f.default_result?.to_string()),
         }),
-        7 => Value::Bool(!f.protected),
+        7 => Value::Bool(f.enabled()),
         8 => Value::Bool(true),
         _ => return None,
     })

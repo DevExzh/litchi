@@ -27,6 +27,12 @@ const UNSAFE: Error =
     Error::unsupported_source("cannot isolate this RTF form field. Edit the field in Word");
 
 impl FormField<'_> {
+    /// Whether the field settings permit input.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        !self.protected
+    }
+
     /// The effective check state or list index. Word omits zero and writes
     /// an explicit 25 for the default.
     #[must_use]
@@ -43,24 +49,29 @@ impl FormField<'_> {
 }
 
 impl Package {
-    /// Whether the document permits filling this control without editing
-    /// its settings or changing protection.
+    /// Whether this control accepts a plain value, accounting for any change
+    /// to the enabled setting in the same operation.
     #[must_use]
-    pub fn form_fillable(&self, index: usize) -> bool {
+    pub fn form_fillable(&self, index: usize, enabled: Option<bool>) -> bool {
+        let Some(field) = self
+            .raw()
+            .text_provenance()
+            .forms
+            .get(index)
+            .and_then(|p| p.field)
+            .and_then(|i| self.fields().get(i))
+        else {
+            return false;
+        };
         let protection = self.raw().protection();
         (!protection.is_protected()
             || protection.protection_type() == ProtectionType::Forms
                 && protection.all != Some(true))
-            && self
-                .raw()
-                .form_fields()
-                .get(index)
-                .is_some_and(|f| !f.protected)
-            && self
-                .raw()
-                .form_field_statuses()
-                .get(index)
-                .is_some_and(|s| !s.locked)
+            && self.raw().form_fields().get(index).is_some_and(|f| {
+                !f.protected || enabled == Some(true) && !protection.is_protected()
+            })
+            && !field.status.locked
+            && field.result_events.is_empty()
     }
 
     /// Cached result of a legacy form field, including results inside table cells.
@@ -107,25 +118,33 @@ impl Edit {
             let start = edits.len();
             let form = forms.get(i).ok_or(UNSAFE)?;
             let marks = package.raw().bookmarks();
-            let mark = if change.is_none() || change.is_some_and(|c| c.name.is_some()) {
-                let start = marks
-                    .markers
-                    .partition_point(|&(at, _)| (at as usize) < field.range.start);
-                let end = marks
-                    .markers
-                    .partition_point(|&(at, _)| (at as usize) < field.range.end);
-                (start..end)
-                    .find(|&j| {
-                        marks
-                            .bookmarks()
-                            .get(j)
-                            .is_some_and(|m| Some(m.name.as_ref()) == form.name.as_deref())
-                    })
-                    .map(|j| bookmark_groups(&source, &package, j))
-                    .transpose()?
-            } else {
-                None
-            };
+            let mark =
+                if change.is_none() || change.is_some_and(|c| c.name.is_some()) {
+                    let start = marks
+                        .markers
+                        .partition_point(|&(at, _)| (at as usize) < field.range.start);
+                    let end = marks
+                        .markers
+                        .partition_point(|&(at, _)| (at as usize) < field.range.end);
+                    // A producer can put the opening marker just outside the field.
+                    // A neighbouring bookmark with the same name owns different bytes.
+                    (start.saturating_sub(1)..end)
+                        .find(|&j| {
+                            marks
+                                .bookmarks()
+                                .get(j)
+                                .is_some_and(|m| Some(m.name.as_ref()) == form.name.as_deref())
+                                && (j >= start
+                                    || marks.markers.get(j).is_some_and(|&(_, close)| {
+                                        close as usize >= field.range.end
+                                    }) && bookmark_groups(&source, &package, j)
+                                        .is_ok_and(|(g, _)| g.range.end == field.range.start))
+                        })
+                        .map(|j| bookmark_groups(&source, &package, j))
+                        .transpose()?
+                } else {
+                    None
+                };
             if let Some(update) = change {
                 let first = source.groups.partition_point(|g| g.open < pos.destination);
                 let dest = source
@@ -152,14 +171,23 @@ impl Edit {
                         }
                     }
                 }
-                filling &= package.form_fillable(i)
-                    && update
-                        .name
-                        .is_none_or(|name| form.name.as_deref() == Some(name))
-                    && update.enabled.is_none_or(|on| on != form.protected)
+                filling &= update
+                    .name
+                    .is_none_or(|name| form.name.as_deref() == Some(name))
+                    && update.enabled.is_none_or(|on| on == form.enabled())
                     && update.items.is_none_or(|items| items == form.list_entries);
                 let old = package.form_result(i).ok_or(UNSAFE)?;
                 let text = update.display(form, old)?;
+                if (text != old
+                    || update
+                        .result
+                        .is_some_and(|n| Some(n) != form.effective_result()))
+                    && !package.form_fillable(i, update.enabled)
+                {
+                    return Err(Error::unsupported_source(
+                        "enable the field or edit its locked or nested result in Word",
+                    ));
+                }
                 if text != old {
                     replace_result(&source, field, pos, text, &mut edits)?;
                 }
@@ -167,6 +195,14 @@ impl Edit {
                 filling = false;
                 let kept =
                     inline::field::crossing(&source, field, mark.map(|(start, _)| start.open));
+                if let Some((begin, _)) = mark
+                    && begin.open < field.open
+                {
+                    edits.push(Splice {
+                        range: begin.range.clone(),
+                        bytes: String::new(),
+                    });
+                }
                 if let Some((_, Some(end))) = mark
                     && end.open > field.close
                 {
@@ -203,7 +239,7 @@ impl Edit {
             let j = i - removed;
             let form = next.raw().form_fields().get(j).ok_or(UNSAFE)?;
             if update.name.is_some_and(|n| form.name.as_deref() != Some(n))
-                || update.enabled == Some(form.protected)
+                || update.enabled.is_some_and(|on| on != form.enabled())
                 || update.items.is_some_and(|items| items != form.list_entries)
                 || update
                     .result
@@ -261,7 +297,7 @@ impl FormUpdate<'_> {
         let mut name = self.name.filter(|n| Some(*n) != form.name.as_deref());
         let items = self.items.filter(|items| *items != form.list_entries);
         let mut result = self.result.filter(|n| Some(*n) != form.effective_result());
-        let mut protect = self.enabled.filter(|&on| on == form.protected);
+        let mut protect = self.enabled.filter(|&on| on != form.enabled());
         for (token, span) in source
             .tokens
             .iter()

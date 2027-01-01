@@ -5,7 +5,7 @@ const WORD: &[u8] = include_bytes!("../../../test-data/microsoft-office/word/wor
 const TEXT: &str = "/formfield[1]";
 const CHECK: &str = "/formfield[2]";
 const LIST: &str = "/formfield[3]";
-const NEW:&[u8] = br"{\rtf1\ansi Start{\*\unknown untouched}{\field{\*\fldinst DATE}{\fldrslt today}}
+const NEW: &[u8] = br"{\rtf1\ansi Start{\*\unknown untouched}{\field{\*\fldinst DATE}{\fldrslt today}}
 {\field{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname T}}}}{\fldrslt {\b a}{\i b}}}
 {\field{\*\fldinst FORMCHECKBOX {\*\formfield{\fftype1\ffdefres1}}}{\fldrslt }}
 {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffhaslistbox\ffdefres1{\*\ffl A}{\*\ffl B}}}}{\fldrslt stale}}end\par}";
@@ -216,4 +216,115 @@ fn invalid_selections_and_conflicts_are_atomic() {
         assert_eq!(err.code(), Code::InvalidValue, "{err}");
     }
     assert_eq!(f.to_bytes().unwrap(), NEW);
+}
+
+#[test]
+fn opaque_result_groups_and_wrapping_bookmarks() {
+    let src=br"{\rtf1\ansi X{\*\bkmkstart T}{\field{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname T}}}}{\fldrslt A{\*\unknown private}B}}{\*\bkmkend T}Y\par}";
+    let f = open_bytes(src).unwrap();
+    assert_eq!(text(&f, TEXT), "AB");
+    let updated = f
+        .apply(cmd(TEXT, &[("text", "New"), ("name", "NewName")]))
+        .unwrap();
+    let g = updated.file();
+    assert_eq!(text(g, "/bookmark[@name=NewName]"), "New");
+    assert!(
+        String::from_utf8(g.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"{\*\unknown private}")
+    );
+    let empty = g.remove(TEXT).unwrap();
+    assert_eq!(empty.to_bytes().unwrap(), br"{\rtf1\ansi XY\par}");
+}
+
+#[test]
+fn a_locked_field_stays_locked_when_enabled() {
+    let src=br"{\rtf1\ansi {\field\fldlock{\*\fldinst FORMTEXT {\*\formfield{\fftype0\ffprot}}}{\fldrslt A}}\par}";
+    let f = open_bytes(src).unwrap();
+    for props in [
+        [("text", "New"), ("enabled", "true")],
+        [("enabled", "true"), ("text", "New")],
+    ] {
+        assert_eq!(
+            f.apply(cmd(TEXT, &props)).unwrap_err().code(),
+            Code::UnsupportedProperty
+        );
+    }
+    assert_eq!(
+        f.apply(cmd(TEXT, &[("enabled", "false")]))
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap(),
+        src
+    );
+}
+
+#[test]
+fn warn_skips_only_the_named_setting() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (source, path, skip, keep) in [
+        (WORD, TEXT, ("nAMe", "Label"), ("value", "Changed")),
+        (WORD, LIST, ("iTEms", "X,Y"), ("result", "1")),
+        (NEW, TEXT, ("ResULT", "1"), ("name", "City")),
+        (NEW, CHECK, ("vaLue", "data"), ("checked", "true")),
+    ] {
+        let file = open_bytes(source).unwrap();
+        let change = cmd(path, &[skip, keep]);
+        let expect = file
+            .apply(cmd(path, &[keep]))
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap();
+        let one = file.apply_with(&change, &warn).unwrap();
+        assert_eq!(one.value().warnings[0].property_wire(), Some(skip.0));
+        assert_eq!(one.file().to_bytes().unwrap(), expect);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let all = file.batch_with([&change], &warn.mode(mode)).unwrap();
+            let litchi_ops::ItemResult::Applied(ok) = &all.value()[0] else {
+                panic!("{skip:?}")
+            };
+            assert_eq!(ok.warnings[0].property_wire(), Some(skip.0));
+            assert_eq!(all.file().to_bytes().unwrap(), expect);
+        }
+    }
+}
+
+#[test]
+fn values_follow_earlier_edits_in_both_batch_modes() {
+    let f = open_bytes(NEW).unwrap();
+    let steps = [
+        cmd(TEXT, &[("name", "Other"), ("text", "First")]),
+        cmd(TEXT, &[("name", "T"), ("text", "ab")]),
+        cmd(CHECK, &[("checked", "true")]),
+        cmd(CHECK, &[("checked", "false")]),
+        cmd(
+            LIST,
+            &[("result", "0"), ("items", "C,D"), ("enabled", "false")],
+        ),
+        cmd(
+            LIST,
+            &[("items", "A,B"), ("enabled", "true"), ("result", "1")],
+        ),
+    ];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let changed = f.batch(&steps, mode).unwrap();
+        let file = changed.file();
+        assert_eq!(text(file, "/formfield[T]"), "ab");
+        assert_eq!(prop(file, CHECK, "checked"), "false");
+        assert_eq!(prop(file, LIST, "enabled"), "true");
+        assert_eq!(text(file, LIST), "B");
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(file)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            NEW
+        );
+    }
 }
