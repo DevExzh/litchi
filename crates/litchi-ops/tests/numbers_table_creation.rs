@@ -185,3 +185,37 @@ fn imported_formula_can_read_the_entire_preceding_strip() {
     let reopened = open_bytes(imported.file().to_bytes().unwrap()).unwrap();
     check(&reopened, "/sheet[1]/table[2]/A257", "cachedValue", "256");
 }
+
+#[test]
+fn removing_the_only_row_of_the_last_strip_drops_the_strip() {
+    let file = create(FileFormat::Numbers)
+        .unwrap()
+        .apply(table(257))
+        .unwrap();
+    let path = "/sheet[1]/table[2]";
+    for row in ["row[10]", "row[257]"] {
+        let removed = file
+            .file()
+            .edit(|edit| edit.remove(format!("{path}/{row}").as_str()))
+            .unwrap();
+        let reopened = open_bytes(removed.file().to_bytes().unwrap()).unwrap();
+        check(&reopened, path, "rowCount", "256");
+        let edited = reopened
+            .set(
+                format!("{path}/B256").as_str(),
+                props! {Key::wire("value")=>"last"},
+            )
+            .unwrap();
+        check(&edited, &format!("{path}/B256"), "value", "last");
+        assert_eq!(
+            removed
+                .patch()
+                .inverse()
+                .apply(removed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.file().to_bytes().unwrap()
+        );
+    }
+}
