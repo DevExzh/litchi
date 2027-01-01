@@ -4336,9 +4336,14 @@ fn reject_surviving_binary_sheet_dependencies(
                     )?;
                 },
                 kind::ARR_FMLA | kind::SHR_FMLA => {
-                    if children::check_template(workbook, &record, removed, dropped_tables, names)
-                        .is_err()
+                    if let Err(error) =
+                        children::check_template(workbook, &record, removed, dropped_tables, names)
                     {
+                        // Unresolved sheet indexes need the owning tab. Keep
+                        // the specific reason for other formula failures.
+                        if !matches!(error, Error::InvalidFormula(_)) {
+                            return Err(error);
+                        }
                         let what = if record.kind() == kind::ARR_FMLA {
                             "array formula"
                         } else {
