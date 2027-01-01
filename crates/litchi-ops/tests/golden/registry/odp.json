@@ -2218,6 +2218,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "chartType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

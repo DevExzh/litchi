@@ -435,7 +435,7 @@ static LABELS: [(Setter, PropSpec); 2] = [
         PropSpec::new("description", ValueType::Text),
     ),
 ];
-static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
+static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 3 }, 0> = {
     let mut entries = write_entries(FRAME_PROPS, GEOMETRY);
     let mut i = 0;
     while i < LABELS.len() {
@@ -444,9 +444,11 @@ static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
         entry.access = Access::Set(LABELS[i].0);
         i += 1;
     }
+    entries[FRAME_WRITE_COUNT + 2] = Entry::read(PropSpec::new("chartType", ValueType::Text));
     compact(entries, [])
 };
-pub(super) static EMBEDDED_PROPS: &[PropSpec] = &EMBEDDED.specs;
+pub(super) static CHART_PROPS: &[PropSpec] = &EMBEDDED.specs;
+pub(super) static EMBEDDED_PROPS: &[PropSpec] = EMBEDDED.specs.split_at(FRAME_WRITE_COUNT + 2).0;
 
 /// Fill in the turn and mirrors before the trailing write-only key.
 const fn place_placement(entries: &mut [Entry<Setter>], start: usize) {
@@ -716,7 +718,8 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => &PLACEHOLDER_CAPABILITY_PROPS,
         "picture" => &PICTURE.specs,
-        "chart" | "ole" => EMBEDDED_PROPS,
+        "chart" => CHART_PROPS,
+        "ole" => EMBEDDED_PROPS,
         "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,

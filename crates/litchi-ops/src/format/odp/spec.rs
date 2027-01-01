@@ -725,7 +725,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Series, Kind::Axis],
             SHAPE_IDS,
             &["/slide[N]/chart[N]"],
-            super::registry::EMBEDDED_PROPS,
+            super::registry::CHART_PROPS,
         ),
         element(
             Kind::Group,
