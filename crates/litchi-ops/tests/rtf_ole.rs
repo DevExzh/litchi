@@ -1,0 +1,210 @@
+#![cfg(feature = "rtf")]
+
+use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, Overwrite, open_bytes};
+use std::fs;
+
+const WORD: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.rtf");
+const LINK: &str =
+    r"{\object\objlink{\*\objclass Excel.Sheet.12}{\*\objname Book}{\result cached}}";
+const PACKAGE: &str = r"{\object\objemb\objw1440\objh720\objscalex50{\*\objclass Package}{\*\objdata 0105000002000000080000005061636b6167650000000000000000002900000002007265706f72742e747874007265706f72742e7478740000000300020000006100030000006162630105000000000000}{\result package}}";
+
+fn remove(path: &str) -> BatchItem<'_> {
+    let mut cmd = BatchItem::new("remove");
+    cmd.path = Some(path.into());
+    cmd
+}
+
+fn prop(f: &File, path: &str, key: &str) -> String {
+    f.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn word_objects_with_preview_pairs() {
+    let f = open_bytes(WORD).unwrap();
+    let first = "/ole[1]";
+    assert_eq!(prop(&f, first, "progId"), "Excel.Sheet.12");
+    assert_eq!(prop(&f, first, "fileSize"), "18372");
+    assert_eq!(prop(&f, first, "display"), "content");
+    assert_eq!(prop(&f, first, "name"), "Microsoft Excel Worksheet");
+    assert_eq!(prop(&f, "/ole[2]", "fileSize"), "30785");
+    assert_eq!(prop(&f, "/object[2]", "progId"), "Excel.Chart.8");
+    let dir = tempfile::tempdir().unwrap();
+    let files = f.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(files.saved.len(), 2, "{files:?}");
+    assert!(fs::read(&files.saved[0].path).unwrap().starts_with(b"PK"));
+    let pictures = f.query("picture").unwrap().count();
+    let result = f.apply(remove(first)).unwrap();
+    assert_eq!(result.file().query("picture").unwrap().count(), pictures);
+    assert_eq!(prop(result.file(), first, "progId"), "Excel.Chart.8");
+    let after = result.file().to_bytes().unwrap();
+    assert!(after.len() < WORD.len() - 300_000);
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(&open_bytes(after).unwrap())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        WORD
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = [remove(first), remove(first)];
+        let commit = f.batch(&items, mode).unwrap();
+        assert!(
+            commit
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        assert_eq!(commit.file().query("ole").unwrap().count(), 0);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            WORD
+        );
+    }
+}
+
+#[test]
+fn each_story_owns_its_complete_group() {
+    let input = format!(
+        r"{{\rtf1\ansi{{\header H{PACKAGE} tail\par}}before {LINK} after{{\footnote note {PACKAGE}}}\par\trowd\cellx1800\intbl Cell {PACKAGE}\cell\row\pard end\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 4);
+    assert_eq!(f.query("ole[linked=true]").unwrap().count(), 1);
+    assert_eq!(prop(&f, "/ole[2]", "name"), "Book");
+    assert_eq!(prop(&f, "/ole[3]", "name"), "report.txt");
+    assert_eq!(prop(&f, "/ole[3]", "display"), "content");
+    assert_eq!(prop(&f, "/ole[4]", "width"), "1.27cm");
+    let dir = tempfile::tempdir().unwrap();
+    let files = f.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(files.saved.len(), 3, "{files:?}");
+    assert_eq!(files.skipped.len(), 1);
+    assert_eq!(files.skipped[0].node, "/ole[2]");
+    assert_eq!(files.saved[0].path, dir.path().join("report.txt"));
+    for file in files.saved {
+        assert_eq!(fs::read(file.path).unwrap(), b"abc");
+    }
+    let dump = f.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("/ole"))
+            .count(),
+        1
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = [remove("/ole[3]"), remove("/ole[1]"), remove("/ole[2]")];
+        let commit = f.batch(&items, mode).unwrap();
+        assert_eq!(
+            commit.file().to_bytes().unwrap(),
+            input.replace(PACKAGE, "").as_bytes()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input.as_bytes()
+        );
+        let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+        blank.batch(dump.items(), mode).unwrap();
+    }
+    let commit = f.apply(remove("/ ole[linked=false]")).unwrap();
+    assert_eq!(
+        commit.file().to_bytes().unwrap(),
+        input.replace(PACKAGE, "").as_bytes()
+    );
+}
+
+#[test]
+fn malformed_payload_cannot_swallow_the_next_object_or_its_text() {
+    let bad = PACKAGE.replace("29000000", "ffffffff");
+    let input = format!(r"{{\rtf1\ansi\b{bad}{PACKAGE}tail\par}}");
+    let f = open_bytes(input.as_bytes()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let report = f.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.skipped[0].code, Code::CorruptFile);
+    assert_eq!(report.saved[0].node, "/ole[2]");
+    assert_eq!(
+        f.apply(remove("/ ole")).unwrap().file().to_bytes().unwrap(),
+        br"{\rtf1\ansi\b tail\par}"
+    );
+}
+
+#[test]
+fn high_bytes_and_compressed_groups_map_back_to_original_transport() {
+    let input = format!(r"{{\rtf1\ansi{{\footer text @ {PACKAGE} end\par}} @ {LINK} after\par}}");
+    let input: Vec<_> = input
+        .bytes()
+        .map(|b| if b == b'@' { 0xe9 } else { b })
+        .collect();
+    for bytes in [
+        input.clone(),
+        litchi_rtf::transport::compress(&input, true, Default::default()).unwrap(),
+    ] {
+        let f = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(prop(&f, "/ole[1]", "name"), "report.txt");
+        let commit = f.apply(remove("/ole[1]")).unwrap();
+        assert_eq!(prop(commit.file(), "/ole[1]", "name"), "Book");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        if bytes == input {
+            let at = input
+                .windows(PACKAGE.len())
+                .position(|s| s == PACKAGE.as_bytes())
+                .unwrap();
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                [&input[..at], &input[at + PACKAGE.len()..]].concat()
+            );
+        }
+    }
+}
+
+#[test]
+fn an_empty_packaged_file_keeps_its_name() {
+    let empty = PACKAGE
+        .replace("29000000", "26000000")
+        .replace("03000000616263", "00000000");
+    let f = open_bytes(format!(r"{{\rtf1\ansi {empty}\par}}").into_bytes()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let files = f.extract("/ole[1]", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(files.saved[0].path, dir.path().join("report.txt"));
+    assert!(fs::read(&files.saved[0].path).unwrap().is_empty());
+}
+
+#[test]
+fn too_many_story_objects_leave_ordinary_text_readable() {
+    let objects = r"{\object}".repeat(litchi_rtf::MAX_EMBEDDED_OBJECTS + 1);
+    let input = format!(r"{{\rtf1\ansi{{\header {objects}\par}}Hello\par}}");
+    let file = open_bytes(input.into_bytes()).unwrap();
+    assert!(file.get("/body/p[1]").is_ok());
+    assert_eq!(file.get("/ole[1]").unwrap_err().code(), Code::LimitExceeded);
+}

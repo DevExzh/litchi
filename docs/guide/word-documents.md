@@ -1816,6 +1816,23 @@ language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
 
+## Embedded and linked objects in RTF documents
+
+Use `/ole[N]` to address objects in source order across the body, table cells,
+headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
+application and `linked` for an external reference.
+
+```sh
+litchi query report.rtf ole
+litchi get report.rtf 'ole[linked=false]' --save attachments
+litchi remove report.rtf '/ole[1]'
+```
+
+Extraction keeps a packaged file's name when available and never follows a
+link. `fileSize` reports the size of the packaged file or a known native
+data stream in bytes. Removing an object also removes its cached
+preview. Dumps warn when they omit objects.
+
 ## Hyperlinks in RTF documents
 
 Add a `hyperlink` under a body paragraph. Use `url` for a file or web
