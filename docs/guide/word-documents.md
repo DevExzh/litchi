@@ -191,6 +191,9 @@ in a tracked insertion keeps it in that insertion, with the same author.
 Rejecting the insertion removes the added run too. When the anchor is a
 direct run, `--after` puts the new run, field, picture, link or inline equation
 before any control, revision or range marker that follows it.
+For a MathType or Equation Editor object in its own run, you can also
+anchor a new run with `--before '/body/p[1]/equation[1]'` or
+`--after '/body/p[1]/equation[1]'` when adding to `/body/p[1]`.
 
 When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
