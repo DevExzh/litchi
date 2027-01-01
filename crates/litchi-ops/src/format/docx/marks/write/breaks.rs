@@ -3,7 +3,7 @@
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
 use litchi_docx::RunBreakType;
-use litchi_docx::document::{ElementPath, ElementStep};
+use litchi_docx::document::ElementPath;
 
 use super::super::{BREAK_REGISTRY, MarkValue, breaks};
 use super::{error, paragraph_node};
@@ -60,32 +60,17 @@ impl Docx {
     ) -> Result<(Commit, Path<'static>)> {
         let path = element_path(parent)?;
         let kind = break_type(node.props(), Operation::Add)?.unwrap_or(RunBreakType::Page);
-        let Value::Paragraph { paragraph, .. } = &parent.value else {
-            return Err(refusal("the break parent holds no paragraph"));
-        };
-        let locations = run_locations(self, paragraph)?;
-        let at =
-            nested::sibling_position(self, parent, Kind::Run, locations.len(), node.placement())?;
-        let direct = match at {
-            None => None,
-            Some(index) if index >= locations.len() => None,
-            Some(index) => match locations.get(index).map(Vec::as_slice) {
-                Some([ElementStep::Run(run)]) => Some(*run),
-                _ => {
-                    return Err(refusal("a break goes beside a direct run of the paragraph"));
-                },
-            },
-        };
+        let (direct, at) = nested::inline_anchor(self, parent, node.placement())?;
         // The new break's ordinal: the breaks of the runs before it.
         let before = breaks(&parent.value)?
             .iter()
-            .filter(|(_, run)| at.is_none_or(|at| *run < at))
+            .filter(|(_, run)| *run < at)
             .count();
         self.owner().check_source()?;
         let mut edit = WorkEdit::from(editor)?;
         match &mut edit {
-            WorkEdit::Eager(edit) => edit.insert_break_at(&path, direct, kind),
-            WorkEdit::Source(edit) => edit.insert_break_at(&path, direct, kind),
+            WorkEdit::Eager(edit) => edit.insert_anchored_break(&path, direct, kind),
+            WorkEdit::Source(edit) => edit.insert_anchored_break(&path, direct, kind),
         }
         .map_err(Error::from)?;
         let commit = edit.commit(self)?;
