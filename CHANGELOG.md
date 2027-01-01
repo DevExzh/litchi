@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In PPTX, remove unused slide masters and layouts, move table rows and columns while keeping merges intact, and split a merged range from any of its cells.
 - In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
