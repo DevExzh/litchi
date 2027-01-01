@@ -731,6 +731,13 @@ keeps its text, author, initials, valid date and position. PowerPoint 2024
 ignores ODP comments and drops them on save. Check the dump warnings for
 omitted formatting, unsupported roles and content beyond replay limits.
 
+## Reading ODP charts
+
+Use `get` on a path such as `/slide[1]/chart[1]` or `query` for `chart`.
+For an embedded chart, `chartType` uses the same names as in ODT, including
+`column` for vertical bars, `bar` for horizontal bars, `pie` and `doughnut`.
+Each series keeps its own ODF class in `chartType`.
+
 ## Accessible text in ODP and FODP
 
 Set `title` and `description` on a shape, group, connector, chart or embedded
