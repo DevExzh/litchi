@@ -150,8 +150,10 @@ pub fn doc_to_docx(
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
-    let document = read_doc(source, &mut recorder)?;
-    let package = write_docx((document, Default::default()), &mut recorder)?;
+    let mut resources = model::CompositionResources::default();
+    let (document, text) = from_doc::read(source, &mut recorder, Some(&mut resources))?;
+    audit_source_doc_shape(source, &document, text, &mut recorder)?;
+    let package = write_docx((document, resources), &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -223,8 +225,9 @@ fn fit_font_table(table: &mut litchi_docx::font::Table) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "odt", feature = "rtf"))]
 fn read_doc(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<model::Document> {
-    let (model, main_source_text) = from_doc::read(package, recorder)?;
+    let (model, main_source_text) = from_doc::read(package, recorder, None)?;
     audit_source_doc_shape(package, &model, main_source_text, recorder)?;
     Ok(model)
 }
@@ -1674,7 +1677,8 @@ mod tests {
     fn a_table_story_audit_keeps_the_entire_native_text() {
         let source = fixture("commented-table.doc");
         let options = Options::new();
-        let (mut model, cached) = from_doc::read(&source, &mut Recorder::new(&options)).unwrap();
+        let (mut model, cached) =
+            from_doc::read(&source, &mut Recorder::new(&options), None).unwrap();
         let text = cached.expect("the table required the complete main story");
         assert!(!text.is_empty());
         assert_eq!(
