@@ -193,8 +193,9 @@ fn scan_grid(
     selected: Option<&mut Vec<Reference>>,
     require_complete: bool,
 ) -> Result<References> {
+    let decoded = crate::raw::worksheet::encoding::utf8(xml)?;
     let semantic = litchi_ooxml_common::mce::process_markup_compatibility(
-        xml,
+        &decoded,
         &Default::default(),
         &Default::default(),
     )?;
@@ -219,6 +220,8 @@ pub(crate) fn relocate(
     shift: impl Fn(usize) -> Option<usize>,
     limits: &litchi_opc::SourceLimits,
 ) -> Result<Option<Vec<u8>>> {
+    let decoded = crate::raw::worksheet::encoding::utf8(xml)?;
+    let xml = decoded.as_ref();
     let mut output = Vec::new();
     let mut copied = 0;
     visit_grid(xml, floor, None, |index, span| {
@@ -769,5 +772,10 @@ mod tests {
         let census = scan_references(xml.as_bytes(), 2).unwrap();
         assert_eq!(census.count, 1);
         assert_eq!(census.first_missing, Some(2));
+        let wide = std::iter::once(0xfeff)
+            .chain(xml.encode_utf16())
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>();
+        assert_eq!(scan_references(&wide, 2).unwrap(), census);
     }
 }
