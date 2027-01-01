@@ -323,6 +323,25 @@ pub(super) fn plans(
     Ok(plans)
 }
 
+#[cold]
+pub(super) fn history_advice(error: Error) -> Error {
+    use std::error::Error as _;
+    if matches!(
+        error
+            .source()
+            .and_then(|cause| cause.downcast_ref::<super::TransactionError>()),
+        Some(super::TransactionError::Limit {
+            kind: LimitKind::SnapshotBytes,
+            ..
+        })
+    ) {
+        return error.with_suggestion(
+            "add the clips in several smaller batches to stay within the edit history size limit",
+        );
+    }
+    error
+}
+
 pub(super) fn add(
     file: &Ppt,
     parent: &Node<'_>,

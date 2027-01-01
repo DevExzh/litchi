@@ -4,6 +4,7 @@ use super::{Error, Position, Refusal, Result, Transaction, blank};
 use crate::{RecordType, record_wire as wire};
 use std::collections::BTreeMap;
 
+mod comments;
 mod resources;
 mod timing;
 use resources::Resources;
@@ -70,7 +71,7 @@ impl Transaction {
             return Err(unsupported());
         }
         let notes = super::read_payload_u32(atom, 24)?;
-        let timed = timing::check(source)?;
+        let extensions = timing::check(source)?;
         let master_id = super::read_payload_u32(atom, 20)?;
         super::require_master(&self.document, master_id)?;
         // Resolve the text against its original drawing and outline. Only the
@@ -103,7 +104,10 @@ impl Transaction {
         super::order::outline(&owner.working, index)?;
         let mut resources = Resources::default();
         let allocation = blank::allocate(&self.working, &self.inserted_records)?;
-        let record = self.copy_page(bytes, allocation, timed, &mut resources)?;
+        let mut record = self.copy_page(bytes, allocation, extensions.timed, &mut resources)?;
+        if extensions.comments {
+            comments::reindex(self, &mut record, &mut resources)?;
+        }
         let group = owner.working.document.edit().slide_group(index)?;
         let mut payload = super::SlidePayload {
             record,
@@ -112,26 +116,80 @@ impl Transaction {
             pictures: Vec::new(),
         };
         let mut note_id = 0;
+        let mut page = None;
         if notes != 0 {
             let doc = &self.working.document;
             let list = doc
                 .structure()
                 .notes_list_child_index()
                 .ok_or_else(bad_notes)?;
+            let mut persist = None;
             for entry in &doc.record().children[list].children {
-                note_id = note_id.max(super::read_payload_u32(&entry.data, 12)?);
+                let id = super::read_payload_u32(&entry.data, 12)?;
+                if id == notes
+                    && persist
+                        .replace(super::read_payload_u32(&entry.data, 0)?)
+                        .is_some()
+                {
+                    return Err(bad_notes());
+                }
+                note_id = note_id.max(id);
             }
-            note_id = note_id
-                .checked_add(1)
-                .filter(|id| *id <= 0x7fff_ffff)
+            let reader = self.working_presentation()?;
+            let persist = persist.ok_or_else(bad_notes)?;
+            let bytes = reader.record_bytes_in_snapshot(persist)?;
+            let atom = blank::find_nested(bytes, &[RecordType::NotesAtom as u16])?
                 .ok_or_else(bad_notes)?;
+            let owner = super::read_payload_u32(atom, 8)?;
+            let owner_index = doc
+                .slides()
+                .iter()
+                .position(|s| s.slide_id() == owner)
+                .ok_or_else(bad_notes)?;
+            let slide = reader.slide_at(owner_index)?.ok_or_else(bad_notes)?;
+            if slide
+                .speaker_notes()?
+                .is_none_or(|p| p.notes_id() != notes || p.persist_id() != persist)
+            {
+                return Err(bad_notes());
+            }
+            // PowerPoint displays a shared page on the first referring
+            // slide only, even when NotesAtom names a later slide.
+            let mut visible = true;
+            for earlier in &self.document.slides()?[..from.get()] {
+                let pid = earlier.persist_id();
+                let record = match self.inserted_records.get(&pid) {
+                    Some(bytes) => bytes,
+                    None => reader.record_bytes_in_snapshot(pid)?,
+                };
+                let atom = blank::find_nested(record, &[RecordType::SlideAtom as u16])?
+                    .ok_or_else(bad_notes)?;
+                if super::read_payload_u32(atom, 24)? == notes {
+                    visible = false;
+                    break;
+                }
+            }
+            if visible {
+                page = Some((reader, persist));
+                note_id = note_id
+                    .checked_add(1)
+                    .filter(|id| *id <= 0x7fff_ffff)
+                    .ok_or_else(bad_notes)?;
+            } else {
+                note_id = 0;
+            }
             payload.record[32..36].copy_from_slice(&note_id.to_le_bytes());
         }
         self.insert_payloads(destination, vec![payload])?;
-        if notes != 0 {
+        if let Some((reader, persist)) = page {
             let slide = self.document.slides()?[destination.get()];
             resources.reserve_slide(slide.persist_id());
-            self.copy_notes(index, notes, note_id, slide.slide_id(), &mut resources)?;
+            self.copy_notes(
+                reader.record_bytes_in_snapshot(persist)?,
+                note_id,
+                slide.slide_id(),
+                &mut resources,
+            )?;
         }
         resources.publish(self)?;
         if lost_effects != 0 {
@@ -145,26 +203,18 @@ impl Transaction {
 
     fn copy_notes(
         &self,
-        index: usize,
-        old: u32,
+        bytes: &[u8],
         id: u32,
         slide_id: u32,
         resources: &mut Resources,
     ) -> Result<()> {
-        let reader = self.working_presentation()?;
-        let source = reader.slide_at(index)?.ok_or_else(bad_notes)?;
-        let notes = source.speaker_notes()?.ok_or_else(bad_notes)?;
-        if notes.slide_id_ref() != source.slide_id() || notes.notes_id() != old {
-            return Err(bad_notes());
-        }
-        let bytes = reader.record_bytes_in_snapshot(notes.persist_id())?;
         let atom =
             blank::find_nested(bytes, &[RecordType::NotesAtom as u16])?.ok_or_else(bad_notes)?;
         if atom.len() != 16 || bytes.get(8..24) != Some(atom) {
             return Err(bad_notes());
         }
         let allocation = blank::allocate(&self.working, &self.inserted_records)?;
-        let mut page = self.copy_page(bytes, allocation, timing::check(bytes)?, resources)?;
+        let mut page = self.copy_page(bytes, allocation, timing::check(bytes)?.timed, resources)?;
         page[16..20].copy_from_slice(&slide_id.to_le_bytes());
         let pid = resources.insert(self, &page)?;
         let doc = resources
