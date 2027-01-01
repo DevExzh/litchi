@@ -86,7 +86,10 @@ pub(super) fn replace_text<P: Clone>(
         } else {
             refused.into()
         };
-        let replacements = pieces(&story, &current, &text, refused)?;
+        let mut replacements = pieces(&story, &current, &text, refused)?;
+        if equation {
+            keep_unchanged_edges(&mut replacements, &current, &text);
+        }
         edit.substitute(&story, &replacements)?;
     }
     Ok(())
@@ -128,6 +131,53 @@ pub(super) fn pieces(
         return Err(refused);
     }
     Ok(replacements)
+}
+
+/// Share the new text so that what it has in common with the old text at
+/// either end stays on its side of an equation. Only the changed middle is
+/// divided by position, over the pieces it touches.
+fn keep_unchanged_edges(pieces: &mut [Replacement], old: &str, new: &str) {
+    let common = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
+        pairs
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum()
+    };
+    let head = common(&mut old.chars().zip(new.chars()));
+    let tail = common(&mut old[head..].chars().rev().zip(new[head..].chars().rev()));
+    let changed = head..old.len() - tail;
+    let mut middle = &new[head..new.len() - tail];
+    let touches = |range: &std::ops::Range<usize>| {
+        range.start < changed.end && changed.start < range.end
+            || changed.is_empty() && range.start <= head && head <= range.end
+    };
+    let mut left = pieces.iter().filter(|p| touches(&p.range())).count();
+    if changed.is_empty() {
+        // An insertion between two pieces belongs to the first of them.
+        left = left.min(1);
+    }
+    for piece in pieces {
+        let range = piece.range();
+        let mut text = old[range.start..range.end.min(head).max(range.start)].to_owned();
+        if left > 0 && touches(&range) {
+            left -= 1;
+            let count = old[range.start.max(changed.start)..range.end.min(changed.end)]
+                .chars()
+                .count();
+            let end = if left == 0 {
+                middle.len()
+            } else {
+                middle
+                    .char_indices()
+                    .nth(count)
+                    .map_or(middle.len(), |(byte, _)| byte)
+            };
+            text.push_str(&middle[..end]);
+            middle = &middle[end..];
+        }
+        text.push_str(&old[range.start.max(changed.end).min(range.end)..range.end]);
+        *piece = Replacement::new(0, range, text);
+    }
 }
 
 pub(super) use super::super::word::SHADING_PATTERNS;
