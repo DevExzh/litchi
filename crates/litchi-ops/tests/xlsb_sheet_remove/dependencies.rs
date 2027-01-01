@@ -180,3 +180,29 @@ fn parameter_refusals_identify_the_connection_and_parameter() {
         assert!(!error.message().contains("Provider="));
     }
 }
+
+#[test]
+fn excel_formula_groups_survive_deletion_of_a_peer_or_their_input_sheet() {
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let same = remove(bytes, SECOND);
+    let tab = "/xl/worksheets/sheet1.bin";
+    assert_eq!(part(&same, tab), part(bytes, tab));
+    let lost = remove(bytes, FIRST);
+    let result = open_owner(&lost, true);
+    let node = result.get("/Sheet2/D4").unwrap();
+    let view = node.view();
+    let property = |key: &str| {
+        view.format()
+            .unwrap()
+            .find(|p| p.key() == key)
+            .map(|p| p.value().to_string())
+    };
+    let formula = property("formula").unwrap();
+    assert!(
+        formula.contains("#REF!A4:B7") && formula.contains("#REF!A4:A7"),
+        "{formula}"
+    );
+    assert_eq!(property("cachedValue"), None);
+    assert_eq!(property("arrayref").as_deref(), Some("D4:E5"));
+}
