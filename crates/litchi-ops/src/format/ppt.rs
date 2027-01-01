@@ -308,16 +308,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         follow_up: "Resolve review history or change the active slide show range in PowerPoint",
         reason: "If review history or a numbered slide show range blocks slide removal, resolve the reviews or change the range in PowerPoint.",
     },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "slide",
-            context: "native-visibility-record",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Use one valid timing record per slide",
-        reason: "A transition speed needs an effect, so set the effect before or alongside the speed.",
-    },
 ];
 
 pub(crate) use views::{Json as ViewJson, view_json, view_to};

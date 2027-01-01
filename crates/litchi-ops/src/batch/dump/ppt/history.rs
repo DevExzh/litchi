@@ -26,6 +26,7 @@ pub(super) struct History {
     past: usize,
     slides: usize,
     text: usize,
+    peak_text: usize,
     /// The bytes of each slide record.
     sizes: Vec<usize>,
 }
@@ -38,6 +39,7 @@ impl Default for History {
             past: 0,
             slides: 0,
             text: 0,
+            peak_text: 0,
             sizes: Vec::new(),
         }
     }
@@ -65,6 +67,11 @@ impl History {
         self.file.saturating_mul(count)
     }
 
+    pub(super) fn timing_may_split(&self) -> bool {
+        // At most 28 additional text bytes per slide, including the delay.
+        self.peak_text + 28 * GROUP > GROUP_TEXT
+    }
+
     fn close(&mut self) {
         self.past = self.total();
         self.file += self.list;
@@ -89,6 +96,7 @@ impl History {
         }
         self.slides += 1;
         self.text += text;
+        self.peak_text = self.peak_text.max(self.text);
         self.file += SLIDE + name;
         self.sizes.push(SLIDE + name);
         self.list += 112 + outline;
