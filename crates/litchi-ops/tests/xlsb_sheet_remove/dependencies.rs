@@ -187,22 +187,34 @@ fn excel_formula_groups_survive_deletion_of_a_peer_or_their_input_sheet() {
         include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
     let same = remove(bytes, SECOND);
     let tab = "/xl/worksheets/sheet1.bin";
-    assert_eq!(part(&same, tab), part(bytes, tab));
-    let lost = remove(bytes, FIRST);
-    let result = open_owner(&lost, true);
-    let node = result.get("/Sheet2/D4").unwrap();
-    let view = node.view();
-    let property = |key: &str| {
-        view.format()
+    // The view selects the remaining sheet. Its cell records stay intact.
+    let cells = |bytes: &[u8]| {
+        let data = part(bytes, tab);
+        let at = Records::new(&data, Default::default())
+            .map(Result::unwrap)
+            .find(|r| r.kind() == kind::BEGIN_SHEET_DATA)
             .unwrap()
-            .find(|p| p.key() == key)
-            .map(|p| p.value().to_string())
+            .offset();
+        data[at..].to_vec()
     };
-    let formula = property("formula").unwrap();
-    assert!(
-        formula.contains("#REF!A4:B7") && formula.contains("#REF!A4:A7"),
-        "{formula}"
-    );
-    assert_eq!(property("cachedValue"), None);
-    assert_eq!(property("arrayref").as_deref(), Some("D4:E5"));
+    assert_eq!(cells(&same), cells(bytes));
+    let lost = remove(bytes, FIRST);
+    // FILTER is opaque in the CLI. Its sheet references use slot zero,
+    // which Excel marks deleted without altering the member pointers.
+    let package = litchi_xlsb::Package::from_bytes(&lost).unwrap();
+    let book = package.workbook().unwrap();
+    let sheet = book.worksheet(0).unwrap();
+    let workbook = part(&lost, "/xl/workbook.bin");
+    let links = Records::new(&workbook, Default::default())
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::EXTERN_SHEET)
+        .unwrap();
+    assert_eq!(&links.payload()[8..16], &[0xff; 8]);
+    for row in 3..=4 {
+        for col in 3..=4 {
+            let cell = sheet.get_cell(row, col).unwrap();
+            assert_eq!(cell.formula_range().as_deref(), Some("D4:E5"));
+            assert_eq!(cell.formula_flags().unwrap() & 2, 2);
+        }
+    }
 }
