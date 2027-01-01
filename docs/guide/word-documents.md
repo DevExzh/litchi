@@ -1834,7 +1834,8 @@ litchi remove survey.rtf '/formfield[3]'
 
 Use `text` or `value` to fill a regular text input or select an entry by
 its label. In an unprotected document you can also rename a field with
-`name`, change `enabled` or replace its list of up to 25 choices. A document
+`name`, change `enabled` or replace its list of up to 25 choices. Use up
+to 20 characters for a field name and 255 for each choice. A document
 protected for form filling accepts only value changes on enabled fields.
 Use Word to insert a field or change its type. A dump warns when it omits
 form controls.

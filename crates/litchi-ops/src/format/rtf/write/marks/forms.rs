@@ -85,7 +85,12 @@ impl<'a> Settings<'a> {
         Ok(s)
     }
 
-    fn plan(&self, f: &FormField<'_>, multiple: bool) -> Result<FormUpdate<'_>> {
+    fn plan(
+        &self,
+        f: &FormField<'_>,
+        current: Option<&str>,
+        multiple: bool,
+    ) -> Result<FormUpdate<'_>> {
         let mut change = FormUpdate {
             name: self.name,
             enabled: self.enabled,
@@ -95,15 +100,25 @@ impl<'a> Settings<'a> {
             if multiple {
                 return Err(invalid(key, "rename one form field at a time"));
             }
-            if f.name.as_deref() != Some(name)
-                && (name.encode_utf16().count() > 20
-                    || !name.starts_with(char::is_alphabetic)
-                    || !name.chars().all(|c| c == '_' || c.is_alphanumeric()))
-            {
-                return Err(invalid(
-                    key,
-                    "start the name with a letter and use up to 20 letters, digits or underscores",
-                ));
+            if f.name.as_deref() != Some(name) {
+                if name.is_empty()
+                    || name.starts_with('_')
+                    || name.chars().count() > 40
+                    || !name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                {
+                    return Err(invalid(
+                        key,
+                        "use a bookmark name with letters, digits, dots, hyphens or underscores",
+                    ));
+                }
+                if name.encode_utf16().count() > 20 {
+                    return Err(unsupported(
+                        key,
+                        "Word truncates RTF form field names. Use up to 20 characters",
+                    ));
+                }
             }
         }
         for (i, kind) in [
@@ -122,20 +137,20 @@ impl<'a> Settings<'a> {
         }
         match f.field_type {
             FormFieldType::Text => {
-                if let (Some(key), Some(text)) = (self.keys[2], self.text) {
+                if let (Some(key), Some(text)) = (self.keys[2], self.text)
+                    && Some(text) != current
+                {
                     if text.chars().any(char::is_control)
                         || text.len() > 65536
                         || f.max_length
                             .is_some_and(|n| n > 0 && text.encode_utf16().count() > usize::from(n))
                     {
-                        return Err(invalid(
+                        return Err(unsupported(
                             key,
                             "use one line of text within the field's length limit",
                         ));
                     }
-                    if f.text_type.is_some_and(|t| t != FormTextType::Regular)
-                        && text != f.result_text
-                    {
+                    if f.text_type.is_some_and(|t| t != FormTextType::Regular) {
                         return Err(unsupported(
                             key,
                             "change formatted or calculated form values in Word",
@@ -153,17 +168,20 @@ impl<'a> Settings<'a> {
             FormFieldType::DropDown
                 if self.items.is_some() || self.result.is_some() || self.text.is_some() =>
             {
-                if let (Some(key), Some(items)) = (self.keys[4], self.items.as_deref()) {
+                if let (Some(key), Some(items)) = (self.keys[4], self.items.as_deref())
+                    && items != f.list_entries
+                {
                     if !(1..=25).contains(&items.len())
-                        || items.iter().any(|s| {
-                            s.is_empty()
-                                || s.chars().any(char::is_control)
-                                || s.encode_utf16().count() > 50
-                        })
+                        || items
+                            .iter()
+                            .any(|s| s.is_empty() || s.chars().any(char::is_control))
                     {
-                        return Err(invalid(
+                        return Err(invalid(key, "supply 1 to 25 nonempty single-line choices"));
+                    }
+                    if items.iter().any(|s| s.encode_utf16().count() > 255) {
+                        return Err(unsupported(
                             key,
-                            "supply 1 to 25 nonempty choices of up to 50 characters each",
+                            "Word truncates RTF drop-down labels. Use up to 255 characters per label",
                         ));
                     }
                     if f.default_result
@@ -183,7 +201,14 @@ impl<'a> Settings<'a> {
                             .items
                             .map_or_else(|| f.list_entries[i] == text, |items| items[i] == text)
                     };
-                    (0..count).find(matches).map(|i| i as u8)
+                    if let Some(i) = f.effective_result()
+                        && usize::from(i) < count
+                        && matches(&usize::from(i))
+                    {
+                        Some(i)
+                    } else {
+                        (0..count).find(matches).map(|i| i as u8)
+                    }
                 } else {
                     self.result.or_else(|| f.effective_result())
                 };
@@ -220,7 +245,7 @@ pub(super) fn edit(
             .ok_or_else(|| Error::new(Code::PathNotFound, "missing RTF form field"))?;
         let patch = settings
             .as_ref()
-            .map(|s| s.plan(form, targets.len() > 1))
+            .map(|s| s.plan(form, file.package().form_result(i), targets.len() > 1))
             .transpose()?;
         if let (Some(s), Some(p)) = (&settings, patch) {
             if file.document().protection().is_protected() {
