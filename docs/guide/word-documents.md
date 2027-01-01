@@ -1116,9 +1116,12 @@ litchi remove report.odt '/body/chart[1]' --out revised.odt
 ```
 
 Both kinds report the frame name and dimensions when present. Charts also
-report the ODF chart type, title, legend position, axis titles, series
-count and alternative text when available. Other objects report their
-content type and, for a single file, its size in bytes.
+report the chart type, title, legend position, axis titles, series
+count and alternative text when available. For Writer charts, `chartType`
+reports `column` for upright columns and `bar` for horizontal bars.
+Other objects report their content type and, for a single file, its size
+in bytes. Editing the surrounding text preserves the embedded files
+and their individual document versions.
 
 Extraction saves the embedded file or assembles a standalone OpenDocument
 package from its directory. Removing a frame keeps resources still in use
