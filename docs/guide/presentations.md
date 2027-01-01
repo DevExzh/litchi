@@ -633,7 +633,14 @@ warnings, including the slide and the affected connectors or animations.
 PowerPoint shows no text on a connector, so `text` is refused there. Put a
 text box beside the line for a label.
 
-## Master and layout drawings in PPTX
+## Masters and layouts in PPTX
+
+Remove an unused layout with `litchi remove deck.pptx '/slideMaster[1]/slideLayout[2]'`.
+The shorter path `/slideLayout[2]` counts layouts across all masters in order.
+Removing `/slideMaster[2]` also removes its layouts. Shared resources stay in
+the presentation. If slides still use the master or layout, the error lists
+their numbers. Assign those slides another layout first. PowerPoint requires
+at least one master.
 
 Use `/slideMaster[1]` as the parent to add a drawing to the first master.
 Use `/slideMaster[1]/slideLayout[2]` for its second layout. Remove a drawing
@@ -766,6 +773,13 @@ writable paragraph and run formatting. A comment needs an author. Replay
 keeps its text, author, initials, valid date and position. PowerPoint 2024
 ignores ODP comments and drops them on save. Check the dump warnings for
 omitted formatting, unsupported roles and content beyond replay limits.
+
+## Reading ODP charts
+
+Use `get` on a path such as `/slide[1]/chart[1]` or `query` for `chart`.
+For an embedded chart, `chartType` uses the same names as in ODT, including
+`column` for vertical bars, `bar` for horizontal bars, `pie` and `doughnut`.
+Each series keeps its own ODF class in `chartType`.
 
 ## Accessible text in ODP and FODP
 
@@ -901,6 +915,11 @@ group itself can prevent replay of the group.
 
 To reorder existing drawings, set `zorder` on shapes and connectors or
 move a drawing before or after another drawing on the slide.
+
+Removing a drawing or slide from an ODP file also removes its embedded
+documents, preview images, pictures and media when the last reference goes
+away. A preview and its document can be shared independently. Resources
+stay in the file when their ownership is uncertain.
 
 ## Rotation and mirroring in ODP and FODP
 
@@ -1359,15 +1378,21 @@ To merge a rectangle, set `colspan` (also `gridSpan`) and `rowspan` on its
 top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
 The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
-the first. Setting one span preserves the other. Set both spans to 1 to
-split the rectangle. PowerPoint displays the top-left cell. Formatting a
-covered cell changes that visible cell. Reads also show the visible format
+the first. Setting one span preserves the other. Set both spans to 1 on any
+cell in the rectangle to split it. PowerPoint displays the top-left cell.
+Formatting a covered cell changes that visible cell. Reads show its format
 except for borders, which describe each physical edge. To replace the
 visible text, address the top-left cell directly. Each covered cell
 keeps its own text, which is visible again after a split. Inserting a row or
 column inside a merge expands it, and removing one shrinks it. Merges
 cannot overlap. To change a merged border, set it on the table or split
 the merged cell first.
+
+Use `move` to reorder rows or columns within a table. For example,
+`litchi move deck.pptx '/slide[1]/table[1]/tr[3]' --index 0` moves the third
+row to the top. A horizontal merge travels with its row, and a vertical
+merge travels with its column. If the move would separate merged cells,
+split them first.
 
 A cell can take replacement text together with its borders, wrapping,
 text direction and paragraph spacing. A cell border

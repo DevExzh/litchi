@@ -126,3 +126,129 @@ fn removing_a_commented_table_keeps_the_comment_author() {
         .to_string();
     assert!(comment.contains("Checked"));
 }
+
+#[test]
+fn a_theme_preset_supplies_the_first_or_replacement_table() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Keynote)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file;
+    let emptied = |name| reopen(&fixture(name).remove(FIRST).unwrap());
+    for file in [
+        blank,
+        fixture("basic.key"),
+        emptied("slide-table-read-native.key"),
+        emptied("table-discovery.key"),
+        emptied("slide-table-merges-native.key"),
+    ] {
+        let mut add = BatchItem::new("add");
+        add.path = Some("/slide[1]".into());
+        add.kind = Some("table".into());
+        add.props = Some(litchi_ops::Props::from_wire([
+            ("name", "New"),
+            ("data", "a,b;c,d"),
+        ]));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch([add.clone()], mode).unwrap();
+            assert!(
+                matches!(commit.value()[0], ItemResult::Applied(_)),
+                "{:?}",
+                commit.value()
+            );
+            let result = reopen(commit.file());
+            assert_eq!(name(&result, FIRST), "New");
+            assert_eq!(
+                result
+                    .get("/slide[1]/table[1]/tr[2]/tc[2]")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("d")
+            );
+            assert!(result.validate().unwrap().is_valid());
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+            assert!(
+                reopen(&result.remove(FIRST).unwrap())
+                    .validate()
+                    .unwrap()
+                    .is_valid()
+            );
+        }
+    }
+}
+
+#[test]
+fn hiding_a_placeholder_preserves_other_objects_animations() {
+    use litchi_keynote::{Package, SlideSelector};
+    let builds = |file: &File| {
+        let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let slide = SlideSelector::index(0);
+        let drawables = package.slide_drawable_list(slide).unwrap();
+        package
+            .slide_build_list(slide)
+            .unwrap()
+            .iter()
+            .map(|build| {
+                let target = &drawables[build.drawable().as_index()];
+                (
+                    target.kind(),
+                    target.geometry(),
+                    build.settings().clone(),
+                    build.chunks(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let file = fixture("media-comments-baseline-native.key");
+    let path = "/slide[1]/placeholder[1]";
+    let before = builds(&file);
+    assert!(!before.is_empty());
+    let commit = file.edit(|edit| edit.remove(path)).unwrap();
+    let hidden = reopen(commit.file());
+    assert_eq!(builds(&hidden), before);
+    let visible = hidden
+        .set(path, props! {Key::wire("hidden") => false})
+        .unwrap();
+    assert_eq!(builds(&reopen(&visible)), before);
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn a_slide_style_override_explains_why_a_placeholder_cannot_be_hidden() {
+    let file = fixture("chart-grid-authored-native.key");
+    let path = "/slide[1]/placeholder[1]";
+    let error = file.remove(path).unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .to_string()
+            .contains("slide style")
+    );
+    let error = file
+        .set(path, props! {Key::wire("hidden") => true})
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("hidden"));
+}
+
+#[test]
+fn media_can_be_removed_beside_a_table() {
+    let file = fixture("media-comments-baseline-native.key")
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "a,b;c,d"),
+        )
+        .unwrap()
+        .file;
+    for path in ["/slide[1]/video[1]", "/slide[1]/audio[1]"] {
+        let result = reopen(&file.remove(path).unwrap());
+        assert!(result.validate().unwrap().is_valid(), "{path}");
+        assert_eq!(name(&result, FIRST), name(&file, FIRST));
+    }
+}

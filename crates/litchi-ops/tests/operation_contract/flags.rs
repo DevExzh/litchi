@@ -451,13 +451,15 @@ impl Checks {
             "link=https://example.com",
         );
         self.check("equation", &deck, S, &["latex=x^2"], "latex=x^3");
-        self.check(
-            "slideMaster",
-            &deck,
-            "/slideMaster[1]",
-            &[],
-            "background=FF0000",
-        );
+        let (masters, path) = if self.format == Pptx {
+            (
+                fixture("ooxml/pptx/shape-soft-edges.pptx"),
+                "/slideMaster[2]",
+            )
+        } else {
+            (deck.clone(), "/slideMaster[1]")
+        };
+        self.check("slideMaster", &masters, path, &[], "background=FF0000");
         self.check("theme", &deck, "/theme", &[], "accent1=123456");
         let grid = self.check("table", &deck, S, &["rows=2", "cols=2"], "width=4in");
         self.check(

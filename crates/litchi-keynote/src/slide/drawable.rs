@@ -28,7 +28,8 @@
 //! # }
 //! ```
 //!
-//! Supported: geometry of text boxes, shapes, images and placeholders;
+//! Supports frames of text boxes, shapes, images, placeholders, movies,
+//! straight lines, groups, charts and tables, and audio control positions,
 //! plain text of text boxes and shapes ([`Edit::set_text`], a minimal-span
 //! rewrite of the drawable's own storage);
 //! removal of text boxes, shapes, lines and images with their private
@@ -39,7 +40,7 @@
 //! ([`Edit::add_table`]); table cell values; character runs. Refused with
 //! [`Refusal::Unsupported`]: removing tables, charts, groups, movies, audio
 //! and placeholders, removing drawables referenced by builds or other
-//! objects, geometry of tables, charts, groups, lines and movies, and
+//! objects, attached connection lines and
 //! character-style writes ([`Unsupported::TextStyling`]).
 
 pub use crate::package::slide_drawable::{

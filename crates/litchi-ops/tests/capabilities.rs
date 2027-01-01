@@ -1115,7 +1115,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                                 | "ref"
                         )))
                 || (matches!(element.name(), "row" | "column")
-                    && matches!(property.name(), "outline" | "value" | "formula"))
+                    && matches!(property.name(), "outline" | "value" | "formula" | "type"))
                 || (element.name() == "sheet" && property.name() == "merge");
             assert_eq!(property.get(), !write_only, "{}", property.name());
             let sheet_write = element.name() == "sheet"
@@ -1131,6 +1131,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "collapsed"
                         | "value"
                         | "formula"
+                        | "type"
                 );
             assert_eq!(
                 property.set(),
@@ -2209,6 +2210,8 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
             matches!(
                 element.name(),
                 "slide"
+                    | "slideMaster"
+                    | "slideLayout"
                     | "shape"
                     | "placeholder"
                     | "picture"
@@ -2270,6 +2273,8 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
             matches!(
                 element.name(),
                 "slide"
+                    | "slideMaster"
+                    | "slideLayout"
                     | "shape"
                     | "placeholder"
                     | "picture"

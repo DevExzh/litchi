@@ -10,7 +10,7 @@ use litchi_core::Position;
 use litchi_opc::PackURI;
 use litchi_opc::constants::content_type as ct;
 
-use super::{Edit, invalid};
+use super::{Edit, design::DrawingPart, invalid};
 use crate::Result;
 
 impl Edit {
@@ -34,8 +34,8 @@ impl Edit {
     /// malformed master part.
     pub fn set_master_name(&mut self, master: Position, name: &str) -> Result<bool> {
         self.ensure_ready()?;
-        let part = self.master_part(master)?;
-        self.set_part_name(&part, ct::PML_SLIDE_MASTER, b"sldMaster", name)
+        let part = self.design_part(master, None)?;
+        self.set_part_name(&part.part_name, part.content_type, b"sldMaster", name)
     }
 
     /// Rename a slide layout (`p:cSld/@name`) of a master. An equal name is
@@ -56,8 +56,8 @@ impl Edit {
         name: &str,
     ) -> Result<bool> {
         self.ensure_ready()?;
-        let part = self.layout_part(master, layout)?;
-        self.set_part_name(&part, ct::PML_SLIDE_LAYOUT, b"sldLayout", name)
+        let part = self.design_part(master, Some(layout))?;
+        self.set_part_name(&part.part_name, part.content_type, b"sldLayout", name)
     }
 
     /// Replace the text of one shape (a placeholder, typically) of a slide
@@ -77,10 +77,10 @@ impl Edit {
         text: &str,
     ) -> Result<bool> {
         self.ensure_ready()?;
-        let part = self.master_part(master)?;
+        let part = self.design_part(master, None)?;
         self.set_part_shape_text(
-            &part,
-            ct::PML_SLIDE_MASTER,
+            &part.part_name,
+            part.content_type,
             shape.into(),
             text,
             "set_master_shape_text",
@@ -103,17 +103,21 @@ impl Edit {
         text: &str,
     ) -> Result<bool> {
         self.ensure_ready()?;
-        let part = self.layout_part(master, layout)?;
+        let part = self.design_part(master, Some(layout))?;
         self.set_part_shape_text(
-            &part,
-            ct::PML_SLIDE_LAYOUT,
+            &part.part_name,
+            part.content_type,
             shape.into(),
             text,
             "set_layout_shape_text",
         )
     }
 
-    pub(super) fn master_part(&self, master: Position) -> Result<PackURI> {
+    pub(super) fn design_part(
+        &self,
+        master: Position,
+        layout: Option<Position>,
+    ) -> Result<DrawingPart> {
         let presentation = crate::presentation::Presentation::new_with_semantic_limits(
             crate::parts::PresentationPart::from_package(self.working_ref()?)?,
             self.working_ref()?,
@@ -123,24 +127,20 @@ impl Edit {
         let selected = masters
             .get(master.get())
             .ok_or_else(|| invalid("the slide master position is past the last master"))?;
-        Ok(selected.part().part().partname().clone())
-    }
-
-    pub(super) fn layout_part(&self, master: Position, layout: Position) -> Result<PackURI> {
-        let presentation = crate::presentation::Presentation::new_with_semantic_limits(
-            crate::parts::PresentationPart::from_package(self.working_ref()?)?,
-            self.working_ref()?,
-            self.semantic_limits_ref(),
-        );
-        let masters = presentation.slide_masters()?;
-        let selected = masters
-            .get(master.get())
-            .ok_or_else(|| invalid("the slide master position is past the last master"))?;
+        let Some(layout) = layout else {
+            return Ok(DrawingPart {
+                part_name: selected.part().part().partname().clone(),
+                content_type: ct::PML_SLIDE_MASTER,
+            });
+        };
         let layouts = selected.layouts()?;
         let selected = layouts
             .get(layout.get())
             .ok_or_else(|| invalid("the slide layout position is past the master's last layout"))?;
-        Ok(selected.part().part().partname().clone())
+        Ok(DrawingPart {
+            part_name: selected.part().part().partname().clone(),
+            content_type: ct::PML_SLIDE_LAYOUT,
+        })
     }
 
     fn set_part_name(

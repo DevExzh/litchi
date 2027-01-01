@@ -316,3 +316,99 @@ fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
         assert_eq!(prop(&split, last, "fill").as_deref(), Some("#0000FF"));
     }
 }
+
+#[test]
+fn split_from_a_covered_cell_preserves_every_cells_text() {
+    use litchi_ops::BatchMode;
+    let corner = "/slide[1]/table[1]/tr[2]/tc[2]";
+    let source = marked([ANCHOR, r#"hMerge="1""#, r#"vMerge="1""#, BOTH]);
+    let original = source.to_bytes().unwrap();
+    for keys in [
+        [("colspan", "1"), ("rowspan", "1")],
+        [("rowspan", "1"), ("colspan", "1")],
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(corner.into());
+        item.props = Some(Props::from_wire(keys));
+        let split = source.apply(&item).unwrap();
+        let bytes = split.file().to_bytes().unwrap();
+        assert_eq!(text(split.file(), FIRST), "a1");
+        assert_eq!(text(split.file(), corner), "b2");
+        assert_eq!(prop(split.file(), FIRST, "rowspan"), None);
+        assert_eq!(prop(split.file(), FIRST, "colspan"), None);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = source.batch([item.clone(), item.clone()], mode).unwrap();
+            assert!(batch.file().to_bytes().unwrap() == bytes);
+            assert!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == original
+            );
+        }
+    }
+}
+
+#[test]
+fn moving_a_line_keeps_the_other_axis_merged_and_can_cross_a_whole_merge() {
+    use litchi_ops::{BatchMode, NewNode, Placement};
+    for (axis, span, next, value) in [
+        ("tr", "colspan", "/slide[1]/table[1]/tr[2]/tc[1]", "a2"),
+        ("col", "rowspan", "/slide[1]/table[1]/tr[1]/tc[2]", "b1"),
+    ] {
+        let source = open(&fixture(), false)
+            .set(FIRST, props! {Key::wire(span)=>2})
+            .unwrap();
+        let path = format!("{TABLE}/{axis}[1]");
+        let moved = source.move_to(&path, Placement::End).unwrap();
+        assert_eq!(text(&moved, FIRST), value);
+        assert_eq!(text(&moved, next), "a1");
+        assert_eq!(prop(&moved, next, span).as_deref(), Some("2"));
+
+        let table = source
+            .set(
+                FIRST,
+                props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
+            )
+            .unwrap()
+            .add(TABLE, NewNode::wire(axis))
+            .unwrap()
+            .file;
+        let bytes = table.to_bytes().unwrap();
+        let path3 = format!("{TABLE}/{axis}[3]");
+        for eager in [false, true] {
+            let file = open(&bytes, eager);
+            for target in [&path, &path3] {
+                assert!(
+                    file.move_to(target, 1usize)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Split")
+                );
+            }
+            let mut item = BatchItem::new("move");
+            item.path = Some(path3.clone().into());
+            item.before = Some(path.clone().into());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let change = file.batch([item.clone()], mode).unwrap();
+                let result = open(&change.file().to_bytes().unwrap(), eager);
+                assert_eq!(text(&result, next), "a1");
+                assert_eq!(prop(&result, next, span).as_deref(), Some("2"));
+                assert!(
+                    change
+                        .patch()
+                        .inverse()
+                        .apply(change.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            }
+        }
+    }
+}

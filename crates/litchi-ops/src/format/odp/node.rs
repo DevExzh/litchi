@@ -593,7 +593,7 @@ enum PropValues<'a> {
     Comment(&'a litchi_odp::annotation::Info),
     Master(&'a litchi_odp::master::Summary),
     Layout(&'a litchi_odp::layout::Layout),
-    /// A video, audio or formula object.
+    /// A chart, video, audio or formula object.
     Special {
         object: &'a Object,
         reference: &'a ObjectRef,
@@ -629,7 +629,10 @@ impl<'a> Props<'a> {
                 },
                 None => PropValues::None,
             },
-            Item::Object(reference, kind @ (Kind::Video | Kind::Audio | Kind::Equation)) => node
+            Item::Object(
+                reference,
+                kind @ (Kind::Video | Kind::Audio | Kind::Equation | Kind::Chart),
+            ) => node
                 .object()
                 .map_or(PropValues::None, |object| PropValues::Special {
                     object,

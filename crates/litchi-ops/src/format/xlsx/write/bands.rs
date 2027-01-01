@@ -19,9 +19,16 @@ pub(in crate::format::xlsx) struct Fill<'a> {
 impl<'a> Fill<'a> {
     pub(in crate::format::xlsx) fn split(file: &'a Xlsx, props: &'a Props<'_>) -> Option<Self> {
         let payload = |k: &crate::Key<'_>| {
-            k.eq_ignore_ascii_case("value") || k.eq_ignore_ascii_case("formula")
+            k.eq_ignore_ascii_case("value")
+                || k.eq_ignore_ascii_case("formula")
+                || k.eq_ignore_ascii_case("type")
         };
-        let (key, _) = props.iter().find(|(k, _)| payload(k))?;
+        // In warning mode a blocked typed fill must not be retried as
+        // a conversion of the old values after dropping just the value.
+        let (key, _) = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("type"))
+            .or_else(|| props.iter().find(|(k, _)| payload(k)))?;
         let mut layout = Props::new();
         let mut cells = Props::new();
         for (k, v) in props.iter() {
@@ -70,6 +77,12 @@ impl<'a> Fill<'a> {
         let number = self.cells.cell_number().map(numeric::parse).transpose()?;
         let date_1904 = source.workbook_ref().date_system() == xlsx::DateSystem::Excel1904;
         let array = array::existing(source, &cells)?;
+        if array.is_some() && matches!(op.payload, Some(CellOperation::Retype(_))) {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "replace the array with a value before converting its type",
+            ));
+        }
 
         for group in cells.chunk_by(|a, b| a.sheet == b.sheet) {
             let origin = group[0].address;
@@ -89,6 +102,23 @@ impl<'a> Fill<'a> {
                 let before = original.cell(at)?;
                 // Removing an array also cleared equal cached follower values.
                 let stored = before.stored().filter(|_| array.is_none());
+                let mut date = op.date;
+                let mut measured = None;
+                let local = if number.is_some()
+                    || self.autofit
+                    || op.cell_type == Some(super::CellType::Date)
+                {
+                    original.input_format(at, format.is_some())?
+                } else {
+                    None
+                };
+                let mut code = if local.is_none()
+                    && let Some(code) = format
+                {
+                    code.as_deref().unwrap_or("General")
+                } else {
+                    crate::view::sheet::display::xlsx(local.as_ref())
+                };
                 match &op.payload {
                     Some(CellOperation::Clear) => {
                         sheet.clear(at)?;
@@ -110,44 +140,65 @@ impl<'a> Fill<'a> {
                         }
                     },
                     Some(CellOperation::Set(content)) => {
-                        let local = if number.is_some() || self.autofit {
-                            original.input_format(at, format.is_some())?
-                        } else {
-                            None
-                        };
-                        let code = if local.is_none()
-                            && let Some(code) = format
-                        {
-                            code.as_deref().unwrap_or("General")
-                        } else {
-                            crate::view::sheet::display::xlsx(local.as_ref())
-                        };
                         let content = number.as_ref().filter(|_| code != "@").unwrap_or(content);
-                        // Preserve equal rich strings, including the producer's run markup.
-                        if !matches!((content, stored), (Content::Value(v), Some(Cell::Value(old))) if v == old)
+                        // Equal plain values keep rich runs unless the caller
+                        // explicitly requests conversion to plain text.
+                        if op.cell_type == Some(super::CellType::String)
+                            || !matches!((content, stored), (Content::Value(v), Some(Cell::Value(old))) if v == old)
                         {
                             numeric::assign(&mut sheet, at, content)?;
                         }
                         if self.autofit
                             && let Content::Value(v) = content
                         {
-                            let value = super::super::sheet::cached_value(
-                                &Cell::Value(v.clone()),
-                                code,
-                                date_1904,
-                            );
-                            width = width.max(crate::format::workbook::autofit::line_width(
-                                &value, code, date_1904,
-                            ));
+                            measured = Some(Cell::Value(v.clone()));
                         }
                     },
-                    _ => unreachable!("only value and formula are admitted for a band"),
+                    Some(CellOperation::Rich(rich)) => {
+                        sheet.set_rich_text(at, rich.clone())?;
+                        if self.autofit {
+                            measured = Some(Cell::Value(xlsx::Value::text(rich.text())));
+                        }
+                    },
+                    Some(CellOperation::Retype(kind)) => {
+                        if matches!(stored, Some(Cell::Formula(_))) {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "replace the formula with a value before converting its type",
+                            ));
+                        }
+                        if matches!(stored, Some(Cell::Value(_))) {
+                            date = super::retype(self.file, &mut sheet, at, *kind)
+                                .map_err(|e| super::cell_type::spelled(&self.cells, e))?;
+                            if self.autofit
+                                && let xlsx::State::Cell { content, .. } = sheet.state(at)?
+                            {
+                                measured = Some(content);
+                            }
+                        }
+                    },
+                    None => unreachable!("a fill has a value, formula or type"),
+                }
+                if format.is_none()
+                    && let Some(default) = date.and_then(|d| d.default_for(code))
+                {
+                    sheet.default_date_format(at, default)?;
+                    code = default;
+                }
+                if let Some(cell) = measured {
+                    let value = super::super::sheet::cached_value(&cell, code, date_1904);
+                    width = width.max(crate::format::workbook::autofit::line_width(
+                        &value, code, date_1904,
+                    ));
                 }
                 // Column formatting updates existing records at commit. A new
                 // cell would otherwise inherit the previous column default.
                 if before.is_missing()
                     && let Some(code) = format
-                    && !matches!(op.payload, Some(CellOperation::Clear))
+                    && matches!(
+                        op.payload,
+                        Some(CellOperation::Set(_) | CellOperation::Rich(_))
+                    )
                 {
                     sheet.number_format(at, code.as_deref())?;
                 }
@@ -193,7 +244,14 @@ fn expand(
             }
         });
         let count = group.len().saturating_mul(span.len());
-        check_range_area(cells.len().saturating_add(count), charge, limits)?;
+        let total = cells.len().saturating_add(count);
+        check_range_area(total, charge, limits).map_err(|e| {
+            if total > limits.max_expanded_targets() {
+                e.with_suggestion("select a smaller cell range, for example C2:C5000")
+            } else {
+                e
+            }
+        })?;
         cells
             .try_reserve(count)
             .map_err(|e| allocation("XLSX fill cells", e))?;

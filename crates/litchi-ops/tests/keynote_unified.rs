@@ -632,7 +632,7 @@ fn unsupported_writes_are_typed_refusals() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    // A deck without a slide table has no table structure to copy.
+    // This deck has a stale slide preview owner in its package registry.
     let error = file
         .add(
             "/slide[1]",

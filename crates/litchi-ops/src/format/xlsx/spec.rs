@@ -1362,8 +1362,13 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &{
     ]
 };
 // Rows and columns accept cell payloads on set only. Read individual cells.
-pub(super) static BAND_PROPS: [PropSpec; 2] = {
-    let mut p = [CELL_WRITE_PROPS[0], CELL_WRITE_PROPS[1]];
+pub(super) static BAND_PROPS: [PropSpec; 3] = {
+    let mut ty = write_only(
+        "type",
+        ValueType::Token(&crate::format::workbook::cell_type::CELL_TYPE),
+    );
+    ty.access.set = true;
+    let mut p = [CELL_WRITE_PROPS[0], CELL_WRITE_PROPS[1], ty];
     p[0].access.add = false;
     p[1].access.add = false;
     p[1].access.get = false;
@@ -1385,6 +1390,7 @@ pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
         ROW_PROPS[6],
         BAND_PROPS[0],
         BAND_PROPS[1],
+        BAND_PROPS[2],
     ]
 };
 

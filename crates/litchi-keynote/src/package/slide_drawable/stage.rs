@@ -91,6 +91,7 @@ pub(super) fn set_geometry(
     message_index: usize,
     message_type: u32,
     geometry: Geometry,
+    line: bool,
 ) -> Result<(), Error> {
     let wire = workspace.wire;
     let payload = workspace
@@ -101,6 +102,10 @@ pub(super) fn set_geometry(
         .ok_or(Error::InvalidSource)?
         .data
         .clone();
+    if line && let Some(data) = super::frame::resize_line(&payload, geometry)? {
+        return replace_payload(workspace, drawable, message_index, message_type, data)
+            .map_err(lift);
+    }
     let mut path = drawable_path(message_type).to_vec();
     path.push(1);
     let data = edit_nested(&payload, &path, wire, &mut |fields| {

@@ -3489,7 +3489,7 @@ pub mod chart {
     pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
 
     /// `chartType` (string), scoped to the `chart` element.
-    /// Declared by doc, docx, odc, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odc, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
 
     /// `chartareafill` (string), scoped to the `chart` element.
@@ -3768,7 +3768,7 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const REFERENCELINE: PropKey<Text> = PropKey::new("referenceline");
 
-    /// `rotation` (number, read only), scoped to the `chart` element.
+    /// `rotation` (number), scoped to the `chart` element.
     /// Declared by keynote, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
@@ -4150,6 +4150,10 @@ pub mod column {
     /// `text` (string), scoped to the `column` element.
     /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `type` (enum), scoped to the `column` element.
+    /// Declared by xlsx.
+    pub const TYPE: PropKey<tokens::column::Type> = PropKey::new("type");
 
     /// `typeName` (string, read only), scoped to the `column` element.
     /// Declared by odb.
@@ -10813,6 +10817,10 @@ pub mod row {
     /// Declared by xlsx.
     pub const TABLE_SOURCE: PropKey<Text> = PropKey::new("tableSource");
 
+    /// `type` (enum), scoped to the `row` element.
+    /// Declared by xlsx.
+    pub const CELL_TYPE: PropKey<tokens::row::Type> = PropKey::new("type");
+
     /// `value` (scalar), scoped to the `row` element.
     /// Declared by xlsx.
     pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
@@ -14116,7 +14124,7 @@ pub mod table {
     /// Declared by xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
-    /// `rotation` (number, read only), scoped to the `table` element.
+    /// `rotation` (number), scoped to the `table` element.
     /// Declared by keynote.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
@@ -15000,7 +15008,7 @@ pub mod video {
     /// Declared by ppt.
     pub const REWIND: PropKey<bool> = PropKey::new("rewind");
 
-    /// `rotation` (number, read only), scoped to the `video` element.
+    /// `rotation` (number), scoped to the `video` element.
     /// Declared by keynote, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
