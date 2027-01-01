@@ -65,6 +65,8 @@ impl View {
     /// # Errors
     /// Returns an error for malformed XML or a limit violation.
     pub fn parse(xml: &str, limits: XmlStreamLimits) -> Result<Self, Error> {
+        // The reader leaves a leading byte order mark out of its positions.
+        let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
         let mut reader = ResolvedReader::from_xml_document(xml, limits)?;
         let mut view = Self::default();
         let mut sheet = None;
