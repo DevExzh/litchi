@@ -417,8 +417,21 @@ fn one_table_after_formatted_cells_needs_no_trial_replay() {
             .write_number_with_format(sheet, row, 0, row.into(), xf)
             .unwrap();
     }
-    let file = crate::open_bytes(writer.build().unwrap().to_bytes().unwrap())
-        .unwrap()
+    let source = crate::open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let array = source
+        .set(
+            "/Data/B2:B3",
+            crate::props! {Key::wire("arrayformula")=>"A2:A3*2"},
+        )
+        .unwrap();
+    REPLAYS.set(0);
+    let dump = array.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(dump.items().iter().any(|item| {
+        super::super::replay_cost::assigns(item, "arrayformula")
+            || super::super::replay_cost::assigns(item, "formula")
+    }));
+    let file = source
         .add(
             "/Data",
             crate::NewNode::wire("table").prop(Key::wire("ref"), "A1:A1601"),

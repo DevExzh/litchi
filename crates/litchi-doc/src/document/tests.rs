@@ -360,3 +360,18 @@ fn note_references_stop_before_the_host_paragraph_break() {
         }
     }
 }
+
+#[test]
+fn an_unresolved_header_anchor_cannot_select_a_partial_watermark() {
+    let package = crate::Package::from_bytes(include_bytes!(
+        "../../../../test-data/word/watermarks/text.doc"
+    ))
+    .unwrap();
+    let doc = package.document();
+    let wire = doc.0.drawing_images.bytes().unwrap();
+    let mut anchors = doc.header_shape_positions().to_vec();
+    for id in [anchors[0].spa.shape_id, u32::MAX] {
+        anchors[1].spa.shape_id = id;
+        assert!(crate::tracked_revision::header_watermarks(wire, &anchors, &|_| true).is_err());
+    }
+}
