@@ -199,7 +199,8 @@ impl Transaction {
             return Ok(());
         }
         let mut editor = None;
-        let mut cleanup = self.without_orphaned_notes(&mut editor)?;
+        let mut transfers = Vec::new();
+        let mut cleanup = self.without_orphaned_notes(&mut editor, &mut transfers)?;
         let mut navigation = self.navigation()?;
         let updates = match removals {
             Some((checks, item)) if checks.follow => {
@@ -222,7 +223,7 @@ impl Transaction {
             .iter()
             .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
         {
-            return self.publish_cleanup(cleanup);
+            return self.publish_cleanup(cleanup, transfers);
         }
         let mut live = Uses {
             navigation,
@@ -360,7 +361,7 @@ impl Transaction {
                 && gone.links.is_subset(&live.links)
                 && gone.sounds.is_subset(&live.sounds)
             {
-                return self.publish_cleanup(cleanup);
+                return self.publish_cleanup(cleanup, transfers);
             }
             live.scan(page, depth)?;
         }
@@ -375,7 +376,7 @@ impl Transaction {
         // collection. A media object can also keep the same sound alive.
         let mut sounds = gone.sounds;
         if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
-            return self.publish_cleanup(cleanup);
+            return self.publish_cleanup(cleanup, transfers);
         }
         let mut removed = BTreeSet::new();
         let mut retained = HashSet::new();
@@ -417,7 +418,9 @@ impl Transaction {
         {
             after = Some(cleaned);
         }
-        let Some(after) = after else { return Ok(()) };
+        let Some(after) = after else {
+            return self.publish_pages(transfers);
+        };
         let mut rewrites = vec![Rewrite {
             owner: Owner::Document,
             before: before.into(),
@@ -448,21 +451,26 @@ impl Transaction {
         }
         // A joined drawing edit may already have a Pictures stream change.
         // Release the objects separately, with the matching hyperlink cache.
+        rewrites.extend(transfers);
         self.publish_pages(rewrites)?;
         self.live_document_changed = true;
         Ok(())
     }
 
-    fn publish_cleanup(&mut self, document: Option<Vec<u8>>) -> Result<()> {
+    fn publish_cleanup(
+        &mut self,
+        document: Option<Vec<u8>>,
+        mut transfers: Vec<Rewrite>,
+    ) -> Result<()> {
         if let Some(after) = document {
-            self.publish_pages(vec![Rewrite {
+            transfers.push(Rewrite {
                 owner: Owner::Document,
                 before: self.working.document.bytes().into(),
                 after: after.into(),
-            }])?;
+            });
             self.live_document_changed = true;
         }
-        Ok(())
+        self.publish_pages(transfers)
     }
 }
 

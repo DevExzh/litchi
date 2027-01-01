@@ -15,7 +15,7 @@ fn archive(bytes: Vec<u8>) -> Content {
     }
 }
 
-pub(super) fn unpack(mut data: Content) -> Result<Content> {
+pub(crate) fn unpack(mut data: Content) -> Result<Content> {
     if data
         .name
         .as_deref()
@@ -66,6 +66,21 @@ pub(super) fn unpack(mut data: Content) -> Result<Content> {
 }
 
 fn native(mut stream: &[u8]) -> Option<Content> {
+    // The outer size may include its own four bytes or exclude trailing
+    // padding. Never let the inner file extend into the padding.
+    let n = u32::from_le_bytes(stream.split_off(..4)?.try_into().ok()?) as usize;
+    if n != stream.len().checked_add(4)? {
+        let (body, padding) = stream.split_at_checked(n)?;
+        if padding.iter().any(|&b| b != 0) {
+            return None;
+        }
+        stream = body;
+    }
+    let (bytes, name) = native_body(stream)?;
+    Some(Content::new(bytes.to_vec(), Some(&name)))
+}
+
+pub(crate) fn native_body(stream: &[u8]) -> Option<(&[u8], String)> {
     fn length(s: &mut &[u8]) -> Option<usize> {
         Some(u32::from_le_bytes(s.split_off(..4)?.try_into().ok()?) as usize)
     }
@@ -84,16 +99,6 @@ fn native(mut stream: &[u8]) -> Option<Content> {
                     .collect::<Vec<_>>(),
             )
         })
-    }
-    // The outer size may include its own four bytes or exclude trailing
-    // padding. Never let the inner file extend into the padding.
-    let n = length(&mut stream)?;
-    if n != stream.len().checked_add(4)? {
-        let (body, padding) = stream.split_at_checked(n)?;
-        if padding.iter().any(|&b| b != 0) {
-            return None;
-        }
-        stream = body;
     }
     let mut body = stream.strip_prefix(&[2, 0])?;
     let label = string(&mut body)?;
@@ -114,7 +119,7 @@ fn native(mut stream: &[u8]) -> Option<Content> {
                 str::to_owned,
             )
         });
-    Some(Content::new(bytes.to_vec(), Some(&name)))
+    Some((bytes, name))
 }
 
 #[cfg(all(test, feature = "xlsx"))]

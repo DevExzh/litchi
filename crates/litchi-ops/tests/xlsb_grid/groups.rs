@@ -263,3 +263,42 @@ fn edits_inside_a_hole_in_a_shared_range_use_the_stored_cell() {
         records(&file, kind::SHR_FMLA)
     );
 }
+
+#[test]
+fn a_known_cell_can_be_overwritten_beside_a_reserved_record() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    let mut package = OpcPackage::from_bytes(OWNERS, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut data = part.blob().to_vec();
+    let at = Records::new(&data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == kind::ROW_HDR)
+        .nth(4)
+        .unwrap()
+        .offset();
+    data.splice(at..at, [12, 4, 0, 0, 0, 0]);
+    part.set_blob(data);
+    // Inserting bytes ahead of other rows invalidates the optional index.
+    let index = part.rels_mut().remove("rId1").unwrap();
+    package.remove_part(&index.target_partname().unwrap());
+    let file = litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    let changed = file
+        .set("/Sheet1/B4", props! {Key::wire("value")=>42})
+        .unwrap();
+    assert_eq!(text(&changed, "/Sheet1/B4").as_deref(), Some("42"));
+    assert_eq!(
+        records(&changed, litchi_xlsb::raw::Kind::new(12).unwrap()),
+        [vec![0; 4]]
+    );
+    assert_eq!(
+        records(&changed, kind::ROW_HDR),
+        records(&file, kind::ROW_HDR)
+    );
+    assert!(changed.remove("/Sheet1/B4").is_err());
+    assert!(
+        changed
+            .set("/Sheet1/AAA4", props! {Key::wire("value")=>1})
+            .is_err()
+    );
+}

@@ -174,10 +174,23 @@ impl Docx {
     ) -> Result<Commit> {
         self.owner().check_source()?;
         let mut edit = WorkEdit::from(editor)?;
-        let mut wrapped = Vec::new();
+        // Direction leaves run identities intact. With a wrapper present,
+        // write the direct run changes in the same splice, as a run-only
+        // selector would, instead of rebuilding the document for each one.
+        let group = matches!(runs, [a] if a.setter() == super::Setter::RunDirection)
+            && targets
+                .iter()
+                .any(|t| matches!(t.selection, Selection::Wrapped(..)));
+        let mut deferred = Vec::new();
         for target in targets {
-            if matches!(target.selection, Selection::Wrapped(..)) {
-                wrapped.push(target.clone());
+            if matches!(target.selection, Selection::Wrapped(..))
+                || group
+                    && matches!(
+                        target.selection,
+                        Selection::Body(node::WriteSelection::Run { .. })
+                    )
+            {
+                deferred.push(target.clone());
                 continue;
             }
             let keys = if target.kind == TargetKind::Paragraph {
@@ -190,7 +203,7 @@ impl Docx {
                     .map_err(|e| paragraph_runs::refused(e, a))?;
             }
         }
-        if wrapped.is_empty() {
+        if deferred.is_empty() {
             return edit.commit(self);
         }
         // The wrapped-run editor splices the projected XML. It publishes
@@ -199,6 +212,6 @@ impl Docx {
             WorkEdit::Source(e) => DocxEditor::Source(e),
             WorkEdit::Eager(e) => DocxEditor::Edit(e),
         };
-        self.set_wrapped_runs(editor, &wrapped, runs, command, budget, targets.len())
+        self.set_wrapped_runs(editor, &deferred, runs, command, budget, targets.len())
     }
 }

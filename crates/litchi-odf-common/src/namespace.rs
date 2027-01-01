@@ -1155,12 +1155,30 @@ pub(crate) fn namespaced_attribute(
     expected_local_name: &[u8],
     context: &str,
 ) -> Result<Option<String>> {
+    resolved_attribute(
+        reader.resolver(),
+        reader.decoder(),
+        element,
+        expected_namespace,
+        expected_local_name,
+        context,
+    )
+}
+
+pub(crate) fn resolved_attribute(
+    resolver: &quick_xml::name::NamespaceResolver,
+    decoder: quick_xml::encoding::Decoder,
+    element: &BytesStart<'_>,
+    expected_namespace: &[u8],
+    expected_local_name: &[u8],
+    context: &str,
+) -> Result<Option<String>> {
     let mut value = None;
     for raw_attribute in element.attributes() {
         let attribute = raw_attribute.map_err(|error| {
             Error::InvalidFormat(format!("invalid {context} attribute: {error}"))
         })?;
-        let (namespace, local_name) = reader.resolver().resolve_attribute(attribute.key);
+        let (namespace, local_name) = resolver.resolve_attribute(attribute.key);
         if is_bound(&namespace, expected_namespace) && local_name.as_ref() == expected_local_name {
             if value.is_some() {
                 return Err(Error::InvalidFormat(format!(
@@ -1170,7 +1188,7 @@ pub(crate) fn namespaced_attribute(
             }
             value = Some(
                 attribute
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
+                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
                     .map_err(|error| {
                         Error::InvalidFormat(format!("invalid {context} attribute value: {error}"))
                     })?

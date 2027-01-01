@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 pub(crate) mod grid;
+pub(crate) mod object;
 pub(crate) mod search;
 pub(crate) mod section;
 pub(crate) mod visibility;
@@ -126,6 +127,8 @@ pub(crate) struct TextProvenance {
     pub(crate) tracking: Option<Box<crate::review::changes::Tracking>>,
     pub(crate) search: Option<Box<search::Capture>>,
     pub(crate) deleted_equations: usize,
+    pub(crate) objects: Vec<object::Source>,
+    pub(crate) object_overflow: bool,
     pub(crate) equations: Vec<crate::math::Equation>,
     /// Local targets of fields embedded in another field's instruction.
     pub(crate) nested_targets: Vec<String>,

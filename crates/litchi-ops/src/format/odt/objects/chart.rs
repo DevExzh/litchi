@@ -24,16 +24,21 @@ impl Summary {
         xml: &str,
         limits: litchi_odf_common::XmlStreamLimits,
     ) -> crate::Result<Self> {
-        let root = chart::read(xml, limits)?;
+        let (root, swapped) = chart::reader::read_with_orientation(xml, limits)?;
         let mut summary = Self {
-            class: root.chart_class().ok().map(|class| {
-                let lexical = class.lexical();
-                match lexical.rsplit(':').next().unwrap_or(lexical) {
-                    "circle" => "pie",
-                    "ring" => "doughnut",
-                    other => other,
+            class: root.chart_class().ok().and_then(|class| {
+                if class.kind() == chart::ChartClassKind::Bar {
+                    return Some(if swapped? { "bar" } else { "column" }.to_owned());
                 }
-                .to_owned()
+                let lexical = class.lexical();
+                Some(
+                    match lexical.rsplit(':').next().unwrap_or(lexical) {
+                        "circle" => "pie",
+                        "ring" => "doughnut",
+                        other => other,
+                    }
+                    .to_owned(),
+                )
             }),
             title: title(&root),
             legend: match root.legend().map(|l| l.position()) {

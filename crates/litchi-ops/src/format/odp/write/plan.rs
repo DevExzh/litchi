@@ -1,5 +1,4 @@
 //! Assemble a property set on the addressed nodes.
-use super::text;
 use super::{
     Attribute, Change, Code, Error, FileFormat, Item, Kind, LimitKind, Node, Plan, Props, Result,
     SemanticLimits, StoryRef, Values, admit, bound, connector, format_story, shape_click_change,
@@ -49,14 +48,13 @@ pub(crate) fn plan_set(
             // The mirror of a picture belongs to its style.
             values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
         }
-        // A second whole-shape replacement takes the first span from the
+        // A second whole-shape replacement takes list levels and styles from the
         // staged story, even if it restores the original wording.
         if values.text.is_some()
             && node.element() == Kind::Shape
-            && node
-                .object()
-                .and_then(|o| o.story())
-                .is_some_and(|s| s.first_run_style().is_some())
+            && node.object().and_then(|o| o.story()).is_some_and(|s| {
+                s.first_run_style().is_some() || s.paragraphs().iter().any(|p| p.level() > 0)
+            })
         {
             values.reads_style = true;
         }
@@ -374,21 +372,6 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                if let Some(item) = node
-                    .scene()
-                    .story(story)
-                    .and_then(|s| s.paragraphs().get(*paragraph))
-                    .and_then(|p| p.runs().get(*run))
-                    && item.kind() != litchi_odp::scene::RunKind::Link
-                    && item.has_nested_styles()
-                    && node.file().automatic_styles()?.nested_override(
-                        node.file().common_styles()?,
-                        item,
-                        &values.format,
-                    )
-                {
-                    return Err(text::nested_error(node, item, props, limits)?);
-                }
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: *paragraph,
