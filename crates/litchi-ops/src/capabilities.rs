@@ -1936,11 +1936,11 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         subject: Subject::Operation {
             verb: Verb::Add,
             element: ElementKind::Sheet,
-            context: "vba-dependency",
+            context: "copy-linked-parts",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Insert sheets in Excel so it can update the sheet modules in the VBA project.",
+        code: Code::UnsupportedProperty,
+        follow_up: "Copy a worksheet without linked objects or use Excel.",
+        reason: "Copy worksheets with pivot reports, linked tables, embedded objects or VBA code names in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1960,7 +1960,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Use Excel to remove a sheet if a table reference, connection parameter, VBA project, revision history or shared dependency blocks removal.",
+        reason: "Use Excel to remove a sheet if a table reference, connection parameter, VBA code name, revision history or shared dependency blocks removal.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2030,7 +2030,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB markup-compatibility-aware sheet-name dependency rewrites",
-        reason: "A sheet reference inside alternate XML content cannot be renamed safely, so rename the sheet in Excel.",
+        reason: "Drawing text links follow a rename. For a chart or other unsupported reference in alternate XML content, rename the sheet in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2640,6 +2640,8 @@ impl Element {
     /// Additional element semantics shared by the capability and schema exports.
     pub(crate) fn note(&self) -> Option<&'static str> {
         match self.kind() {
+            #[cfg(feature = "rtf")]
+            ElementKind::PermStart if self.adapter == Adapter::Rtf => None,
             ElementKind::BookmarkEnd | ElementKind::PermStart | ElementKind::PermEnd => Some(
                 "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
             ),

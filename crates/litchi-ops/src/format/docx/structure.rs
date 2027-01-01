@@ -289,7 +289,7 @@ impl Docx {
                     },
                     result => result?,
                 };
-                let ordinal = value.run_insertion_ordinal(at)?;
+                let ordinal = value.run_anchor_ordinal(at)?;
                 (
                     PlannedNode::Run(Box::new(run)),
                     PlannedAnchor::Run {
@@ -690,7 +690,7 @@ enum PlannedAnchor {
     Body(BodyAnchor),
     Run {
         paragraph: Position,
-        at: Option<Position>,
+        at: RunAnchor,
         ordinal: Position,
     },
 }
@@ -1056,44 +1056,25 @@ fn run_position(
     docx: &Docx,
     parent: &Node<'_>,
     placement: Option<&Placement<'_>>,
-) -> Result<Option<Position>> {
+) -> Result<RunAnchor> {
     let WriteSelection::Paragraph(paragraph) = parent.write_selection()? else {
         return Err(refusal("the run parent is not a direct body paragraph"));
     };
     match placement {
-        None | Some(Placement::End) => Ok(None),
-        Some(Placement::Start) => Ok(Some(Position::new(0))),
-        Some(Placement::Position(position)) => Ok(Some(*position)),
-        Some(Placement::Before(path)) => {
+        None | Some(Placement::End) => Ok(RunAnchor::End),
+        Some(Placement::Start) => Ok(RunAnchor::Before(Position::new(0))),
+        Some(Placement::Position(position)) => Ok(RunAnchor::Before(*position)),
+        Some(Placement::Before(path) | Placement::After(path)) => {
             let target = resolve_path(docx, path)?;
             match Selection::from_node(&target)? {
                 Selection::Run {
                     paragraph: owner,
                     run,
-                } if owner == paragraph => Ok(Some(run)),
-                _ => Err(refusal(
-                    "a run placement target must be a run in the same paragraph",
-                )),
-            }
-        },
-        Some(Placement::After(path)) => {
-            let target = resolve_path(docx, path)?;
-            match Selection::from_node(&target)? {
-                Selection::Run {
-                    paragraph: owner,
-                    run,
-                } if owner == paragraph => run
-                    .get()
-                    .checked_add(1)
-                    .map(Position::new)
-                    .ok_or_else(|| {
-                        Error::new(
-                            Code::LimitExceeded,
-                            "the run position exceeds the document limit",
-                        )
-                        .with_format(FileFormat::Docx)
-                    })
-                    .map(Some),
+                } if owner == paragraph => Ok(if matches!(placement, Some(Placement::After(_))) {
+                    RunAnchor::After(run)
+                } else {
+                    RunAnchor::Before(run)
+                }),
                 _ => Err(refusal(
                     "a run placement target must be a run in the same paragraph",
                 )),
@@ -1110,7 +1091,7 @@ fn run_position(
             if owner != paragraph {
                 return Err(refusal("a run placement parent must match the add parent"));
             }
-            Ok(*index)
+            Ok(index.map_or(RunAnchor::End, RunAnchor::Before))
         },
     }
 }

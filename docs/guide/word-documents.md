@@ -196,10 +196,18 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
+In a DOCX body paragraph, replacing plain text around an inline equation
+keeps the equation in place. To preserve a field result or a content
+control's displayed value, set the surrounding runs separately. With
+`--unsupported warn`, a blocked paragraph text change leaves those runs
+alone and other supported properties still apply.
+
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. Adding a run immediately before or after a run
 in a tracked insertion keeps it in that insertion, with the same author.
-Rejecting the insertion removes the added run too.
+Rejecting the insertion removes the added run too. When the anchor is a
+direct run, `--after` puts the new run, field, picture, link or inline equation
+before any control, revision or range marker that follows it.
 
 When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
@@ -1409,9 +1417,29 @@ bitmap requires an unshared image of the same format and encoded length.
 Edit an embedded object through its owner. Its preview cannot be edited as
 an independent picture.
 
+## DOC watermarks
+
+Use `/watermark` or `query watermark` to read the first named WordArt or
+picture watermark in header order. Editing or removing it applies to all
+header copies. Use an opaque RGB fill, a font name of up to 31 UTF-16 code
+units and a rotation in degrees. Width, height, opacity and font
+size are read-only when present.
+
+```sh
+litchi get report.doc /watermark
+litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
+litchi remove report.doc /watermark
+```
+
+A picture watermark supports rotation and removal. Use Word to insert a
+new watermark. A DOC dump skips header drawings, including watermarks.
+
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find an object in a paragraph.
+Use `query ole` or `view annotated` to find objects in paragraphs and text
+boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
+its paragraphs, starting at one. You can save an object from a text box
+with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
 when available. `display` distinguishes an icon from a content preview.
@@ -1426,9 +1454,11 @@ litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
 Extraction never follows links. Removing an inline body object deletes
-its field and preview. Shared storage stays until the last reference is
-removed. A dump warns about omitted objects. Save attachments separately
-before replaying the document.
+its field and preview, including in a table cell such as
+`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
+removed. If a tracked change overlaps the object, accept or reject that
+change before removing the object. A dump warns about omitted objects.
+Save attachments separately before replaying the document.
 
 ## DOCX pictures
 
@@ -1641,7 +1671,25 @@ with `font.latin`, `font.ea` (East Asian) and `font.cs` (complex script).
 Likewise, `bold.cs`, `italic.cs` and `size.cs` override `bold`, `italic` and
 `size` for complex scripts. The specific setting wins in either order.
 
-## DOCX block content controls
+## DOCX content controls
+
+Use `add` with `--type sdt` on a paragraph to append a control. To wrap
+existing text, use a run path or give a paragraph and a unique, case-sensitive
+`find` value. A match can span adjacent text runs. Their formatting stays
+with the text. Select plain runs outside field results, links, revision
+wrappers and other controls.
+
+```sh
+litchi add report.docx '/body/p[1]' --type sdt --prop type=text --prop text=Draft
+litchi add report.docx '/body/p[2]/r[1]' --type sdt --prop type=date --prop format=yyyy-MM-dd
+litchi add report.docx '/body/p[3]' --type sdt --prop type=dropdown --prop find=Blue --prop items=Blue,Red
+litchi add report.docx '/body/p[4]' --type sdt --prop type=checkbox --prop find=Approved --prop checked=true
+```
+
+A checkbox keeps the selected label and puts the box before it. If the
+selection already contains a single ☒ or ☐, the control uses that symbol
+and sets it to the requested state. Read the resulting inline control at
+`/body/p[N]/sdt[M]`. The runs outside it keep their order.
 
 Read `/body/sdt[N]` to inspect the displayed text, control type, lock,
 placeholder state and, where applicable, choices, stored selection, date
@@ -1722,6 +1770,33 @@ between keywords, and 256 for `description`. RTF carries no time zone.
 Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
+
+## Tracked changes in RTF documents
+
+Use `query revision` to list tracked runs in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes.
+`get /revision[1]` shows the first change, including deleted text and
+the author and local date and time when available. The `type` is
+`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+
+Set `action=accept` or `action=reject` on one path or on `/revision`
+to review all runs. Selecting either end of a named move reviews both
+ends. Rejecting a character formatting change restores the saved
+properties. Discarding a tracked table row removes the row. Review
+overlapping changes and rows of inner tables in Word. Changes inside
+fields, links, equations and text boxes and changes of paragraph
+formatting are not listed and stay tracked. Reviewing `/revision` or a
+filter warns how many of these changes stay and where they are. Run the
+query again after editing because the remaining changes are renumbered.
+
+```sh
+litchi query draft.rtf revision
+litchi set draft.rtf '/revision[@author=Ada][@type=del]' --prop action=reject
+```
+
+Use `query permStart` to read the text covered by each editing permission
+and its `id` when present. These ranges are read-only. Dumps omit
+permissions and revision marks with a warning.
 
 ## Bookmarks in RTF documents
 

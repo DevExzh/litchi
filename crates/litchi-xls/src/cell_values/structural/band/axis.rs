@@ -156,6 +156,7 @@ impl Scan {
             Area::new(0, start, u16::MAX, end)
         };
         Band {
+            line: Some(shift),
             area,
             vertical,
             insert,

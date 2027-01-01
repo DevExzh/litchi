@@ -21,6 +21,7 @@ use litchi_ooxml_common::mce::InScopeNamespaces;
 mod display;
 mod ids;
 mod markup;
+mod selection;
 pub(super) use ids::Ids;
 
 static SDT_LOCK: Tokens = Tokens::new(
@@ -30,7 +31,7 @@ static SDT_LOCK: Tokens = Tokens::new(
 );
 
 // `SdtBlockToNode`: the content control's identity.
-static SDT_REGISTRY: crate::registry::Table<(), 18, 0> = crate::registry::Table::new(
+static SDT_REGISTRY: crate::registry::Table<(), 19, 0> = crate::registry::Table::new(
     [
         property("type", ValueType::Text, crate::registry::Access::Add(())),
         writable("lock", ValueType::Token(&SDT_LOCK)),
@@ -54,6 +55,15 @@ static SDT_REGISTRY: crate::registry::Table<(), 18, 0> = crate::registry::Table:
             // The visible text is already returned by the node.
             text.spec.access.get = false;
             text
+        },
+        {
+            let mut find = property(
+                crate::find::FIND,
+                ValueType::Text,
+                crate::registry::Access::Add(()),
+            );
+            find.spec.access.get = false;
+            find
         },
     ],
     [],
@@ -97,6 +107,7 @@ const TAG: usize = index_of(SDT_PROPS, "tag");
 const ALIAS: usize = index_of(SDT_PROPS, "alias");
 const TYPE: usize = index_of(SDT_PROPS, "type");
 const TEXT: usize = index_of(SDT_PROPS, "text");
+const FIND: usize = index_of(SDT_PROPS, crate::find::FIND);
 const LOCK: usize = index_of(SDT_PROPS, "lock");
 
 pub(super) fn value(
@@ -247,6 +258,7 @@ impl Change {
         };
         let v = self.token.as_str();
         if match self.index {
+            FIND => v.is_empty(),
             DATE => litchi_ooxml_common::properties::time::DateTime::new(v).is_err(),
             MAPPING => !matches!(v, "dateTime" | "date" | "text"),
             CALENDAR => !matches!(
@@ -474,8 +486,29 @@ impl Docx {
         } else {
             parent
         };
-        let inline = parent.element_kind() == NodeKind::Paragraph;
-        let position = if inline {
+        let changes = changes(node.props(), Operation::Add)?;
+        let kind = control_kind(&changes)?;
+        let find = changes.iter().find(|c| c.index == FIND);
+        let run = parent.element_kind() == NodeKind::Run;
+        let wrap = run || find.is_some();
+        let inline = run || parent.element_kind() == NodeKind::Paragraph;
+        if let Some(f) = find {
+            f.check(kind).map_err(|e| e.with_property_wire(&*f.wire))?;
+            if run {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "select a run or pass find on its paragraph",
+                )
+                .with_property_wire(&*f.wire));
+            }
+            if !inline {
+                return Err(unsupported("use find on a paragraph to wrap its text")
+                    .with_property_wire(&*f.wire));
+            }
+        }
+        let mut position = if wrap {
+            0
+        } else if inline {
             inline_controls(parent)?.map_or(0, |b| b.count(litchi_docx::BlockKind::ContentControl))
         } else if matches!(parent.element_kind(), NodeKind::Body | NodeKind::Cell) {
             super::nav::container_of(parent)?
@@ -484,10 +517,8 @@ impl Docx {
         } else {
             return Err(refusal("a content control needs a body, paragraph or cell"));
         };
-        let changes = changes(node.props(), Operation::Add)?;
-        let kind = control_kind(&changes)?;
         let mut id = 0;
-        let commit = self.change_main(editor, budget, 1, |xml, _, source, _| {
+        let commit = self.change_main(editor, budget, 1, |xml, _, source, edit| {
             id = Ids::next(self, xml)?;
             let mut fragment = markup::empty_control(source.word_namespace(), id, kind);
             let scope = InScopeNamespaces::default();
@@ -496,7 +527,12 @@ impl Docx {
                 let named = |e: Error| e.with_property_wire(&*change.wire);
                 change.check(kind).map_err(named)?;
                 match change.index {
-                    TYPE => {},
+                    TYPE if wrap && matches!(kind, Kind::Picture | Kind::Group) => {
+                        return Err(named(unsupported(
+                            "choose a text, list, date or checkbox control for selected text",
+                        )));
+                    },
+                    TYPE | FIND => {},
                     TEXT if kind == Kind::Picture => {},
                     TEXT => display = &change.token,
                     _ => {
@@ -520,6 +556,12 @@ impl Docx {
                         .with_property_wire(&*c.wire),
                 );
             }
+            if wrap {
+                let (xml, ordinal) =
+                    selection::wrap(parent, source, edit, &changes, kind, fragment, budget)?;
+                position = ordinal.get();
+                return Ok(xml);
+            }
             markup::text(&mut fragment, &scope, inline, display, kind)?;
             let edit = if parent.element_kind() == NodeKind::Body {
                 let end = source.body_content_end();
@@ -531,6 +573,13 @@ impl Docx {
             super::main_part::splice(xml, vec![edit], budget)
         })?;
         Ids::published(commit.file(), id);
+        let paragraph;
+        let parent = if run {
+            paragraph = super::nested::parent_node(self, parent)?;
+            &paragraph
+        } else {
+            parent
+        };
         Ok((
             commit,
             super::element::path_with(parent, Some((NodeKind::Sdt, Position::new(position)))),
