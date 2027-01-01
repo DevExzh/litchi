@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Keynote can move, resize and rotate slide objects, add a first table from the theme and hide placeholders alongside animations. Pages keeps comment authors when you delete a body table.
 - XLSX row and column fills accept `type`, and changing an input clears dependent formula results in Latin-1, Windows-1252 and US-ASCII worksheets.
 - In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
