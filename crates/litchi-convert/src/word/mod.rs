@@ -152,7 +152,8 @@ pub fn doc_to_docx(
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
-    let document = read_doc(source, &mut recorder)?;
+    let (document, text) = from_doc::read(source, &mut recorder, true)?;
+    audit_source_doc_shape(source, &document.0, text, &mut recorder)?;
     let package = write_docx(document, &mut recorder)?;
     Ok(recorder.finish(package))
 }
@@ -225,11 +226,12 @@ fn fit_font_table(table: &mut litchi_docx::font::Table) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "odt", feature = "rtf"))]
 fn read_doc(
     package: &litchi_doc::Package,
     recorder: &mut Recorder<'_>,
 ) -> Result<model::Composition> {
-    let (model, main_source_text) = from_doc::read(package, recorder)?;
+    let (model, main_source_text) = from_doc::read(package, recorder, false)?;
     audit_source_doc_shape(package, &model.0, main_source_text, recorder)?;
     Ok(model)
 }
@@ -1687,7 +1689,7 @@ mod tests {
         let source = fixture("commented-table.doc");
         let options = Options::new();
         let ((mut model, _), cached) =
-            from_doc::read(&source, &mut Recorder::new(&options)).unwrap();
+            from_doc::read(&source, &mut Recorder::new(&options), false).unwrap();
         let text = cached.expect("the table required the complete main story");
         assert!(!text.is_empty());
         assert_eq!(

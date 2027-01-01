@@ -55,6 +55,8 @@ pub(crate) mod equation;
 pub(crate) mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod forms;
+#[cfg(any(feature = "doc", feature = "ppt"))]
+mod graph_series;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) mod group_space;
 #[cfg(iwork_adapter)]
@@ -109,6 +111,8 @@ pub mod ppt;
 pub mod pptx;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod toc;
+#[cfg(any(feature = "doc", feature = "xls"))]
+mod xls_chart;
 
 #[cfg(any(feature = "pptx", feature = "odp"))]
 mod outline;

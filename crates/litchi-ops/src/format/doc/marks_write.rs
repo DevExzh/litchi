@@ -308,6 +308,9 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "embed",
                 "object",
                 "oleobject",
+                "chart",
+                "series",
+                "axis",
                 "watermark",
                 "img",
                 "image",
@@ -353,7 +356,7 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
-        if kind == Kind::Ole
+        if matches!(kind, Kind::Ole | Kind::Chart | Kind::Series | Kind::Axis)
             && let Some((key, _)) = props.iter().next()
         {
             return Err(Error::new(
@@ -522,6 +525,15 @@ impl Doc {
             || kind.eq_ignore_ascii_case("row")
         {
             return table::rows::add(parent, node, limits).map(Some);
+        }
+        if kind.eq_ignore_ascii_case("watermark") {
+            if parent.element_kind() != Kind::Document
+                || !matches!(node.placement(), None | Some(Placement::End))
+            {
+                return Err(unsupported("add a DOC watermark at / without a placement"));
+            }
+            let commit = super::watermark::add(self, node.props(), limits)?;
+            return Ok(Some((commit, Path::from_steps([Step::new("watermark")]))));
         }
         if kind.eq_ignore_ascii_case("cell") || kind.eq_ignore_ascii_case("tc") {
             return table::cells::add(parent, node, Kind::Cell, limits).map(Some);
@@ -883,17 +895,23 @@ impl Doc {
         match node.item() {
             Item::Watermark(_) => edit.change_watermarks(None)?,
             Item::Ole(object) => {
-                if object.story != litchi_doc::FieldStory::Main {
-                    return Err(unsupported("remove objects outside the DOC body in Word"));
+                if matches!(
+                    object.story,
+                    litchi_doc::FieldStory::Textbox | litchi_doc::FieldStory::HeaderTextbox
+                ) {
+                    return Err(unsupported("remove objects in DOC text boxes in Word"));
                 }
                 let id = object.id.ok_or_else(|| {
                     unsupported("the DOC object has no storage reference. Remove the field in Word")
                 })?;
-                edit.remove_object_field(object.start, id).map_err(|error| {
+                edit.remove_story_object(object.story, object.start, id).map_err(|error| {
                     use litchi_doc::body_text::{Error::Refused, Refusal};
                     use litchi_doc::package::edit::Error::Body;
                     match error {
-                        Body(Refused(Refusal::TrackedText)) => object.tracked_removal(self),
+                        Body(Refused(Refusal::TrackedText)) if object.story == litchi_doc::FieldStory::Main => object.tracked_removal(self),
+                        Body(Refused(Refusal::TrackedText)) => unsupported(
+                            "accept or reject tracked changes on the DOC object in Word before removing it",
+                        ),
                         Body(Refused(Refusal::ResourceNotFound { .. })) => unsupported(
                             "the DOC object storage cannot be identified. Repair the object in Word",
                         ),

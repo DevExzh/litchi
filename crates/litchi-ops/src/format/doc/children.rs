@@ -131,6 +131,12 @@ impl<'f> Children<'f> {
                 }
                 State::List(nodes.into_iter())
             },
+            (Item::Ole(object), _) if wants(Kind::Chart) => {
+                State::List(super::chart::listed(parent, object)?.into_iter())
+            },
+            (Item::Chart(chart), Kind::Chart) => {
+                State::List(chart.children(parent, wants).into_iter())
+            },
             (Item::TextBox(_), _) if wants(Kind::Ole) => {
                 State::List(super::ole::text_box_nodes(parent)?.into_iter())
             },
@@ -183,6 +189,7 @@ impl<'f> Children<'f> {
                     .collect::<Vec<_>>();
                 State::List(nodes.into_iter())
             },
+            (Item::Story { .. }, _) if !wants(Kind::Paragraph) => State::Done,
             (Item::Story { story, .. }, _) => {
                 State::List(paragraph_nodes(parent, story.paragraphs().iter().cloned()).into_iter())
             },

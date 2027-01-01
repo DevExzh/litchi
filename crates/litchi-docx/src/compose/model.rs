@@ -31,6 +31,7 @@ pub struct CompositionResources {
     pub picture_titles: std::collections::HashMap<usize, String>,
     /// Source rectangles for individual picture placements.
     pub picture_crops: PictureCrops,
+    pub(crate) watermarks: Vec<super::watermark::HeaderMark>,
 }
 
 /// A whole document.

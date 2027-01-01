@@ -357,13 +357,34 @@ impl Document {
     /// [`Self::text_boxes`]. Field CPs are relative to the textbox story.
     #[must_use]
     pub fn text_box_fields(&self, position: Position) -> &[Field] {
-        let (Some(entry), Some(table)) = (
-            self.0.textbox_entries.get(position.get()),
-            self.fields_table(),
-        ) else {
+        self.box_fields(position, FieldStory::Textbox)
+    }
+
+    /// Fields of a header or footer text box, indexed by its native position.
+    #[must_use]
+    pub fn header_text_box_fields(&self, position: Position) -> &[Field] {
+        self.box_fields(position, FieldStory::HeaderTextbox)
+    }
+
+    fn box_entry(
+        &self,
+        position: Position,
+        story: FieldStory,
+    ) -> Option<&crate::parts::textbox::TextBoxEntry> {
+        let entries = if story == FieldStory::HeaderTextbox {
+            &self.0.header_textbox_entries
+        } else {
+            &self.0.textbox_entries
+        };
+        entries.get(position.get())
+    }
+
+    fn box_fields(&self, position: Position, story: FieldStory) -> &[Field] {
+        let (Some(entry), Some(table)) = (self.box_entry(position, story), self.fields_table())
+        else {
             return &[];
         };
-        let fields = table.fields(FieldStory::Textbox);
+        let fields = table.fields(story);
         let first = fields.partition_point(|f| f.start_cp < entry.start_cp);
         let rest = &fields[first..];
         &rest[..rest.partition_point(|f| f.start_cp < entry.end_cp)]
@@ -375,14 +396,74 @@ impl Document {
     /// # Errors
     /// Returns an error if the stored range or its paragraphs are invalid.
     pub fn text_box_paragraphs(&self, position: Position) -> Result<Vec<Paragraph>> {
-        let Some(entry) = self.0.textbox_entries.get(position.get()) else {
+        self.box_paragraphs(position, FieldStory::Textbox)
+    }
+
+    /// Paragraphs of a header or footer text box in native story order.
+    ///
+    /// # Errors
+    /// Returns an error for malformed text or an invalid box range.
+    pub fn header_text_box_paragraphs(&self, position: Position) -> Result<Vec<Paragraph>> {
+        self.box_paragraphs(position, FieldStory::HeaderTextbox)
+    }
+
+    fn box_paragraphs(&self, position: Position, story: FieldStory) -> Result<Vec<Paragraph>> {
+        let Some(entry) = self.box_entry(position, story) else {
             return Ok(Vec::new());
         };
-        let (origin, end) = self.field_story_range(FieldStory::Textbox)?;
+        let (origin, end) = self.field_story_range(story)?;
         if entry.start_cp > entry.end_cp || entry.end_cp > end - origin {
             return Err(PackageError::Corrupted("invalid text box range".into()));
         }
         self.extract_paragraphs_for_range(origin + entry.start_cp, origin + entry.end_cp)
+    }
+
+    /// Header and footer boxes in anchor order. Each box keeps its position
+    /// in the separate header text-box story and its document text range.
+    ///
+    /// # Errors
+    /// Returns an error for ambiguous shape IDs, invalid ranges or an unreadable drawing.
+    pub fn header_box_anchors(
+        &self,
+    ) -> Result<Vec<(crate::parts::spa::ShapeAnchor, Position, crate::CpRange)>> {
+        let mut out = Vec::new();
+        if self.0.header_textbox_entries.is_empty() {
+            return Ok(out);
+        }
+        let (origin, end) = self.field_story_range(FieldStory::HeaderTextbox)?;
+        let mut boxes = std::collections::HashMap::new();
+        for (i, e) in self.0.header_textbox_entries.iter().enumerate() {
+            if e.start_cp > e.end_cp
+                || e.end_cp > end - origin
+                || boxes.insert(e.shape_id, i).is_some()
+            {
+                return Err(PackageError::Corrupted(
+                    "invalid or ambiguous header text box".into(),
+                ));
+            }
+        }
+        let anchors = self.header_shape_positions();
+        for a in anchors {
+            let ids = self
+                .0
+                .drawing_images
+                .shapes_at_anchor(true, a.cp, anchors)
+                .map_err(|e| PackageError::InvalidFormat(e.to_string()))?;
+            for id in ids {
+                if let Some(i) = boxes.remove(&id) {
+                    let e = &self.0.header_textbox_entries[i];
+                    out.push((
+                        *a,
+                        Position::new(i),
+                        crate::CpRange {
+                            start: origin + e.start_cp,
+                            end: origin + e.end_cp,
+                        },
+                    ));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Get the text boxes anchored in the header/footer story.

@@ -1425,23 +1425,31 @@ an independent picture.
 Use `/watermark` or `query watermark` to read the first named WordArt or
 picture watermark in header order. Editing or removing it applies to all
 header copies. Use an opaque RGB fill, a font name of up to 31 UTF-16 code
-units and a rotation in degrees. Width, height, opacity and font
-size are read-only when present.
+units and a rotation in degrees. For text, `size` sets the font size in
+points. Set `opacity` from zero (transparent) to one (opaque), or use a
+percentage such as `25%`. The frame's `width` and `height` are lengths
+before rotation.
 
 ```sh
+litchi add report.doc / --type watermark --prop text=Draft
 litchi get report.doc /watermark
 litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
+litchi set report.doc /watermark --prop size=24pt --prop opacity=0.25 --prop width=350pt --prop height=121pt
 litchi remove report.doc /watermark
 ```
 
-A picture watermark supports rotation and removal. Use Word to insert a
-new watermark. A DOC dump skips header drawings, including watermarks.
+Adding a text watermark covers default, first and even pages. Later
+sections keep their links to earlier headers. A picture watermark supports
+resizing, rotation and removal. DOC-to-DOCX conversion keeps text and
+picture watermarks in their owning headers. A DOC dump can restore one
+uniform text watermark. It warns when it skips picture or mixed watermarks.
 
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find objects in paragraphs and text
-boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
-its paragraphs, starting at one. You can save an object from a text box
+Use `query ole` to find objects in paragraphs and text
+boxes. Paths such as `/body/textbox[N]/ole[M]`, `/header[N]/textbox[M]/ole[K]`
+and `/footer[N]/textbox[M]/ole[K]` count objects across all paragraphs
+of the selected box, starting at one. You can save an object from a text box
 with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
@@ -1456,12 +1464,36 @@ litchi get report.doc '/body/p[7]/ole[1]' --save workbook.xlsx
 litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
-Extraction never follows links. Removing an inline body object deletes
-its field and preview, including in a table cell such as
-`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
-removed. If a tracked change overlaps the object, accept or reject that
-change before removing the object. A dump warns about omitted objects.
+Extraction never follows links. Removing an inline object deletes its field
+and preview. This works in the body, including cells such as
+`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`, and in headers, footers, footnotes,
+endnotes and comments. For example, use
+`/footnote[1]/p[1]/ole[1]` for the first object in the first paragraph of
+the first footnote. Shared storage stays until the last reference is removed.
+If a tracked change overlaps the object, accept or reject that change
+before removing the object. A dump warns about omitted objects.
 Save attachments separately before replaying the document.
+
+### Embedded charts in DOC
+
+Use `query chart` to find Microsoft Graph charts and chart sheets in
+embedded Excel chart objects. Each chart belongs to its `ole` field.
+A worksheet attachment remains an `ole` node. Litchi never follows links.
+
+```sh
+litchi query report.doc chart
+litchi get report.doc '/body/p[9]/ole[1]/chart[1]'
+litchi query report.doc 'chart > series'
+litchi query report.doc 'chart > axis'
+```
+
+These nodes are read-only. A chart reports its stored `title`, `chartType`
+and `seriesCount`. Series include the name, categories and comma-separated
+values when available. Select an axis by position or by a unique role,
+such as `axis[@role=value]`, to read its title and explicit scale settings.
+Save the parent object with `get --save` to keep the workbook separately
+from a dump. A chart that cannot be read is listed without properties. Use
+`get` with its path to see the reason.
 
 ## DOCX pictures
 

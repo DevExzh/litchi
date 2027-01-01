@@ -295,6 +295,7 @@ impl Reader<'_, '_, '_> {
                     | HeaderFooterType::OddPageHeader
                     | HeaderFooterType::FirstPageHeader
             );
+            self.watermark_header(kind);
             let mut blocks = self.read_story_as(
                 DocStory::Header,
                 Some((range.start(), range.end())),
@@ -776,7 +777,7 @@ impl Reader<'_, '_, '_> {
     /// [`Limits::max_output_bytes`](crate::Limits::max_output_bytes), the
     /// most the converted package can hold; a picture past it is dropped
     /// with a finding.
-    fn image_index(
+    pub(super) fn image_index(
         &mut self,
         picture: &litchi_doc::Image,
         location: Location,
@@ -985,6 +986,11 @@ impl Reader<'_, '_, '_> {
                 .unwrap_or(cp),
             _ => cp,
         };
+        if matches!(context, Context::HeaderFooter { header: true })
+            && self.watermark(anchor_cp, &pictures, location)?
+        {
+            return Ok(());
+        }
         let anchors: Vec<litchi_doc::parts::spa::ShapeAnchor> = self
             .document
             .shape_positions()
