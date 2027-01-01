@@ -99,8 +99,65 @@ impl Pptx {
         // descending order keeps every remaining position valid while one
         // native edit preserves atomic failure and patch ownership.
         positions.sort_unstable();
+        if positions.len() > 1 && positions.iter().all(|t| matches!(t, Target::Slide(_))) {
+            let slides: Vec<_> = positions
+                .iter()
+                .rev()
+                .filter_map(|t| match t {
+                    Target::Slide(i) => Some(*i),
+                    _ => None,
+                })
+                .collect();
+            if let Some((mut commit, warnings)) = self.remove_linked_slides(&slides, limits) {
+                commit.warnings = warnings.concat().into();
+                return Ok(commit);
+            }
+        }
         let plan = dependencies::Dependencies::collect(self, &positions)?;
         self.remove_resolved(&positions, plan, limits, false)
+    }
+
+    /// Consecutive positions in the order in which they are to be removed.
+    /// Keep source-local deletions on their original writer and byte spelling.
+    pub(crate) fn remove_linked_slides(
+        &self,
+        slides: &[usize],
+        limits: &SemanticLimits,
+    ) -> Option<(Commit, Vec<Vec<String>>)> {
+        self.check_source().ok()?;
+        self.admit_remove_owner().ok()?;
+        if self.resumed() || slides.len() < 2 {
+            return None;
+        }
+        let source = self.editable_owner().ok()?;
+        if let Editable::Source(package) = &source {
+            let mut edit = package
+                .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
+                .ok()?;
+            if !edit
+                .remove_slide(Position::new(slides[0]))
+                .err()?
+                .needs_slide_removal_patch()
+            {
+                return None;
+            }
+        }
+        let (result, warnings) = self
+            .native_edit(&source, limits)
+            .ok()?
+            .try_remove_linked_slides(slides)?;
+        let (target, proof) = result.into_parts();
+        let target = Arc::new(target);
+        let after = self.adopt_eager(Arc::clone(&target));
+        self.check_source().ok()?;
+        let commit = Commit::new(
+            after,
+            source,
+            Editable::Eager(target),
+            Proof::Eager(proof),
+            slides.len(),
+        );
+        Some((self.after_last_block(commit), warnings))
     }
 
     fn remove_resolved(
