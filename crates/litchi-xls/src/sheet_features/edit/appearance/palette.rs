@@ -299,21 +299,22 @@ impl Styles {
 
 pub(super) fn publish(bytes: &mut Vec<u8>, palette: &crate::Palette) -> Result<()> {
     let globals = Globals::parse(bytes)?;
-    if let Some(i) = globals.first(stream::PALETTE) {
-        let rec = globals.records[i];
-        for (rgb, c) in bytes[rec.start + 6..rec.end]
-            .chunks_exact_mut(4)
-            .zip(palette.palette_colors())
-        {
-            rgb[..3].copy_from_slice(&[c.red(), c.green(), c.blue()]);
-        }
+    let entries = if let Some(i) = globals.first(stream::PALETTE) {
+        let r = globals.records[i];
+        r.start + 6..r.end
     } else {
         let at = globals.bounds[0].record.start;
-        let mut payload = vec![56, 0];
-        for c in palette.palette_colors() {
-            payload.extend([c.red(), c.green(), c.blue(), 0]);
-        }
+        let mut payload = [0; 2 + 4 * 56];
+        payload[0] = 56;
         stream::splice(bytes, at, at, &stream::record(stream::PALETTE, &payload)?)?;
+        at + 6..at + 4 + payload.len()
+    };
+    // Retain each RGB quad's unused high byte.
+    for (rgb, c) in bytes[entries]
+        .chunks_exact_mut(4)
+        .zip(palette.palette_colors())
+    {
+        rgb[..3].copy_from_slice(&[c.red(), c.green(), c.blue()]);
     }
     Ok(())
 }

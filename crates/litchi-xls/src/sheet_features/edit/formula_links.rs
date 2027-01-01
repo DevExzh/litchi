@@ -422,18 +422,10 @@ fn stale() -> Error {
     }
 }
 
-fn same_name(left: &str, right: &str) -> bool {
-    if left.is_ascii() && right.is_ascii() {
-        left.eq_ignore_ascii_case(right)
-    } else {
-        crate::defined_names::unicode_name_eq(left, right)
-    }
-}
-
 fn intern(names: &mut Vec<String>, name: &str, base: usize) -> Option<u16> {
     let index = names
         .iter()
-        .position(|n| same_name(n, name))
+        .position(|n| crate::defined_names::unicode_name_eq(n, name))
         .unwrap_or_else(|| {
             names.push(name.to_owned());
             names.len() - 1
@@ -498,7 +490,7 @@ impl EncodeContext for CellLinks {
             && names::can_be_unresolved(&name.name)
             && !table.entries().iter().any(|b| {
                 (b.scope == current || b.scope == NameScope::Workbook)
-                    && same_name(&b.spelling, &name.name)
+                    && crate::defined_names::unicode_name_eq(&b.spelling, &name.name)
             })
         {
             let ordinal = intern(&mut self.labels, &name.name, table.entries().len())?;
