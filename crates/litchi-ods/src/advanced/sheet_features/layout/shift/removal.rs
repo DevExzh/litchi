@@ -162,7 +162,6 @@ impl Grid<'_> {
         let content = std::ptr::eq(xml, self.xml);
         let name = self.sheet.to_lowercase().replace('\'', "''");
         let mut skipped = 0;
-        let mut changes = 0;
         for (index, s) in spans.iter().enumerate() {
             if content && index == self.table
                 || content && is_element(s, TABLE, "database-ranges") && s.parent == sheet.parent
@@ -182,13 +181,14 @@ impl Grid<'_> {
             {
                 return Ok(Some("a macro".to_owned()));
             }
-            if is_element(s, TABLE, "tracked-changes") {
-                changes = s.end;
+            if content
+                && s.namespace.as_deref() != Some(TABLE)
+                && self.control(index, Change::Drop, false, edits)?
+            {
+                continue;
             }
             let original = &xml[s.start..s.tag_end];
-            let tracked = s.start < changes;
-            if !tracked
-                && !original.contains("calcext:value")
+            if !original.contains("calcext:value")
                 && !REFERENCES.iter().any(|part| original.contains(part))
             {
                 continue;
@@ -196,18 +196,6 @@ impl Grid<'_> {
             let mut tag = None;
             for (key, value) in tag_parts(original)?.1 {
                 let local = key.rsplit(':').next().unwrap_or(&key);
-                // Recorded changes count the sheets.
-                if tracked
-                    && (matches!(local, "table" | "start-table" | "end-table")
-                        || local == "position" && original.contains("\"table\""))
-                    && value.parse::<usize>().is_ok_and(|at| {
-                        let owner = sheet.parent.unwrap_or(0);
-                        let tabs = children(self.spans, owner, TABLE, "table");
-                        tabs.get(at).is_none_or(|&tab| tab >= self.table)
-                    })
-                {
-                    return Ok(Some("a recorded change".to_owned()));
-                }
                 if !(key == "calcext:value" || REFERENCES.iter().any(|part| local.contains(part)))
                     || !value.to_lowercase().contains(&name)
                 {
