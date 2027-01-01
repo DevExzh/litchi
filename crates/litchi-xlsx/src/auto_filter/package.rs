@@ -301,6 +301,13 @@ fn capture(xml: &[u8]) -> Result<Option<Vec<u8>>> {
             continue;
         }
         match event {
+            // A custom view keeps its own filter, which is not the worksheet's.
+            Event::Start(e)
+                if spreadsheet(&namespace) && e.local_name().as_ref() == b"customSheetViews" =>
+            {
+                reader.read_to_end(e.name()).map_err(xml_error)?;
+                document_depth -= 1;
+            },
             Event::Start(e)
                 if spreadsheet(&namespace) && e.local_name().as_ref() == b"autoFilter" =>
             {

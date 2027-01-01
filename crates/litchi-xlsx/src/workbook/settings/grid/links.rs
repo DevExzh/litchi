@@ -1,6 +1,6 @@
-//! Inspect references in parts that the grid editor preserves verbatim.
+//! Move control links and check other drawing and sparkline dependencies.
 
-use super::{GridResult, Shift, rules::Offsets};
+use super::{GridResult, Shift, body::Edits, guard, rules::Offsets};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{Reader, events::Event};
 
@@ -23,6 +23,28 @@ impl Shift<'_> {
         local: Option<bool>,
         stationary: bool,
     ) -> GridResult<()> {
+        self.scan_links(bytes, sheet, local, stationary, None)
+    }
+
+    pub(super) fn control_links(
+        self,
+        bytes: &[u8],
+        sheet: &str,
+        local: bool,
+        edits: &mut Edits,
+        base: usize,
+    ) -> GridResult<()> {
+        self.scan_links(bytes, sheet, Some(local), false, Some((edits, base)))
+    }
+
+    fn scan_links(
+        self,
+        bytes: &[u8],
+        sheet: &str,
+        local: Option<bool>,
+        stationary: bool,
+        mut rewrite: Option<(&mut Edits, usize)>,
+    ) -> GridResult<()> {
         let mut reader = Reader::from_reader(bytes);
         let step = [(
             self,
@@ -31,13 +53,22 @@ impl Shift<'_> {
                 ..Default::default()
             },
         )];
-        let check = |s: &str| {
+        let mut check = |s: &str, span: Option<std::ops::Range<usize>>| {
             if s.contains('<') {
                 return Err(INVALID);
             }
             let expr = quick_xml::escape::unescape(s).map_err(|_| INVALID)?;
-            if expr.is_empty() || Self::formula(&expr, sheet, local, &step)?.is_some() {
+            if expr.is_empty() {
                 return Err(INVALID);
+            }
+            if let Some(new) = Self::formula(&expr, sheet, local, &step)? {
+                let (Some((edits, base)), Some(range)) = (&mut rewrite, span) else {
+                    return Err(INVALID);
+                };
+                edits.push((
+                    *base + range.start..*base + range.end,
+                    litchi_core::xml::escape_xml(&new),
+                ));
             }
             Ok(())
         };
@@ -98,6 +129,7 @@ impl Shift<'_> {
                 if empty {
                     return Err(INVALID);
                 }
+                let offset = bytes.len() - reader.get_ref().len();
                 let raw = reader.read_text(tag.name()).map_err(|_| INVALID)?;
                 let value = std::str::from_utf8(&raw).map_err(|_| INVALID)?;
                 if let Some((formula, location)) = &mut sparkline {
@@ -111,7 +143,11 @@ impl Shift<'_> {
                         return Err(INVALID);
                     }
                 }
-                check(value)?;
+                let link = matches!(
+                    key.as_ref(),
+                    b"FmlaLink" | b"FmlaRange" | b"FmlaTxbx" | b"FmlaGroup"
+                );
+                check(value, link.then_some(offset..offset + value.len()))?;
             } else {
                 depth += usize::from(!empty);
                 for attr in tag.checked_attributes() {
@@ -136,7 +172,20 @@ impl Shift<'_> {
                             b"textlink" | b"linkedCell" | b"listFillRange" | b"macro"
                         )
                     {
-                        check(std::str::from_utf8(&attr.value).map_err(|_| INVALID)?)?;
+                        let span = if matches!(
+                            key,
+                            b"linkedCell"
+                                | b"listFillRange"
+                                | b"fmlaLink"
+                                | b"fmlaRange"
+                                | b"fmlaTxbx"
+                                | b"fmlaGroup"
+                        ) {
+                            Some(guard::attribute(bytes, start, &tag, key).map_err(|_| INVALID)?)
+                        } else {
+                            None
+                        };
+                        check(std::str::from_utf8(&attr.value).map_err(|_| INVALID)?, span)?;
                     } else if key == b"href" {
                         let target = attr
                             .normalized_value(quick_xml::XmlVersion::Implicit1_0)

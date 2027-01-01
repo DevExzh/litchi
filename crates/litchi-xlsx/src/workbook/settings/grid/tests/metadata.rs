@@ -295,3 +295,66 @@ fn sheet_span_only_blocks_a_cut_that_would_move_its_target() {
     assert!(check("SUM(Other:Data!B6)").is_err());
     assert!(check("SUM(Data:Other!B2:B4)").is_err());
 }
+
+#[test]
+fn whole_lines_drop_only_exhausted_protected_ranges() {
+    let body = r#"<sheetData/><protectedRanges><protectedRange name="p" sqref="B2"/><protectedRange name="q" sqref="B2 C3" password="1234"/></protectedRanges>"#;
+    for rows in [true, false] {
+        let after = super::rewrite(body, rows, false, 1);
+        assert!(!after.contains("name=\"p\""));
+        let kept = if rows { "C2" } else { "B3" };
+        assert!(after.contains(&format!(r#"name="q" sqref="{kept}" password="1234""#)));
+        let only = r#"<sheetData/><protectedRanges><protectedRange name="p" sqref="B2"/></protectedRanges>"#;
+        assert!(!super::rewrite(only, rows, false, 1).contains("protectedRange"));
+    }
+}
+
+#[test]
+fn saved_view_keeps_its_selection_and_breaks() {
+    let saved = r#"<customSheetViews><customSheetView><selection activeCell="B6" sqref="B6"/><rowBreaks><brk id="19"/></rowBreaks></customSheetView></customSheetViews>"#;
+    let body = format!(r#"<sheetData/>{saved}<rowBreaks><brk id="19"/></rowBreaks>"#);
+    let result = super::rewrite(&body, true, true, 0);
+    assert!(result.contains(saved));
+    assert!(result.contains(r#"<brk id="20"/>"#));
+    assert!(edit(saved, "B1", true).unwrap().contains(saved));
+}
+
+#[test]
+fn control_links_keep_escaped_names_and_surrounding_xml() {
+    let body = br#"<xml><x:FmlaLink>'A&amp;B'!$B$2</x:FmlaLink><x:Val>7</x:Val></xml>"#;
+    let mut edits = super::super::body::Edits::default();
+    cut("B1", true)
+        .control_links(body, "A&B", true, &mut edits, 0)
+        .unwrap();
+    let updated = super::super::splice(body, edits.0).unwrap();
+    let xml = std::str::from_utf8(&updated).unwrap();
+    assert_eq!(
+        quick_xml::escape::unescape(xml).unwrap(),
+        "<xml><x:FmlaLink>'A&B'!$B$1</x:FmlaLink><x:Val>7</x:Val></xml>"
+    );
+}
+
+#[test]
+fn moving_only_a_control_on_a_utf16_worksheet_uses_decoded_spans() {
+    let bytes = include_bytes!(
+        "../../../../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/activex_checkbox.xlsx"
+    );
+    let mut opc = crate::Package::from_bytes(bytes).unwrap().into_plain_opc();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let xml = std::str::from_utf8(part.blob())
+        .unwrap()
+        .replace("UTF-8", "UTF-16BE");
+    part.set_blob(xml.encode_utf16().flat_map(u16::to_be_bytes).collect());
+    let book = crate::Package::from_opc(opc).unwrap();
+    let change = Change::Cells {
+        area: Rect::from_a1("B1").unwrap(),
+        up: true,
+    };
+    let (after, _) = book
+        .edit_grid(0, change, crate::EditOptions::default())
+        .unwrap()
+        .into_parts();
+    let xml = std::str::from_utf8(after.opc().get_part(&uri).unwrap().blob()).unwrap();
+    assert!(xml.contains("<xdr:row>2</xdr:row>"));
+}

@@ -118,6 +118,52 @@ fn receiving_stories_resolve_their_own_picture_and_link_ids() {
 }
 
 #[test]
+fn hyperlink_addresses_belong_to_the_part_that_contains_the_paragraph() {
+    let file = check(
+        &open(false),
+        r#"[
+        {"command":"add","parent":"/body/p[2]","type":"hyperlink","props":{"text":"other","url":"https://example.org/main"}},
+        {"command":"add","parent":"/body/p[1]","type":"hyperlink","props":{"text":"site","url":"https://example.org/local"}},
+        {"command":"add","parent":"/","type":"header","props":{"text":"header"}},
+        {"command":"add","parent":"/","type":"footer","props":{"text":"footer"}},
+        {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"note"}},
+        {"command":"add","parent":"/body/p[2]","type":"endnote","props":{"text":"end"}},
+        {"command":"add","parent":"/header[1]","from":"/body/p[1]"},
+        {"command":"add","parent":"/footer[1]","from":"/body/p[1]"},
+        {"command":"add","parent":"/footnote[1]","from":"/body/p[1]"},
+        {"command":"add","parent":"/endnote[1]","from":"/body/p[1]"}
+    ]"#,
+    );
+    for story in ["header", "footer", "footnote", "endnote"] {
+        let path = format!("/{story}[1]/p[2]/hyperlink[1]");
+        assert_eq!(
+            super::layout_value(&file, &path, "url").as_deref(),
+            Some("https://example.org/local"),
+            "{path}"
+        );
+    }
+    assert_eq!(file.query("hyperlink[url~=local]").unwrap().count(), 5);
+    assert_eq!(file.query("hyperlink[url~=main]").unwrap().count(), 1);
+    assert_eq!(
+        file.query("header hyperlink[url~=local]").unwrap().count(),
+        1
+    );
+    assert_eq!(
+        file.query("p:has(hyperlink[url~=local])").unwrap().count(),
+        1
+    );
+    assert_eq!(
+        file.query("header p:has(hyperlink[url~=local])")
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(file.query("header p").unwrap().count(), 2);
+    assert_eq!(file.query("p").unwrap().count(), 2);
+    assert_eq!(file.query("p:not(:empty)").unwrap().count(), 2);
+}
+
+#[test]
 fn a_table_copied_to_the_end_of_a_cell_leaves_a_paragraph_last() {
     const PARAGRAPH: &str = "<w:p><w:r><w:t>last</w:t></w:r></w:p>";
     const CONTROL: &str = "<w:sdt><w:sdtContent>";
@@ -162,4 +208,46 @@ fn a_table_copied_to_the_end_of_a_cell_leaves_a_paragraph_last() {
         );
         assert_eq!(super::content(&copied, &format!("{parent}/p[2]")), "");
     }
+}
+
+#[test]
+fn a_story_link_alternative_does_not_expand_other_query_kinds() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-visual-objects.docx")
+            .as_slice(),
+    )
+    .unwrap();
+    let file = file.batch(items(r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"top"}},
+        {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"bottom"}},
+        {"command":"add","parent":"/body/p[3]","type":"hyperlink","props":{"text":"site","url":"https://example.org/site"}},
+        {"command":"add","parent":"/header[1]","from":"/body/p[3]"},
+        {"command":"add","parent":"/footnote[1]","from":"/body/p[3]"}
+    ]"#), BatchMode::Atomic).unwrap().into_file();
+    let paths = |selector: &str| {
+        file.query(selector)
+            .unwrap()
+            .map(|n| n.unwrap().view().path().to_string())
+            .collect::<Vec<_>>()
+    };
+    let links = paths("hyperlink");
+    assert_eq!(links.len(), 3);
+    for (kind, selector) in [
+        ("p", "p, hyperlink"),
+        ("r", "r, hyperlink"),
+        ("picture", "hyperlink, picture"),
+        ("p:has(hyperlink)", "p:has(hyperlink), hyperlink"),
+    ] {
+        let (found, other): (Vec<_>, Vec<_>) = paths(selector)
+            .into_iter()
+            .partition(|p| p.contains("/hyperlink["));
+        assert_eq!(other, paths(kind), "{selector}");
+        assert_eq!(found, links, "{selector}");
+    }
+    let past_body = paths("p").len() + 1;
+    assert_eq!(paths(&format!("p[{past_body}], hyperlink")), links);
+    let mut expected = paths("p");
+    expected.extend(paths("header p"));
+    assert_eq!(paths("p, header p"), expected);
+    assert_eq!(paths("p, header hyperlink").len(), paths("p").len() + 1);
 }

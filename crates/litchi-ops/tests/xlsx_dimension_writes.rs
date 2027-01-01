@@ -1,6 +1,9 @@
 //! Unified XLSX row and column dimension writes.
 #![cfg(feature = "xlsx")]
 
+#[path = "xlsx_dimension_writes/fill.rs"]
+mod fill;
+
 use litchi_core::selector::{Path as SelectorPath, Query, Scope};
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, File, OpenOptions, PropValue, Props, SourceMode, props};

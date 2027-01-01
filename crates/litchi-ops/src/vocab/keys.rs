@@ -858,7 +858,7 @@ pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 /// `format` (enum | string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-/// `formula` (string): cell, conditionalFormatting, equation, range, tc in docx, keynote, numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
+/// `formula` (string): cell, column, conditionalFormatting, equation, range, row, tc in docx, keynote, numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
 pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
 /// `formula1` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -4119,6 +4119,10 @@ pub mod column {
     /// Declared by xls, xlsb, xlsx.
     pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
+    /// `formula` (string), scoped to the `column` element.
+    /// Declared by xlsx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
     /// `hidden` (bool), scoped to the `column` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
@@ -4150,6 +4154,10 @@ pub mod column {
     /// `typeName` (string, read only), scoped to the `column` element.
     /// Declared by odb.
     pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
+
+    /// `value` (scalar), scoped to the `column` element.
+    /// Declared by xlsx.
+    pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
 
     /// `width` (length | number | string), scoped to the `column` element.
     /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
@@ -10757,6 +10765,10 @@ pub mod row {
     /// Declared by doc.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
+    /// `formula` (string), scoped to the `row` element.
+    /// Declared by xlsx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
     /// `gridAfter` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
@@ -10800,6 +10812,10 @@ pub mod row {
     /// `tableSource` (string, read only), scoped to the `row` element.
     /// Declared by xlsx.
     pub const TABLE_SOURCE: PropKey<Text> = PropKey::new("tableSource");
+
+    /// `value` (scalar), scoped to the `row` element.
+    /// Declared by xlsx.
+    pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
 
     /// `wAfter` (string), scoped to the `row` element.
     /// Declared by docx.
