@@ -6,6 +6,9 @@
 //! resolver and the node view one stable object without retaining a whole
 //! presentation scene for an unrelated sibling.
 
+mod cell;
+pub(super) use cell::CellText;
+
 #[path = "visual.rs"]
 pub(super) mod visual;
 pub(super) use visual::transition;
@@ -79,6 +82,7 @@ pub(crate) struct NotesItem {
 #[derive(Clone)]
 pub(crate) struct ParagraphItem {
     pub(crate) shape: ShapeItem,
+    pub(crate) cell: Option<Arc<CellText>>,
     pub(crate) index: usize,
     bytes: std::ops::Range<usize>,
 }
@@ -174,6 +178,7 @@ impl<'f> Node<'f> {
         file: &'f Ppt,
         shape_steps: &[PathStep<'static>],
         shape: ShapeItem,
+        cell: Option<Arc<CellText>>,
         index: usize,
         bytes: std::ops::Range<usize>,
     ) -> Self {
@@ -181,6 +186,7 @@ impl<'f> Node<'f> {
             file,
             item: Item::Paragraph(ParagraphItem {
                 shape,
+                cell,
                 index,
                 bytes,
             }),
@@ -255,6 +261,14 @@ impl<'f> Node<'f> {
             ));
         }
         let shape = self.shape_item()?;
+        if shape.kind == Kind::Table
+            && matches!(
+                self.element(),
+                Kind::Paragraph | Kind::Run | Kind::LineBreak | Kind::Hyperlink
+            )
+        {
+            return None;
+        }
         let [position] = shape.path.as_ref() else {
             return None;
         };
@@ -454,9 +468,11 @@ impl<'f> Node<'f> {
                 .map(|s| Cow::Owned(s.text()))),
             Item::Notes(notes) => Ok(Some(Cow::Borrowed(&notes.text))),
             Item::Paragraph(paragraph) => {
-                let text = self
-                    .shape()
-                    .and_then(ShapeEnum::paragraph_text)
+                let text = paragraph
+                    .cell
+                    .as_ref()
+                    .map(|cell| cell.body.text())
+                    .or_else(|| self.shape().and_then(ShapeEnum::paragraph_text))
                     .and_then(|text| text.get(paragraph.bytes.clone()))
                     .ok_or_else(vanished)?;
                 Ok(Some(Cow::Borrowed(text)))
@@ -762,8 +778,12 @@ impl<'a> Props<'a> {
                     .ok_or_else(|| missing_slide(item.shape.slide))?;
                 PropKind::Paragraph(visual::ParagraphStyle::read(
                     &slide,
-                    node.shape(),
-                    node.shape().ok_or_else(vanished)?.id(),
+                    node.shape().filter(|_| item.cell.is_none()),
+                    item.cell
+                        .as_ref()
+                        .map(|cell| cell.id)
+                        .or_else(|| node.shape().map(ShapeEnum::id))
+                        .ok_or_else(vanished)?,
                     Some(item.index),
                     node.file,
                     include_defaults,

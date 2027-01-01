@@ -1,15 +1,15 @@
 # OfficeCLI data provenance
 
 Upstream: OfficeCLI (<https://github.com/iOfficeAI/OfficeCLI>), commit
-`dced0d74ff85b1fef0b777efcdb637c2c4ef8a6e` (committed 2026-09-17), also
-recorded in `UPSTREAM_COMMIT`. License: Apache-2.0; `LICENSE` and `NOTICE` are
-copied verbatim from the upstream root. Copied unchanged on 2026-10-13. No
-OfficeCLI code is vendored: only JSON data and example shell scripts that
-Litchi reads as text.
+`0a437dd50df5e4dd31fed61e217f1cb006cc1e38` (committed 2026-12-26, tag
+`v1.0.167`), also recorded in `UPSTREAM_COMMIT`. License: Apache-2.0;
+`LICENSE` and `NOTICE` are copied verbatim from the upstream root. Help
+schemas and examples copied unchanged on 2027-01-01. No OfficeCLI code is
+vendored: only JSON data and example shell scripts that Litchi reads as text.
 
 | Path here | Upstream path | Used by |
 |---|---|---|
-| `schemas/help/**` (152 JSON files, 818,614 bytes) | `schemas/help/**`, the whole tree | `tools/officecli_capability_delta.py` (its default input; the table records the tree's SHA-256 `0bcd8cae45fabc0c5e45ff99d1994465fb213ac1b8db3f7eadd87339fb40ced4`) |
+| `schemas/help/**` (152 JSON files, 829,497 bytes) | `schemas/help/**`, the whole tree | `tools/officecli_capability_delta.py` (its default input; the table records the tree's SHA-256 `7ed3838621e0e018e12c3d808bb30a0b635d3d3e6b0dd447f32f56f7058c71fb`) |
 | `examples/word/run-formatting.sh` | `examples/word/run-formatting.sh` | `crates/litchi-cli/tests/officecli_smoke.sh` (cited lines) |
 | `examples/excel/cell-formatting.sh` | `examples/excel/cell-formatting.sh` | same |
 | `examples/ppt/presentation.sh` | `examples/ppt/presentation.sh` | same |

@@ -343,6 +343,8 @@ class Comparison(unittest.TestCase):
         result = delta.compare("xlsx", [self.oc("raw", {"xml": READ}), self.oc("sort", {})], report([], get=False))
         self.assertTrue(all(row[2] == "out of scope" for row in result.elements))
         self.assertEqual(result.properties, [])
+        self.assertEqual(delta.apply_dispositions(result, dispositions([])), [])
+        self.assertEqual(result.element_dispositions, [None, None])
 
     def test_rendering_is_deterministic_and_records_the_inputs(self) -> None:
         officecli = self.schemas(self.oc("cell", {"font.bold": {"type": "bool", "get": True}}))
