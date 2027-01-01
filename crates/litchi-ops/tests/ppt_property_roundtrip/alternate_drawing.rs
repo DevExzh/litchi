@@ -513,3 +513,86 @@ fn a_frame_only_resize_needs_one_repair_even_if_the_height_matches() {
         same(&next, path, &fields);
     }
 }
+
+#[test]
+fn groups_that_count_in_emus_keep_row_heights_in_slide_units() {
+    use litchi_ops::{BatchMode, Props};
+    use litchi_ppt::odraw::{Kind, RecordKind};
+    let source = open("ole/ppt/scaled-tables.ppt");
+    // PowerPoint writes the children of a group in EMUs. The fixture uses
+    // slide master units for the grouped tables on slides 1 and 6.
+    let bounds = [378i32, 945, 4787, 2142];
+    let record = |head: [u8; 8]| [&head[..], &bounds.map(i32::to_le_bytes).concat()].concat();
+    let group = record([1, 0, 9, 0xf0, 16, 0, 0, 0]);
+    let child = record([0, 0, 0xf, 0xf0, 16, 0, 0, 0]);
+    let emus = bounds.map(|v| (v * 3175 / 2).to_le_bytes()).concat();
+    let mut bytes = source.to_bytes().unwrap();
+    let find = |bytes: &[u8], record: &[u8]| -> Vec<usize> {
+        let hits = bytes.windows(record.len()).enumerate();
+        hits.filter(|(_, v)| *v == record).map(|(i, _)| i).collect()
+    };
+    let owners = find(&bytes, &group);
+    for at in find(&bytes, &child) {
+        // The grouped table repeats the bounds of its group.
+        let owner = owners[owners.iter().rposition(|&v| v < at).unwrap() - 1];
+        for start in [at, owner] {
+            bytes[start + 8..start + 24].copy_from_slice(&emus);
+        }
+    }
+    let emus = litchi_ops::open_bytes(bytes).unwrap();
+    let data = |file: &File, n: usize| {
+        let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = package.presentation().unwrap();
+        let slide = reader.slide_at(n - 1).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let mut shapes = drawing.shapes().iter().flat_map(|s| s.children());
+        let table = shapes.find(|s| s.kind() == Kind::Table).unwrap();
+        let opt = table.meta().find(RecordKind::TertiaryOpt).unwrap();
+        opt.unwrap().data().to_vec()
+    };
+    for n in [1, 6] {
+        let table = format!("/slide[{n}]/group[1]/table[1]");
+        for (suffix, key, value) in [
+            ("/tr[2]", "height", "64pt"),
+            ("/col[1]", "width", "90pt"),
+            ("", "height", "300pt"),
+            ("", "rowHeight", "50pt"),
+            ("/tr[1]/tc[1]", "rowspan", "2"),
+        ] {
+            let path = format!("{table}{suffix}");
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.clone().into());
+            item.props = Some(Props::from_wire([(key, value)]));
+            let edit = emus.batch(&[item], BatchMode::Atomic).unwrap();
+            same(edit.file(), &path, &[&format!("{key}={value}")]);
+            let undone = edit.patch().inverse().apply(edit.file()).unwrap();
+            assert!(undone.to_bytes().unwrap() == emus.to_bytes().unwrap());
+            let plain = set(&source, &path, &[&format!("{key}={value}")]);
+            let (actual, expected) = (data(edit.file(), n), data(&plain, n));
+            assert_eq!(actual[18..36], expected[18..36], "{path} {key}");
+            let xml = |data: &[u8]| {
+                let at = data.windows(4).position(|w| w == b"PK\x03\x04").unwrap();
+                let reader = litchi_opc::phys_pkg::PhysPkgReader::new(
+                    &data[at..],
+                    litchi_opc::SourceLimits::default(),
+                );
+                String::from_utf8(reader.unwrap().read_member("drs/e2oDoc.xml").unwrap()).unwrap()
+            };
+            let sizes = |xml: &str| -> Vec<i64> {
+                let marks = ["cx=\"", "cy=\"", "<a:gridCol w=\"", "<a:tr h=\""];
+                let hits = marks.iter().flat_map(|m| xml.split(m).skip(1));
+                hits.map(|v| v.split('"').next().unwrap().parse().unwrap())
+                    .collect()
+            };
+            let (actual, expected) = (sizes(&xml(&actual)), sizes(&xml(&expected)));
+            assert_eq!(actual.len(), expected.len());
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.abs_diff(*b) < 6000),
+                "{path} {key}: {actual:?} {expected:?}"
+            );
+        }
+    }
+}

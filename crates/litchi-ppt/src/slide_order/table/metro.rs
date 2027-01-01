@@ -98,11 +98,13 @@ pub(crate) fn recover(
         let mut all = edges(first, &sizes).ok()?;
         all.pop();
         // Both copies round each edge on their own. Match to within one
-        // master unit and keep the native position.
+        // master unit, or a little more where a group counts in EMUs,
+        // and keep the native position.
+        let slack = 1.max((end - first) as u32 >> 16);
         let mut slots = all.iter_mut();
         if positions.iter().all(|&v| {
             slots
-                .find(|edge| edge.abs_diff(v) <= 1)
+                .find(|edge| edge.abs_diff(v) <= slack)
                 .map(|edge| *edge = v)
                 .is_some()
         }) {
@@ -135,7 +137,14 @@ fn parts<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
     }
 }
 
-fn change_attr(out: &mut String, xml: &str, name: &str, value: i32, original: i32) -> Option<()> {
+fn change_attr(
+    out: &mut String,
+    xml: &str,
+    name: &str,
+    value: i32,
+    original: i32,
+    scale: f64,
+) -> Option<()> {
     let attr = attribute_value(xml.as_bytes(), name.as_bytes())?;
     // Native edges round independently to 1/576 inch. Keep Office's
     // more precise sizes when they agree to within a master unit.
@@ -144,20 +153,20 @@ fn change_attr(out: &mut String, xml: &str, name: &str, value: i32, original: i3
             .get(attr.clone())?
             .parse::<i64>()
             .ok()?
-            .abs_diff(emu(value))
+            .abs_diff(emu(value, scale))
             < 1587
     {
         out.push_str(xml);
         return Some(());
     }
     out.push_str(xml.get(..attr.start)?);
-    write!(out, "{}", emu(value)).ok()?;
+    write!(out, "{}", emu(value, scale)).ok()?;
     out.push_str(xml.get(attr.end..)?);
     Some(())
 }
 
-fn emu(n: i32) -> i64 {
-    (i64::from(n) * 3175 + 1) / 2
+fn emu(n: i32, scale: f64) -> i64 {
+    (f64::from(n) * scale * 1587.5).round() as i64
 }
 
 pub(super) struct Layout<'a> {
@@ -166,6 +175,7 @@ pub(super) struct Layout<'a> {
     pub merges: &'a [[usize; 4]],
     pub change: Option<TableChange>,
     pub texts: &'a [&'a str],
+    pub scale: super::Scale,
 }
 
 impl Layout<'_> {
@@ -219,9 +229,24 @@ impl Layout<'_> {
         let offset = |part: &str| part.as_ptr() as usize - xml.as_ptr() as usize;
         let mut start = 0;
         let first = offset(cols.first()?);
+        // The frame of a grouped table can have a scale of its own, which
+        // also applies to the cell margins. Keep that proportion.
+        let mut scale = self.scale;
         for ext in parts(&xml[..first], "a:ext")? {
             if attribute_value(ext.as_bytes(), b"cx").is_none() {
                 continue;
+            }
+            if scale != [1.; 2] {
+                for (scale, (name, size)) in scale
+                    .iter_mut()
+                    .zip([("cx", table.width()), ("cy", table.height())])
+                {
+                    let extent = attribute_value(ext.as_bytes(), name.as_bytes())
+                        .and_then(|v| ext.get(v)?.parse::<f64>().ok())?;
+                    if extent > 0. && size > 0 {
+                        *scale = extent / f64::from(size) / 1587.5;
+                    }
+                }
             }
             out.push_str(&xml[start..offset(ext)]);
             let mut sized = String::new();
@@ -231,6 +256,7 @@ impl Layout<'_> {
                 "cx",
                 self.widths.iter().sum(),
                 table.width(),
+                scale[0],
             )?;
             change_attr(
                 &mut out,
@@ -238,6 +264,7 @@ impl Layout<'_> {
                 "cy",
                 self.heights.iter().sum(),
                 table.height(),
+                scale[1],
             )?;
             start = offset(ext) + ext.len();
         }
@@ -247,9 +274,9 @@ impl Layout<'_> {
         for (i, &width) in self.widths.iter().enumerate() {
             let (c, new) = self.source(false, i, cols.len());
             if new {
-                write!(out, "<a:gridCol w=\"{}\"/>", emu(width)).ok()?
+                write!(out, "<a:gridCol w=\"{}\"/>", emu(width, scale[0])).ok()?
             } else {
-                change_attr(&mut out, cols[c], "w", width, widths[c])?
+                change_attr(&mut out, cols[c], "w", width, widths[c], scale[0])?
             }
         }
         let last = *cols.last()?;
@@ -266,7 +293,7 @@ impl Layout<'_> {
             let (source_row, new_row) = self.source(true, r, rows.len());
             let row = rows[source_row];
             if self.change.is_none() {
-                change_attr(&mut out, row, "h", height, heights[source_row])?;
+                change_attr(&mut out, row, "h", height, heights[source_row], scale[1])?;
                 continue;
             }
             let cells = parts(row, "a:tc")?;
@@ -275,7 +302,7 @@ impl Layout<'_> {
             }
             let first = offset(cells.first()?);
             if new_row {
-                write!(out, "<a:tr h=\"{}\">", emu(height)).ok()?
+                write!(out, "<a:tr h=\"{}\">", emu(height, scale[1])).ok()?
             } else {
                 change_attr(
                     &mut out,
@@ -283,6 +310,7 @@ impl Layout<'_> {
                     "h",
                     height,
                     heights[source_row],
+                    scale[1],
                 )?
             }
             for c in 0..self.widths.len() {
@@ -422,7 +450,9 @@ fn text_body(out: &mut String, cell: &str, text: &str) -> Option<()> {
 }
 
 pub(super) fn update(header: &[u8], table: &TableShape, layout: Layout<'_>) -> Result<Vec<u8>> {
-    patch(header, Some(table), &|xml| layout.edit(xml, table))
+    patch(header, Some((table, layout.scale)), &|xml| {
+        layout.edit(xml, table)
+    })
 }
 
 pub(in crate::slide_order) fn rewrite_text(
@@ -473,7 +503,7 @@ pub(in crate::slide_order) fn rewrite_text(
 // old extent. Only a hidden boundary requires keeping the alternate frame.
 pub(crate) fn resize(bytes: &[u8], table: &TableShape, after: crate::Anchor) -> Result<Vec<u8>> {
     replace_header(bytes, table.id(), &|header| {
-        resize_header(header, table, after)
+        resize_header(header, table, after, [1.; 2])
     })
 }
 
@@ -481,6 +511,7 @@ pub(in crate::slide_order) fn resize_header(
     header: &[u8],
     table: &TableShape,
     after: crate::Anchor,
+    scale: super::Scale,
 ) -> Result<Vec<u8>> {
     // Without the alternate drawing PowerPoint lifts a table out of its group.
     let grouped =
@@ -513,7 +544,7 @@ pub(in crate::slide_order) fn resize_header(
                 let at = first.as_ptr() as usize - native.as_ptr() as usize;
                 let sizes = crate::shapes::shape_enum::extents(table.grid_edges().1, height);
                 for (dst, n) in native[at..].chunks_exact_mut(4).zip(sizes) {
-                    dst.copy_from_slice(&n.to_le_bytes());
+                    dst.copy_from_slice(&super::scaled(n, scale[1]).to_le_bytes());
                 }
             }
         }
@@ -540,6 +571,7 @@ pub(in crate::slide_order) fn resize_header(
             merges: &[],
             change: None,
             texts: &[],
+            scale,
         },
     )
 }
@@ -568,7 +600,7 @@ fn replace_header(
 
 fn patch(
     header: &[u8],
-    table: Option<&TableShape>,
+    table: Option<(&TableShape, super::Scale)>,
     change: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<u8>> {
     let opt = unique(header, &[0xf122])?;
@@ -581,7 +613,8 @@ fn patch(
     };
     let edit = || -> Option<Vec<u8>> {
         let package = if create {
-            hidden::package(change(&hidden::frame(table?)?)?)?
+            let (table, scale) = table?;
+            hidden::package(change(&hidden::frame(table, scale)?)?)?
         } else {
             let mut package = OpcPackage::from_bytes(old, limits()?).ok()?;
             let path = PackURI::new("/drs/e2oDoc.xml").ok()?;

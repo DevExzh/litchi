@@ -227,7 +227,8 @@ pub(super) fn rewrite(
                         table.left() + table.width(),
                     )
                 };
-                (!seeds.iter().all(|s| s.is_empty())
+                (grid.anchor == super::ANCHOR
+                    || !seeds.iter().all(|s| s.is_empty())
                     || edge
                         .checked_add(default)
                         .is_some_and(|v| v <= i32::from(i16::MAX)))
@@ -253,7 +254,7 @@ pub(super) fn rewrite(
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
     let start = offset(original);
     let mut merges = Vec::new();
-    let header = grid.header(xs[cols], ys[rows])?;
+    let header = grid.header(xs[cols], ys[rows], site.scale)?;
     // Room for the slide plus a typical new cell container per added cell.
     let mut payload = Vec::with_capacity(slide.len() + added * 160);
     payload.extend_from_slice(&slide[..start + wire::HEADER_LEN]);
@@ -549,6 +550,7 @@ pub(super) fn rewrite(
                     merges: &merges,
                     change: Some(change),
                     texts,
+                    scale: site.scale,
                 },
             )?
         };
