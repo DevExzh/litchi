@@ -147,7 +147,14 @@ fn existing_text_precedes_the_appended_mail_merge_table() {
     let source = sample("microsoft-office/word/word-mailmerge-source.docx");
     let dump = source.dump().unwrap();
     for mode in BOTH {
-        let (copy, _) = checked(&target, dump.items(), mode);
+        let (copy, warnings) = checked(&target, dump.items(), mode);
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| w.contains("page layout"))
+                .count(),
+            1
+        );
         let main = xml(&copy, MAIN);
         assert!(main.find("Existing").unwrap() < main.find("<w:tbl ").unwrap());
         assert_eq!(

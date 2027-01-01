@@ -1498,8 +1498,10 @@ You can start from a template with your own styles, fonts and language.
 Replay keeps customized definitions and fills in missing styles and
 defaults. A warning names each conflicting style retained from the
 destination. A dump with independent tables can append to an existing
-body without replacing its final section. Use a blank document when the
-dump brings headers or footers that depend on that section.
+body without replacing its final section. Replay warns when it keeps the
+destination page layout. A wide table can extend beyond a narrower page.
+Use a blank document to retain the original layout or when the dump brings
+headers or footers that depend on that section.
 
 The item targets `/`. Its `props` keys can appear in any order.
 

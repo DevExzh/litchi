@@ -108,7 +108,14 @@ pub(super) fn check<'a>(
                 }
                 let value = graph.check(key, value, lists)?;
                 if key == "section" {
-                    section = Some(value);
+                    if append {
+                        warnings.push(Error::new(
+                            Code::UnsupportedProperty,
+                            "kept the destination page layout on append. Replay on a blank document to use the original layout",
+                        ).with_property_wire(key));
+                    } else {
+                        section = Some(value);
+                    }
                 } else if kind == "block" {
                     let index = id
                         .parse::<usize>()

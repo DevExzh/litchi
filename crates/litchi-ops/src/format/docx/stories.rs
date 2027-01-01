@@ -115,7 +115,7 @@ impl Docx {
         let after = Arc::new(insert(
             &before,
             &admitted.blocks,
-            admitted.section.as_deref().filter(|_| prefix.is_none()),
+            admitted.section.as_deref(),
             prefix.unwrap_or(0),
         )?);
         if after == before && prefix.is_none() {
