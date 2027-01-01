@@ -257,3 +257,41 @@ fn copying_a_heading_leaves_bookmarks_on_the_original() {
             + 1
     );
 }
+
+#[test]
+fn replacing_story_text_releases_only_the_last_use_of_a_picture() {
+    let source = litchi_ops::open_bytes(VISUAL).unwrap();
+    let file = check(
+        &source,
+        r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"Top"}},
+        {"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"Note"}},
+        {"command":"add","parent":"/footnote[1]","from":"/body/p[3]"},
+        {"command":"swap","path":"/body/p[3]","path2":"/header[1]/p[1]"}
+    ]"#,
+    );
+    let before = parts(&file);
+    let cleared = check(
+        &file,
+        r#"[{"command":"set","path":"/header[1]","props":{"text":"heading"}}]"#,
+    );
+    let after = parts(&cleared);
+    let images =
+        |p: &BTreeMap<String, Vec<u8>>| p.keys().filter(|k| k.starts_with("word/media/")).count();
+    assert_eq!(images(&after), images(&before));
+    assert_eq!(after["word/footnotes.xml"], before["word/footnotes.xml"]);
+    for (path, xml) in &after {
+        if path.starts_with("word/_rels/header") {
+            assert!(!std::str::from_utf8(xml).unwrap().contains("/image\""));
+        }
+    }
+    let last = check(
+        &cleared,
+        r#"[{"command":"set","path":"/footnote[1]","props":{"text":"new"}}]"#,
+    );
+    assert_eq!(images(&parts(&last)) + 1, images(&before));
+    let again = last
+        .apply(&items(r#"[{"command":"set","path":"/footnote[1]","props":{"text":"new"}}]"#)[0])
+        .unwrap();
+    assert_eq!(again.file().to_bytes().unwrap(), last.to_bytes().unwrap());
+}

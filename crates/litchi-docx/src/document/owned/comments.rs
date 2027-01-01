@@ -575,7 +575,7 @@ impl Edit<Package> {
         if output.as_slice() == xml.as_slice() {
             return Ok(threaded);
         }
-        self.replace_part(&name, output)?;
+        self.replace_story_runs(&name, &xml, output, None)?;
         Ok(true)
     }
 

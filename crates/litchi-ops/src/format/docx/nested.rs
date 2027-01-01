@@ -1115,25 +1115,28 @@ impl Docx {
             };
             // New text replaces the runs and symbols of a comment, so a
             // comment that shows it already keeps them.
-            if let Some(new) = &text
-                && *new != super::props::comment_text(comment)?
-            {
-                change = change.with_text(new.as_str());
+            let replace = match &text {
+                Some(new) => *new != super::props::comment_text(comment)?,
+                None => false,
+            };
+            if replace || !change.is_empty() {
+                ids.push((comment.id(), replace));
             }
-            ids.push(comment.id());
         }
         ids.sort_unstable();
         ids.dedup();
         self.owner().check_source()?;
-        if change.is_empty() {
+        if ids.is_empty() {
             return WorkEdit::from(editor)?.commit(self).map(Ok);
         }
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
         let WorkEdit::Eager(eager) = &mut edit else {
             return Err(refusal("comments need the owning package editor"));
         };
-        for id in ids {
-            eager.set_comment(id, &change).map_err(Error::from)?;
+        let replacement = text.map(|text| change.clone().with_text(text));
+        for (id, replace) in ids {
+            let delta = replacement.as_ref().filter(|_| replace).unwrap_or(&change);
+            eager.set_comment(id, delta).map_err(Error::from)?;
         }
         edit.commit(self).map(Ok)
     }
