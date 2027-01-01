@@ -851,7 +851,8 @@ impl Parser<'_> {
             };
             // The range counts body text. Cells, headers, footers, notes and
             // other field results keep only the position in their own text.
-            let outside_body = field_in_table || enclosing_destination != Destination::DocumentBody;
+            let other_story = enclosing_destination != Destination::DocumentBody;
+            let outside_body = field_in_table || other_story;
             let form_field = super::super::super::form_field::FormField {
                 field_type,
                 text_type: builder.text_type,
@@ -906,12 +907,14 @@ impl Parser<'_> {
             self.text_provenance.forms.push(form);
             self.form_fields.push(form_field);
             self.form_field_statuses.push(field_status);
-            self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                crate::BodyStoryEvent::FormFieldStart(index),
-            ));
-            self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                crate::BodyStoryEvent::FormFieldEnd(index),
-            ));
+            if !other_story {
+                self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
+                    crate::BodyStoryEvent::FormFieldStart(index),
+                ));
+                self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
+                    crate::BodyStoryEvent::FormFieldEnd(index),
+                ));
+            }
         } else if data_field.is_some() {
             // Data fields attached to non-form fields are inert legacy payloads and
             // are intentionally not exposed as executable/external content.

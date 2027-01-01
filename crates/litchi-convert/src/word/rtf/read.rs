@@ -861,6 +861,11 @@ pub(super) fn lower(
             )?;
         }
     }
+    // Fields of headers, footers, notes and other fields have no body event.
+    let forms = raw.body_story_events().iter();
+    if forms.filter(|e| matches!(e, E::FormFieldStart(_))).count() < raw.form_fields().len() {
+        unsupported(rec, Category::Controls)?;
+    }
     let mut deleted = raw.deleted_breaks().iter().peekable();
     for (ordinal, e) in raw.body_story_events().iter().enumerate() {
         if deleted.next_if(|b| b.0 == ordinal).is_some() {
