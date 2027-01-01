@@ -108,43 +108,71 @@ impl Groups {
     }
 
     pub(super) fn emit(self, out: &mut Out, source: usize) {
-        let count = self.items.len();
-        if count == 0 {
-            return;
-        }
-        let start = out.items.len();
-        let (_, remaining, size) = replay_cost::remaining(&out.items, source, 0, &mut None);
-        let before = out
-            .items
-            .iter()
-            .position(|item| {
-                replay_cost::assigns(item, "protect")
-                    || replay_cost::assigns(item, "workbook.lockStructure")
-            })
-            .unwrap_or(start);
-        for (path, props) in self.items {
-            out.set(&path, props);
-        }
-        out.items[before..].rotate_right(count);
-        let mut ranks = vec![0; out.items.len()];
-        for (i, rank) in ranks[before..before + count].iter_mut().enumerate() {
-            *rank = i as u32 + 1;
-        }
-        let bytes = size.saturating_add(self.growth).saturating_mul(2);
-        let mut omitted = false;
-        trial::settle(
-            FileFormat::Xls,
-            &mut out.items,
-            &mut ranks,
-            self.large || bytes.saturating_mul(count + start - before) > remaining,
-            &|items, _| items.count().saturating_mul(bytes),
-            &mut |_, _, _| omitted = true,
-        );
-        if omitted {
+        if settle(
+            out,
+            source,
+            self.items,
+            self.growth,
+            Addition::FormulaGroup { large: self.large },
+        ) {
             out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedElement,
                 "dump omitted XLS formula groups at the replay limit",
             ));
         }
     }
+}
+
+pub(super) enum Addition {
+    Colors,
+    FormulaGroup { large: bool },
+}
+
+/// Insert optional cell assignments before protection. A large formula
+/// group needs a trial. Colors yield immediately to an already full plan.
+#[inline(never)]
+pub(super) fn settle(
+    out: &mut Out,
+    source: usize,
+    items: Vec<(String, Props<'static>)>,
+    growth: usize,
+    addition: Addition,
+) -> bool {
+    let count = items.len();
+    if count == 0 {
+        return false;
+    }
+    let start = out.items.len();
+    let (_, remaining, size) = replay_cost::remaining(&out.items, source, 0, &mut None);
+    if remaining == 0 && matches!(addition, Addition::Colors) {
+        return true;
+    }
+    let before = out
+        .items
+        .iter()
+        .position(|item| {
+            replay_cost::assigns(item, "protect")
+                || replay_cost::assigns(item, "workbook.lockStructure")
+        })
+        .unwrap_or(start);
+    for (path, props) in items {
+        out.set(&path, props);
+    }
+    out.items[before..].rotate_right(count);
+    let mut ranks = vec![0; out.items.len()];
+    for (i, rank) in ranks[before..before + count].iter_mut().enumerate() {
+        *rank = i as u32 + 1;
+    }
+    let bytes = size.saturating_add(growth).saturating_mul(2);
+    let mut omitted = false;
+    trial::settle(
+        FileFormat::Xls,
+        &mut out.items,
+        &mut ranks,
+        matches!(addition, Addition::FormulaGroup { large: true })
+            || bytes.saturating_mul(count + start - before) > remaining,
+        &|items, _| items.count().saturating_mul(bytes),
+        &mut |_, _, _| omitted = true,
+    );
+    omitted
 }

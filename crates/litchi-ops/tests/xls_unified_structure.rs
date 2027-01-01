@@ -15,6 +15,8 @@ mod copy;
 mod data_tables;
 #[path = "xls_unified_structure/insert_results.rs"]
 mod insert_results;
+#[path = "xls_unified_structure/panes.rs"]
+mod panes;
 #[path = "xls_unified_structure/tabs.rs"]
 mod tabs;
 

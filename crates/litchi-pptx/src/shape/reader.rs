@@ -245,6 +245,7 @@ impl<'a> Scene<'a> {
         capabilities.understand_namespace(P14);
         capabilities.understand_namespace(P15);
         capabilities.understand_namespace(P232);
+        litchi_drawingml::chart::chartex::frame::enable(&mut capabilities);
         let mce_limits = litchi_ooxml_common::mce::Limits {
             max_input_bytes: limits.input_bytes,
             max_output_bytes: limits.output_bytes,

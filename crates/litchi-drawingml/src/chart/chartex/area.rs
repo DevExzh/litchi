@@ -27,6 +27,8 @@ pub struct Settings {
     minor_unit: Option<u64>,
     /// The title follows a cell formula and cannot safely be replaced by a literal run.
     pub linked_title: bool,
+    /// The title's display run disagrees with its cached text.
+    pub stale_title: bool,
 }
 
 // The public fill and border strings project only base colours. A write
