@@ -307,6 +307,7 @@ fn alternating_notes_defer_mark_formatting_regardless_of_cycle_length() {
     let options = crate::Options::new();
     let mut writer = Writer {
         model: &model,
+        crops: &Default::default(),
         recorder: &mut Recorder::new(&options),
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
