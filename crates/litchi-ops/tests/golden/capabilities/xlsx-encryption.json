@@ -2260,6 +2260,20 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error",
+            "richtext"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2365,6 +2379,20 @@
         "formula": {
           "type": "string",
           "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error",
+            "richtext"
+          ],
           "add": false,
           "set": true,
           "get": false
