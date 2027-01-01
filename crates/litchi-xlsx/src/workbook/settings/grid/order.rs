@@ -55,7 +55,7 @@ impl Order {
         cut(a, b, hi - 1, lo)
     }
 
-    // A pane or manual break marks the gap between lines. It follows
+    // A frozen pane marks the gap between lines. It follows
     // the insertion and removal, never the contents of the cut line.
     pub(super) fn boundary(self, n: u32) -> u32 {
         let cut = |n: u32, from, to| {

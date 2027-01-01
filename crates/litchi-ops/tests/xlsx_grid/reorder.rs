@@ -199,3 +199,32 @@ fn threaded_comments_follow_their_notes_and_keep_their_ids() {
         );
     }
 }
+
+#[test]
+fn whole_line_names_breaks_and_frozen_headings_follow_a_cut_like_excel() {
+    let source =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx");
+    let book = litchi_ops::open_bytes(source.to_vec()).unwrap();
+    // The break above row 20 and the names of whole lines move along.
+    let after = reorder(&book, "/Sheet1/row[20]", None, Some(2));
+    assert!(part(&after, "/xl/worksheets/sheet1.xml").contains(r#"<brk id="2""#));
+    assert!(part(&after, "/xl/workbook.xml").contains("Sheet1!$15:$16"));
+    let after = reorder(&after, "/Sheet1/col[J]", None, Some(1));
+    let names = part(&after, "/xl/workbook.xml");
+    assert!(names.contains("Sheet1!$B:$B") && !names.contains("Sheet1!$J:$J"));
+    // Exchanging the two rows above a break leaves it in place.
+    let after = reorder(&book, "/Sheet1/row[18]", Some("/Sheet1/row[7]"), None);
+    assert!(part(&after, "/xl/worksheets/sheet1.xml").contains(r#"<brk id="19""#));
+
+    let book = new()
+        .set("/Sheet1/A1:A5", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set("/Sheet1", props! {Key::wire("freeze")=>"A2"})
+        .unwrap();
+    let after = reorder(&book, "/Sheet1/row[1]", None, Some(3));
+    let sheet = part(&after, "/xl/worksheets/sheet1.xml");
+    assert!(
+        sheet.contains(r#"ySplit="1""#) && sheet.contains(r#"topLeftCell="A2""#),
+        "{sheet}"
+    );
+}

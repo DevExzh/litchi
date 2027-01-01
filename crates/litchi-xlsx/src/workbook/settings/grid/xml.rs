@@ -123,6 +123,7 @@ fn scan(
     let order = change.and(shift.order());
     let mut records = super::order::Records::default();
     let mut frozen_at_insert = false;
+    let mut frozen_at_cut = false;
     let mut drop_at = None;
     let mut moving = None;
     let mut up = Up::default();
@@ -818,7 +819,14 @@ fn scan(
                             return Err(INVALID);
                         }
                         let dest = match order {
-                            Some(order) => order.boundary(n + 1).checked_sub(1),
+                            // Excel keeps at least one line frozen.
+                            Some(order) if pane => {
+                                let lines = order.boundary(n + 1);
+                                frozen_at_cut = lines == 0;
+                                Some(lines.saturating_sub(1))
+                            },
+                            // A manual break stays above the line below it.
+                            Some(order) => order.point(n + 1).checked_sub(1),
                             None => shift.point(n),
                         }
                         .filter(|&d| d < shift.limit())
@@ -870,6 +878,9 @@ fn scan(
                 ] {
                     let range = attr.span(key)?;
                     if range.is_empty() || selection && order.is_some() && key != b"topLeftCell" {
+                        continue;
+                    }
+                    if name == "pane" && frozen_at_cut {
                         continue;
                     }
                     let input = field(xml, range.clone());

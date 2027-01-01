@@ -240,7 +240,9 @@ impl Shift<'_> {
                 if !match reference.target {
                     Target::Cell(c) => absolute(c),
                     Target::Area(a, b) => absolute(a) && absolute(b),
-                    _ => false,
+                    Target::Rows(a, b) => a.row_absolute && b.row_absolute,
+                    Target::Columns(a, b) => a.column_absolute && b.column_absolute,
+                    Target::Error => false,
                 } {
                     return;
                 }
