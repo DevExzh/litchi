@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In PPT tables, read and edit the text and formatting of individual cell runs, including in nested groups.
+- In DOCX and PPTX, list, extract, edit, remove and replay Office extended charts stored with fallback pictures. Edits warn when Office needs to refresh the picture.
 - XLS formulas keep undefined names, row and column edits support frozen and split panes, and cell fonts and fills use free palette entries or warn when a nearest colour is needed.
 - XLSX row, column and cell shifts move form and ActiveX controls, update links and editable ranges, and preserve saved views. Sheet edits can rewrite UTF-16 XML.
 - In RTF, use `/ole[N]` to inspect embedded and linked objects, extract packaged files by their stored names and remove objects with their previews.

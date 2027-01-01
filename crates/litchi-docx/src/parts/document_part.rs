@@ -642,6 +642,7 @@ pub fn visible_document_capabilities() -> litchi_ooxml_common::mce::Capabilities
     capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
     // Retained run views understand symEx even when producers mark it ignorable.
     capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
+    litchi_drawingml::chart::chartex::frame::enable(&mut capabilities);
     capabilities.understand_namespace("http://schemas.microsoft.com/office/word/2012/wordml");
     // The text and drawing inventories understand these owners. Selecting
     // their VML fallbacks would hide the supported DrawingML anchor metadata.

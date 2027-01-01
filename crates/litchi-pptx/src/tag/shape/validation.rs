@@ -182,6 +182,7 @@ pub(super) fn shape_mce_capabilities() -> Capabilities {
     let mut capabilities = Capabilities::ooxml_baseline();
     capabilities.understand_namespace(P14);
     capabilities.understand_namespace(P15);
+    litchi_drawingml::chart::chartex::frame::enable(&mut capabilities);
     capabilities
 }
 
