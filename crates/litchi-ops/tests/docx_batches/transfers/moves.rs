@@ -612,3 +612,35 @@ fn review_whole_table_transfers_without_reviewing_nested_rows_twice() {
         }
     }
 }
+
+#[test]
+fn a_tracked_nested_table_moves_with_its_rows() {
+    let file = setup().batch(items(r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"child"}},
+        {"command":"move","path":"/body/tbl[2]","before":"/body/tbl[1]/tr[1]/tc[1]/p[1]"},
+        {"command":"set","path":"/","props":{"trackChanges":true}}
+    ]"#), BatchMode::Atomic).unwrap().into_file();
+    let pending = check(
+        &file,
+        r#"[{"command":"move","path":"/body/tbl[1]/tr[1]/tc[1]/tbl[1]","to":"/footer[1]"}]"#,
+    );
+    for (action, path) in [
+        ("accept", "/footer[1]"),
+        ("reject", "/body/tbl[1]/tr[1]/tc[1]"),
+    ] {
+        let reviewed = pending
+            .set(
+                "/revision",
+                litchi_ops::Props::from_wire([("action", action)]),
+            )
+            .unwrap();
+        assert_eq!(
+            content(&reviewed, &format!("{path}/tbl[1]/tr[1]/tc[1]/p[1]")),
+            "child"
+        );
+        assert_eq!(
+            content(&reviewed, "/body/tbl[1]/tr[1]/tc[1]/p[1]"),
+            "inside"
+        );
+    }
+}

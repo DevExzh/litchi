@@ -150,8 +150,8 @@ body, table cells, headers, footers, notes and text boxes. For example,
 body paragraph to the end of the first header. Use
 `litchi swap report.docx '/header[1]/p[1]' '/footer[1]/p[1]'` to exchange
 the first paragraphs. Within the body, you can also swap two tables or
-exchange a table with a paragraph outside it. Comments and note references
-travel with the selected content.
+exchange a table with a paragraph outside it. Within the main story,
+comments and note references travel with the selected content.
 
 With Track Changes on, move a direct paragraph of text or a whole table
 between stories, or swap two such paragraphs or two tables. Litchi records

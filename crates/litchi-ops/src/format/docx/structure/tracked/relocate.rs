@@ -41,7 +41,7 @@ pub(in crate::format::docx::structure) fn record(
         id: None,
     };
     meta.record(&xml, ns, limits, budget, &records, ids, &mut |writer| {
-        if matches!(path.steps(), [ElementStep::Table(_)]) {
+        if matches!(path.steps().last(), Some(ElementStep::Table(_))) {
             let mut rows =
                 super::table::transfer(&xml, span.clone(), ns, matches!(side, Side::Add), writer)?;
             if let Side::Exchange(incoming) = side {

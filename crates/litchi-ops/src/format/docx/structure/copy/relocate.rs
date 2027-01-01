@@ -30,7 +30,7 @@ impl Docx {
         let a = super::structural_path(table)?;
         let b = super::structural_path(other)?;
         self.change_main(editor, budget, 1, |xml, _, source, _| {
-            let (left, _, i) = source.cut_slot(&a, false)?;
+            let (left, left_edges, i) = source.cut_slot(&a, other.kind == Kind::Table)?;
             if a == b {
                 return Ok(xml.clone());
             }
@@ -49,15 +49,16 @@ impl Docx {
                 return Err(refusal("choose blocks with the same namespace bindings"));
             }
             let mut incoming = xml[left.clone()].to_vec();
-            if other.kind == Kind::Paragraph {
-                // The departing table ceases to be a neighbour.
-                if a.split_last().map(|p| p.0) == b.split_last().map(|p| p.0) && i.abs_diff(j) == 1
-                {
-                    edges[usize::from(i > j)] = false;
-                }
-                super::stories::separate(&mut incoming, edges, source.word_namespace());
+            let mut outgoing = xml[right.clone()].to_vec();
+            // For neighbouring slots the left replacement already supplies
+            // the separator (or is itself a paragraph).
+            if a.split_last().map(|p| p.0) == b.split_last().map(|p| p.0) && i.abs_diff(j) == 1 {
+                edges[usize::from(i > j)] = false;
             }
-            let outgoing = xml[right.clone()].to_vec();
+            super::stories::separate(&mut incoming, edges, source.word_namespace());
+            if other.kind == Kind::Table {
+                super::stories::separate(&mut outgoing, left_edges, source.word_namespace());
+            }
             splice(xml, vec![(left, outgoing), (right, incoming)], budget)
         })
     }
