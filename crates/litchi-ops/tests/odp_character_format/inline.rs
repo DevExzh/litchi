@@ -241,3 +241,19 @@ fn an_exact_find_covers_one_link_while_a_partial_label_stays_linked() {
         }
     }
 }
+
+#[test]
+fn collapsed_spaces_follow_the_new_text_edges() {
+    let link = LINK.replace("Site", "Site ");
+    for (body, value) in [
+        (format!("{link}B"), "Site "),
+        (link, "Site!"),
+        (format!("A {NOTE} B"), " B"),
+        (format!("A {NOTE}"), "A!"),
+    ] {
+        for file in presentations("lr-tb", &format!("<text:p>{body}</text:p>")) {
+            let saved = file.set(P, props! {Key::wire("text")=>value}).unwrap();
+            assert_eq!(text(&reopen(&saved), P), value);
+        }
+    }
+}

@@ -386,6 +386,22 @@ impl Planner<'_> {
         }
         let prefix = self.inline_prefix(&p.start_tag)?;
 
+        // A literal XML space may start or stop being visible when its
+        // neighbour disappears. The index also records redundant spaces
+        // folded into that same gap across more than one element.
+        let edge = |x: &crate::scene::scan::Piece| {
+            x.literal
+                && (edits
+                    .first()
+                    .is_some_and(|(r, t)| r.start == 0 && r.end == x.display.start && t.is_empty())
+                    || edits.last().is_some_and(|(r, t)| {
+                        r.end == old.len()
+                            && (r.start == x.display.end && t.is_empty()
+                                || x.display.is_empty()
+                                    && x.display.start == old.len()
+                                    && !t.is_empty())
+                    }))
+        };
         let mut objects = p.objects.iter().peekable();
         let mut changes = edits.iter().peekable();
         let pieces = &self.scene.inline;
@@ -427,7 +443,20 @@ impl Planner<'_> {
                     self.removed(object)?;
                 }
                 while i < pieces.len() && pieces[i].source.start < object.source.end {
-                    i += 1
+                    let piece = &pieces[i];
+                    if !touched && object.kind == InlineKind::Link && edge(piece) {
+                        self.push(piece.source.clone(), Fragment::Delete);
+                        // Impress stores explicit spaces outside the link.
+                        let pos = if piece.display.start == range.start {
+                            object.source.start
+                        } else {
+                            object.source.end
+                        };
+                        if !piece.display.is_empty() {
+                            write(&mut self.edits, prefix, pos..pos, " ")?;
+                        }
+                    }
+                    i += 1;
                 }
                 if !touched {
                     after = object.source.end;
@@ -443,18 +472,7 @@ impl Planner<'_> {
             after = source.end;
             let mut at = display.start;
             let mut replacement = String::new();
-            // Deleting the first or last word can expose a previously
-            // interior XML space to collapsing at the paragraph edge.
-            let mut modified = anchor
-                || piece.is_some_and(|x| {
-                    x.literal
-                        && !display.is_empty()
-                        && (edits.first().is_some_and(|(r, t)| {
-                            r.start == 0 && r.end == display.start && t.is_empty()
-                        }) || edits.last().is_some_and(|(r, t)| {
-                            r.end == old.len() && r.start == display.end && t.is_empty()
-                        }))
-                });
+            let mut modified = anchor || piece.is_some_and(edge);
             while let Some((r, value)) = changes.peek().copied() {
                 if r.start >= display.end {
                     break;
