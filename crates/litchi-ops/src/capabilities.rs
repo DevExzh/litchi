@@ -1940,7 +1940,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedProperty,
         follow_up: "Copy a worksheet without linked objects or use Excel.",
-        reason: "Copy worksheets with pivot reports, linked tables, embedded objects or VBA code names in Excel.",
+        reason: "Use Excel to copy worksheets with pivot reports, XML mappings, tables linked directly to a connection, embedded objects or VBA code names.",
     },
     GapSpec {
         subject: Subject::Operation {

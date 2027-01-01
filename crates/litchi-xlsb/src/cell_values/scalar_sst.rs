@@ -799,7 +799,7 @@ fn cell_isst_index(payload: &[u8]) -> Result<u32> {
     )?))
 }
 
-fn is_unsupported_cell_family(kind_value: Kind) -> bool {
+pub(crate) fn is_unsupported_cell_family(kind_value: Kind) -> bool {
     // The BIFF12 direct and formula cell families occupy 0x0001..=0x000B;
     // 0x000C..=0x0012 are reserved for additional cell families in versions
     // of the format this crate does not decode.  Refuse these explicitly when
