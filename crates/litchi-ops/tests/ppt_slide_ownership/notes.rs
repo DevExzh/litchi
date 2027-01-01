@@ -325,3 +325,23 @@ fn duplicating_a_later_link_does_not_copy_the_first_slides_notes() {
         );
     }
 }
+
+#[test]
+fn a_new_page_leaves_the_number_to_the_master_of_an_older_file() {
+    let source = include_bytes!(
+        "../../../../test-data/poi/test-data/slideshow/bug58144-headers-footers-2003.ppt"
+    );
+    let item = NewNode::wire("notes").prop(Key::wire("text"), "Spoken");
+    let added = open_bytes(source).unwrap().add(SLIDE, item).unwrap().file;
+    let deck = litchi_ppt::Package::from_bytes(&added.to_bytes().unwrap()).unwrap();
+    let reader = deck.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let page = slide.speaker_notes().unwrap().unwrap();
+    let texts: Vec<_> = page
+        .shapes()
+        .unwrap()
+        .iter()
+        .map(|s| s.text().unwrap())
+        .collect();
+    assert_eq!(texts, ["", "Spoken"]);
+}

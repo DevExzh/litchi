@@ -133,6 +133,16 @@ pub(crate) fn number_box(
             .placeholder()?
             .is_some_and(|p| p.kind == Kind::MasterSlideNumber)
         {
+            // For a file last saved before PowerPoint 2007, PowerPoint copies
+            // the field of the master onto every page itself. A second field
+            // would show the number twice.
+            if master
+                .find_child(T::RoundTripNotesMasterTextStyles12Atom)
+                .is_none()
+                && shape.text()?.is_some_and(|text| !text.is_empty())
+            {
+                return Ok(None);
+            }
             return Ok(odraw::anchor(&shape)?.map(|a| (a.left(), a.top(), a.right(), a.bottom())));
         }
     }
