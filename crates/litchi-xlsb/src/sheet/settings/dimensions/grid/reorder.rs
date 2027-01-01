@@ -75,11 +75,15 @@ impl Shift<'_> {
                     }
                 },
                 k if is_cell_kind(k) => {
+                    // A block between cells does not start the next row.
+                    let start = prefix.take().unwrap_or(at);
                     if !self.rows {
-                        run.record(prefix.take().unwrap_or(at), get(r.payload(), 0)?, to)
+                        run.record(start, get(r.payload(), 0)?, to)
                     }
                 },
-                k if in_data && crate::cell_values::scalar_sst::is_unsupported_cell_family(k) => {},
+                k if in_data && crate::cell_values::scalar_sst::is_unsupported_cell_family(k) => {
+                    prefix = None;
+                },
                 _ if in_data => return Err(refused("cannot reorder rows with extra cell records")),
                 _ => {},
             }

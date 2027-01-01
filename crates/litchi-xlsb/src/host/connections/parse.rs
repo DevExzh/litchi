@@ -416,8 +416,9 @@ pub(crate) fn query_binding(walker: &mut RecordWalker<'_, '_>) -> Result<(u32, S
 }
 
 impl Parameter {
-    /// A cell parameter ends with one absolute PtgRef3d or, after Excel
-    /// deletes the input, PtgRefErr3d with the old address still present.
+    /// A cell parameter ends with one PtgRef3d or, after Excel deletes the
+    /// input, PtgRefErr3d with the old address still present. Excel keeps
+    /// the flags of a relative address, but its coordinates are absolute too.
     pub(crate) fn cell_token(&self, limits: crate::raw::Limits) -> Option<crate::formula::Token> {
         use crate::formula::{FormulaStreams, Parser, Token};
         let Some(ParameterValue::CellFormula(bytes)) = &self.value else {
@@ -435,11 +436,7 @@ impl Parameter {
         let mut tokens = Parser::new(body, limits).parse().ok()?;
         match tokens.as_slice() {
             [
-                Token::CellRef3d {
-                    row_relative: false,
-                    col_relative: false,
-                    ..
-                }
+                Token::CellRef3d { .. }
                 | Token::ReferenceError {
                     sheet_index: Some(_),
                     is_area: false,

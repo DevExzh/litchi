@@ -24,11 +24,23 @@ impl Shift<'_> {
     }
 
     #[cold]
-    fn obstacle(&self, error: super::Error, k: Kind, p: &[u8], part: &str) -> super::Error {
+    fn obstacle(
+        &self,
+        error: super::Error,
+        k: Kind,
+        p: &[u8],
+        part: &str,
+        tab: usize,
+    ) -> super::Error {
         let super::Error::Refused(reason) = error else {
             return error;
         };
-        let sheet = self.sheet_name();
+        // A formula group on another tab can read the edited one.
+        let tab = match k {
+            kind::SHR_FMLA | kind::ARR_FMLA => tab,
+            _ => self.sheet,
+        };
+        let sheet = (self.context.worksheet_names.get(tab)).map_or("", String::as_str);
         let what = match k {
             kind::BEGIN_LIST => "a table ",
             kind::BEGIN_A_FILTER => "an auto-filter",
@@ -307,6 +319,7 @@ impl Shift<'_> {
                         include(row, b);
                     }
                 }
+                prefix = None;
                 out.extend_from_slice(&data[r.offset()..end]);
                 continue;
             }
@@ -321,7 +334,7 @@ impl Shift<'_> {
                     if local {
                         let start = out.len() - p.len();
                         self.move_table(&mut out[start..])
-                            .map_err(|error| self.obstacle(error, k, p, part))?;
+                            .map_err(|error| self.obstacle(error, k, p, part, effects.sheet))?;
                         content_changed |= &out[start..] != p;
                     }
                     continue;
@@ -413,6 +426,8 @@ impl Shift<'_> {
                         prefix = None;
                     },
                     k if is_cell_kind(k) => {
+                        // A block between cells does not start the next row.
+                        prefix = None;
                         if deleted_row || !self.rows && self.removed(get(p, 0)?) {
                             content_changed = true;
                             effects.strings |= k == kind::CELL_ISST;
@@ -483,10 +498,10 @@ impl Shift<'_> {
                     };
             let affected = self
                 .formulas(k, bytes, local, still, effects)
-                .map_err(|error| self.obstacle(error, k, p, part))?;
+                .map_err(|error| self.obstacle(error, k, p, part, effects.sheet))?;
             if local {
                 if let Err(error) = self.adjust(k, bytes, row_break) {
-                    return Err(self.obstacle(error, k, p, part));
+                    return Err(self.obstacle(error, k, p, part, effects.sheet));
                 }
                 if !matches!(k, kind::SEL | kind::BEGIN_WS_VIEW) {
                     content_changed |= bytes != p;

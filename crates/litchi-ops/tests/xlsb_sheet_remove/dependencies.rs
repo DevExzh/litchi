@@ -271,6 +271,19 @@ fn direct_parameter_tracks_its_cell_and_retains_a_deleted_address() {
             assert_eq!(part(&again.to_bytes().unwrap(), CONNECTIONS), expected);
         }
     }
+    // A relative address keeps its flags while its coordinates shift.
+    let mut opc = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let mut relative = original.clone();
+    relative[formula + 12] = 0xc0;
+    opc.replace_part_payloads(vec![(PackURI::new(CONNECTIONS).unwrap(), relative.clone())])
+        .unwrap();
+    let data = litchi_opc::PackageWriter::to_bytes(&opc).unwrap();
+    for (path, row, col) in [("/Sheet1/row[2]", 3, 1), ("/Sheet1/col[A]", 4, 0)] {
+        let mut expected = relative.clone();
+        expected[formula + 7] = row;
+        expected[formula + 11] = col;
+        assert_eq!(part(&remove(&data, path), CONNECTIONS), expected);
+    }
     let mut insert = super::BatchItem::new("add");
     insert.parent = Some("/Sheet1".into());
     insert.index = Some(0);

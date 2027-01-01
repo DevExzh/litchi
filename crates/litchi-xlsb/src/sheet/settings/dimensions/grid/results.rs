@@ -13,6 +13,7 @@ mod what_if;
 use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
 use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
 use crate::cell_values::CellError;
+use crate::cell_values::scalar_sst::is_unsupported_cell_family;
 use crate::formula::{BinaryOperator, Parser, TableColumns, TableRowType, Token, ptg_types};
 use crate::package::formula::SupportingLink;
 use crate::sheet::settings::table::references::formulas;
@@ -149,6 +150,16 @@ impl Shift<'_> {
         if !pending.cells.is_empty() {
             edit.discard_blocks(pending, effects)?;
         }
+        if graph.opaque && !effects.cells.is_empty() {
+            // The values of reserved cell records are unknown here, so a
+            // calculation would read them as empty cells. Leave every
+            // affected formula to Excel.
+            edit.outdated = self.outdated(Effects {
+                cells: std::mem::take(&mut effects.cells),
+                ..Effects::default()
+            });
+            edit.write_results(None)?;
+        }
         Ok(())
     }
 
@@ -197,7 +208,10 @@ impl Shift<'_> {
                     }
                     Target::Cell((sheet, row, column))
                 },
-                _ => continue,
+                k => {
+                    graph.opaque |= is_unsupported_cell_family(k);
+                    continue;
+                },
             };
             let (areas, used) = (graph.areas.len(), graph.names.len());
             if matches!(target, Target::Block(_)) {
@@ -411,6 +425,8 @@ struct Graph {
     bounds: Vec<Option<(usize, usize, [u32; 4])>>,
     // Name, table, date or visibility changes need not edit a stored cell.
     other_inputs: bool,
+    // A worksheet has cell records whose values are not decoded.
+    opaque: bool,
     // Keep visibility separate from value changes. SUM and SUBTOTAL
     // may read the same name but only one observes hidden rows.
     hidden_names: Vec<bool>,

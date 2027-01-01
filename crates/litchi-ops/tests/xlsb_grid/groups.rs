@@ -456,3 +456,65 @@ fn deleting_an_array_input_discards_every_result_and_its_readers() {
         );
     }
 }
+
+#[test]
+fn a_cell_added_after_the_layout_block_of_the_next_row_stays_in_its_row() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec())
+        .unwrap()
+        .set("/Sheet1/F50", props! {Key::wire("value")=>5})
+        .unwrap();
+    let removed = file.remove("/Sheet1/row[51]").unwrap();
+    assert_eq!(text(&removed, "/Sheet1/F50").as_deref(), Some("5"));
+    assert_eq!(text(&removed, "/Sheet1/F51").as_deref(), Some("(empty)"));
+    for (row, index, expected) in [(50, 59, 60), (51, 59, 50)] {
+        let mut item = BatchItem::new("move");
+        item.path = Some(format!("/Sheet1/row[{row}]").into());
+        item.index = Some(index);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch([item.clone()], mode).unwrap();
+            for n in [49, 50, 51, 60, 61] {
+                let value = text(result.file(), &format!("/Sheet1/F{n}"));
+                let want = if n == expected { "5" } else { "(empty)" };
+                assert_eq!(value.as_deref(), Some(want), "row {row} F{n}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_result_that_reads_a_reserved_cell_is_left_to_excel() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    let mut package = OpcPackage::from_bytes(OWNERS, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut data = part.blob().to_vec();
+    let at = Records::new(&data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == kind::ROW_HDR)
+        .nth(50)
+        .unwrap()
+        .offset();
+    // A cell record without a column stands to the right of the cell
+    // before it, here in E50. It contains the number 7.
+    let mut cell = vec![16, 12, 0, 0, 0, 0];
+    cell.extend(7f64.to_le_bytes());
+    data.splice(at..at, cell);
+    part.set_blob(data);
+    let index = part.rels_mut().remove("rId1").unwrap();
+    package.remove_part(&index.target_partname().unwrap());
+    let file = litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap())
+        .unwrap()
+        .set(
+            "/Sheet1/F60",
+            props! {Key::wire("formula")=>"SUM(D50:E50)+ROW()"},
+        )
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch([add("row", Some(0), Props::new())], mode)
+            .unwrap();
+        assert_eq!(read(result.file(), "/Sheet1/F61", "cachedValue"), None);
+        // Formulas that the edit does not affect keep their results.
+        assert_eq!(text(result.file(), "/Sheet1/C5"), text(&file, "/Sheet1/C4"));
+    }
+}

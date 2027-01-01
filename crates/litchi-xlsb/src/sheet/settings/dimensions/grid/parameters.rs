@@ -79,7 +79,10 @@ impl Shift<'_> {
                 if self.rows {
                     put(bytes, start + 7, new)?;
                 } else {
+                    // The two high bits mark a relative row and column.
+                    let flags = bytes[start + 12] & 0xc0;
                     bytes[start + 11..start + 13].copy_from_slice(&(new as u16).to_le_bytes());
+                    bytes[start + 12] |= flags;
                 }
             }
         }
