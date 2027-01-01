@@ -2196,6 +2196,8 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
             matches!(
                 element.name(),
                 "slide"
+                    | "slideMaster"
+                    | "slideLayout"
                     | "shape"
                     | "placeholder"
                     | "picture"
@@ -2257,6 +2259,8 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
             matches!(
                 element.name(),
                 "slide"
+                    | "slideMaster"
+                    | "slideLayout"
                     | "shape"
                     | "placeholder"
                     | "picture"

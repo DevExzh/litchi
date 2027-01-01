@@ -30,6 +30,7 @@ const REMOVE_TARGET_BYTES: usize = size_of::<Target>();
 // positions within each slide descend so earlier shape ordinals stay valid.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Target {
+    Design(TreeContainer),
     Slide(usize),
     Shape {
         owner: TreeContainer,
@@ -174,9 +175,11 @@ impl Pptx {
             Editable::Source(package)
                 if !whole_package
                     && plan.connectors.is_empty()
-                    && positions.iter().all(
-                        |t| !matches!(t, Target::Shape {owner,..} if owner.slide().is_none()),
-                    ) =>
+                    && positions.iter().all(|t| match t {
+                        Target::Slide(_) => true,
+                        Target::Shape { owner, .. } => owner.slide().is_some(),
+                        Target::Design(_) => false,
+                    }) =>
             {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
@@ -184,6 +187,7 @@ impl Pptx {
                 let mut sections = Vec::new();
                 for position in positions.iter().rev().copied() {
                     match position {
+                        Target::Design(_) => unreachable!("design removal uses the native edit"),
                         Target::Slide(slide) => {
                             sections.extend(edit.slide_section_warning(slide)?);
                             if let Err(e) = edit.remove_slide(Position::new(slide)) {
@@ -241,6 +245,19 @@ impl Pptx {
                 }
                 for position in positions.iter().rev().copied() {
                     match position {
+                        Target::Design(owner) => {
+                            owner.select(&mut edit)?;
+                            let users = edit.remove_unused_design()?;
+                            if !users.is_empty() {
+                                return Err(Error::new(
+                                    Code::UnsupportedCapability,
+                                    format!(
+                                        "Slides {users:?} use {}. Assign them another layout before removing it.",
+                                        owner.path()?
+                                    ),
+                                ));
+                            }
+                        },
                         Target::Slide(slide) => {
                             plan.warnings.extend(edit.remove_slide_with_links(slide)?);
                         },
@@ -368,6 +385,9 @@ fn append_target(
     limits: &SemanticLimits,
 ) -> Result<()> {
     let position = match node.item() {
+        item @ (Item::Master(_) | Item::Layout(_)) => {
+            Target::Design(TreeContainer::drawing_parent(item)?)
+        },
         Item::Slide(slide) => Target::Slide(slide.position as usize),
         Item::Tree(tree) => {
             if matches!(tree.container, TreeContainer::Notes(_)) {
@@ -384,7 +404,7 @@ fn append_target(
         _ => {
             return Err(error(
                 Code::UnsupportedType,
-                "PPTX removal requires slide or shape targets",
+                "PPTX removal requires slides, masters, layouts or shapes",
             ));
         },
     };

@@ -579,7 +579,14 @@ warnings, including the slide and the affected connectors or animations.
 PowerPoint shows no text on a connector, so `text` is refused there. Put a
 text box beside the line for a label.
 
-## Master and layout drawings in PPTX
+## Masters and layouts in PPTX
+
+Remove an unused layout with `litchi remove deck.pptx '/slideMaster[1]/slideLayout[2]'`.
+The shorter path `/slideLayout[2]` counts layouts across all masters in order.
+Removing `/slideMaster[2]` also removes its layouts. Shared resources stay in
+the presentation. If slides still use the master or layout, the error lists
+their numbers. Assign those slides another layout first. PowerPoint requires
+at least one master.
 
 Use `/slideMaster[1]` as the parent to add a drawing to the first master.
 Use `/slideMaster[1]/slideLayout[2]` for its second layout. Remove a drawing

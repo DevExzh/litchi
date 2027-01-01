@@ -613,7 +613,7 @@ pub(super) fn root_start_end(xml: &[u8]) -> Result<usize> {
 }
 
 /// Remove the ID-list entry whose `r:id` matches `relationship_id`.
-pub(super) fn remove_id_list_entry(
+pub(crate) fn remove_id_list_entry(
     xml: &[u8],
     entry_local: &str,
     relationship_id: &str,

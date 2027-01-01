@@ -1,6 +1,8 @@
 //! Unified eager PPTX slide deletion delegates graph ownership to the native owner.
 #![cfg(feature = "pptx")]
 
+#[path = "pptx_slide_remove/design.rs"]
+mod design;
 #[path = "pptx_slide_remove/references.rs"]
 mod references;
 
