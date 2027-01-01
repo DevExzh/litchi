@@ -11584,10 +11584,16 @@ fn slot_values<'a>(
     let mut rest = body;
     let mut edges = (owner.anchored && slots.len() > 1)
         .then(|| substitute::keep_unchanged_edges(&owner.text, text));
+    // A symbol may take more or less than its share, so count from the start.
+    let (mut shared, mut taken) = (0usize, 0usize);
     slots.iter().enumerate().map(move |(index, slot)| {
-        let count = edges
-            .as_mut()
-            .map_or(slot.characters, |share| share(slot.characters));
+        let count = match &mut edges {
+            Some(share) => {
+                shared += share(slot.characters);
+                shared.saturating_sub(taken)
+            },
+            None => slot.characters,
+        };
         if index >= kept {
             return (slot, None);
         }
@@ -11596,6 +11602,7 @@ fn slot_values<'a>(
                 && (index != last || after.is_empty())
             {
                 rest = after;
+                taken += 1;
                 return (slot, None);
             }
             if index != last {
@@ -11611,6 +11618,7 @@ fn slot_values<'a>(
         };
         let (value, after) = rest.split_at(end);
         rest = after;
+        taken += count;
         (slot, Some(value))
     })
 }

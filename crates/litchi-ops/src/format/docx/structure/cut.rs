@@ -472,7 +472,7 @@ fn cut(
             && left == right
             && (!key.starts_with("comment ")
                 || (removed_comments.is_none() && owner(reference) == left)
-                || (removed_comments.is_some() && reference.is_none()))
+                || (removed_comments.is_some() && owner(reference).is_none()))
         {
             continue;
         }
@@ -511,21 +511,13 @@ fn cut(
             return Err(fail());
         }
         // Word deletes a comment with its reference, even when the
-        // beginning of the highlighted text survives the deletion.
+        // beginning of the highlighted text survives the deletion. A comment
+        // whose reference stays keeps its text.
         if let Some(ids) = removed_comments
             && let Some(id) = key.strip_prefix("comment ")
-            && (owner(reference).is_some() || whole.is_some())
+            && owner(reference).is_some()
+            && let Some(reference) = reference
         {
-            let reference = if owner(reference).is_some() {
-                reference.as_ref()
-            } else {
-                // Never strip a neighbouring run containing more than the reference.
-                marks
-                    .reference_run
-                    .as_ref()
-                    .filter(|run| run.start >= end.end && run.start < edges[0].after)
-            }
-            .ok_or_else(fail)?;
             ids.push(id.parse().map_err(|_| fail())?);
             for marker in [start, end, reference] {
                 moves.push((marker.clone(), Slot::Drop, Vec::new()));

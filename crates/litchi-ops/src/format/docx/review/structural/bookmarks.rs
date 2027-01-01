@@ -7,7 +7,7 @@ use litchi_ooxml_common::{mce::InScopeNamespaces, private::in_scope_declarations
 use quick_xml::{NsReader, events::Event};
 use std::{collections::HashMap, ops::Range};
 
-pub(super) fn deletion(
+fn deletion(
     edits: &[(Range<usize>, Vec<u8>)],
     selected: &HashMap<usize, R>,
     at: usize,
@@ -18,9 +18,50 @@ pub(super) fn deletion(
     (selected.get(&edits[edit].0.start) == Some(&R::Delete)).then_some(edit)
 }
 
-/// Both endpoints can be in different deletions, in which case there is
-/// nothing to retain. For a single lost endpoint, replace its deletion with
-/// the marker, preserving the source order even for overlapping bookmarks.
+/// Whether a run ends in `range` outside the edits. Both ends of `range` are
+/// in removed markup.
+fn keeps_run(xml: &[u8], edits: &[(Range<usize>, Vec<u8>)], range: Range<usize>) -> bool {
+    let first = edits.partition_point(|(r, _)| r.end <= range.start);
+    let last = edits.partition_point(|(r, _)| r.start <= range.end);
+    edits
+        .get(first..last)
+        .unwrap_or_default()
+        .windows(2)
+        .any(|pair| {
+            let kept = xml.get(pair[0].0.end..pair[1].0.start).unwrap_or_default();
+            memchr::memmem::find_iter(kept, b"</").any(|at| {
+                let name = kept[at + 2..].split(|b| *b == b'>').next();
+                name.is_some_and(|name| {
+                    let name = name.trim_ascii_end();
+                    name == b"r" || name.ends_with(b":r")
+                })
+            })
+        })
+}
+
+/// The removed `ends` of a bookmark around text that stays, each with its
+/// deletion.
+pub(super) fn lost(
+    index: &Index<'_>,
+    edits: &[(Range<usize>, Vec<u8>)],
+    selected: &HashMap<usize, R>,
+    ends: [(usize, bool); 2],
+) -> Option<Vec<(usize, usize)>> {
+    let [start, end] = ends.map(|(marker, _)| index.elements[marker].start);
+    if ends.iter().all(|(_, gone)| *gone) && !keeps_run(index.xml, edits, start..end) {
+        return None;
+    }
+    ends.into_iter()
+        .filter(|(_, gone)| *gone)
+        .map(|(marker, _)| {
+            deletion(edits, selected, index.elements[marker].start).map(|edit| (marker, edit))
+        })
+        .collect()
+}
+
+/// Replace the deletion of each lost endpoint with its marker, preserving the
+/// source order even for overlapping bookmarks. A bookmark without text that
+/// stays is not among the `markers`.
 pub(super) fn retain(
     index: &Index<'_>,
     edits: &mut [(Range<usize>, Vec<u8>)],

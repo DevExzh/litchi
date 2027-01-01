@@ -621,21 +621,23 @@ fn check_ranges(
                 let id = index.attr(i, b"id");
                 let family = name.trim_end_matches("Start").trim_end_matches("End");
                 if let Some((earlier, first)) = ranges.insert((family, id), (i, gone))
-                    && first != gone
+                    && (first || gone)
                 {
-                    let marker = if gone { i } else { earlier };
-                    let at = index.elements[marker].start;
+                    let ends = [(earlier, first), (i, gone)];
                     if node.kind == "bookmarkEnd"
                         && id.is_some()
-                        && let Some(edit) = bookmarks::deletion(edits, selected, at)
+                        && let Some(lost) = bookmarks::lost(index, edits, selected, ends)
                     {
-                        bookmarks.push((marker, edit));
+                        bookmarks.extend(lost);
                         continue;
                     }
-                    return Err(failure(
-                        at,
-                        "removing this endpoint would split a document range",
-                    ));
+                    if first != gone {
+                        let at = index.elements[if gone { i } else { earlier }].start;
+                        return Err(failure(
+                            at,
+                            "removing this endpoint would split a document range",
+                        ));
+                    }
                 }
             },
             _ => {},

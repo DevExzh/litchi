@@ -78,6 +78,31 @@ fn a_comment_survives_until_its_reference_is_deleted() {
 }
 
 #[test]
+fn a_comment_marked_after_the_removed_paragraph_keeps_its_text() {
+    let file = open(false).apply(&items(r#"[{"command":"add","parent":"/body/p[2]","type":"comment","props":{"text":"Note","author":"Ada"}}]"#)[0]).unwrap().into_file();
+    let xml = main_document_xml(&file);
+    let take = |xml: &mut String, name: &str| {
+        let at = xml.find(name).unwrap();
+        xml.drain(at..at + xml[at..].find("/>").unwrap() + 2)
+            .collect::<String>()
+    };
+    for inside in [false, true] {
+        let mut xml = xml.clone();
+        let start = take(&mut xml, "<w:commentRangeStart");
+        let end = take(&mut xml, "<w:commentRangeEnd");
+        let at = xml.find("</w:p>").unwrap();
+        xml.insert_str(if inside { at } else { at + 6 }, &end);
+        xml.insert_str(at, &start);
+        let file = with_xml(&file, xml, SourceMode::Auto);
+        let edited = check(&file, FIRST);
+        let xml = main_document_xml(&edited);
+        assert!(!xml.contains("commentRange"), "{xml}");
+        assert!(xml.contains("commentReference"), "{xml}");
+        assert_eq!(super::content(&edited, "/comments/comment[1]"), "Note");
+    }
+}
+
+#[test]
 fn accepting_a_deletion_shortens_crossing_bookmarks_and_drops_enclosed_ones() {
     let xml = XML.replace("<w:body><w:p>", r#"<w:body><w:p>
         <w:bookmarkStart w:id="3" w:name="Left"/>
@@ -102,6 +127,37 @@ fn accepting_a_deletion_shortens_crossing_bookmarks_and_drops_enclosed_ones() {
         assert!(xml.find("b:bookmarkEnd").unwrap() < xml.find("b:bookmarkStart").unwrap());
         assert!(xml.find("Right").unwrap() < xml.find("FIRST_PRIVATE").unwrap());
         assert_eq!(edited.query("bookmark").unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn text_kept_between_two_deletions_keeps_its_bookmark() {
+    let deleted = |id: u8, marker: &str| {
+        format!(
+            r#"<w:del w:id="{id}" w:author="Ada">{marker}<w:r><w:delText>old</w:delText></w:r></w:del>"#
+        )
+    };
+    let start = deleted(8, r#"<w:bookmarkStart w:id="3" w:name="Kept"/>"#);
+    let end = deleted(9, r#"<w:bookmarkEnd w:id="3"/>"#);
+    for (between, count) in [("<w:r><w:t>stays</w:t></w:r>", 1), ("", 0)] {
+        let xml = XML.replace(
+            "<w:body><w:p>",
+            &format!("<w:body><w:p>{start}{between}{end}"),
+        );
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let edited = check(
+            &file,
+            r#"[{"command":"set","path":"/revision","props":{"action":"accept"}}]"#,
+        );
+        assert_eq!(edited.query("bookmark").unwrap().count(), count);
+        let xml = main_document_xml(&edited);
+        assert!(!xml.contains("<w:del"), "{xml}");
+        if count == 1 {
+            let (_, kept) = xml.split_once("Kept").unwrap();
+            let (_, kept) = kept.split_once("/>").unwrap();
+            assert!(kept.starts_with(between), "{xml}");
+            assert!(kept[between.len()..].starts_with("<w:bookmarkEnd"), "{xml}");
+        }
     }
 }
 
