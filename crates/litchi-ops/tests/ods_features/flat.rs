@@ -163,6 +163,35 @@ fn a_shared_validation_keeps_its_other_binding() {
 }
 
 #[test]
+fn a_validation_can_split_an_indented_repeated_row() {
+    let file = book();
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/Data/C2".into());
+    item.kind = Some("dataValidation".into());
+    item.props = Some(
+        Props::new()
+            .with(Key::wire("type"), "whole")
+            .with(Key::wire("operator"), "greaterThan")
+            .with(Key::wire("formula1"), "4"),
+    );
+    let added = file.apply(item).must();
+    let path = "/Data/dataValidation[3]";
+    assert_eq!(prop(added.file(), path, "ref").as_deref(), Some("C2"));
+    for cell in ["/Data/A1", "/Data/A2", "/Data/A3"] {
+        assert_eq!(prop(added.file(), cell, "value").as_deref(), Some("7"));
+    }
+    let moved = added
+        .file()
+        .set(path, props! {Key::wire("ref")=>"C3"})
+        .must();
+    assert_eq!(prop(&moved, path, "ref").as_deref(), Some("C3"));
+    let removed = moved.remove(path).must();
+    assert_eq!(prop(&removed, "/Data/A2", "value").as_deref(), Some("7"));
+    let undone = added.patch().inverse().apply(added.file()).must();
+    assert_eq!(undone.to_bytes().must(), file.to_bytes().must());
+}
+
+#[test]
 fn removing_the_last_rule_keeps_the_rest_of_its_catalog() {
     let xml = String::from_utf8(book().to_bytes().must())
         .unwrap()

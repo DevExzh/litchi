@@ -1981,6 +1981,14 @@ fn set_cell_attribute(
         let markup = run_markup(xml, spans, run, "table:number-rows-repeated", &parts)?;
         edits.push((span.start..span.end, markup.into_bytes()));
     }
+    // Split runs copy the source's indentation, which authored XML refuses.
+    for (_, markup) in &mut edits {
+        if !is_start_tag(markup) {
+            let text = String::from_utf8(std::mem::take(markup))
+                .map_err(|_| invalid_error("ODS cell markup is not UTF-8"))?;
+            *markup = layout::compact(text)?;
+        }
+    }
     Ok(edits)
 }
 
