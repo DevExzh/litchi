@@ -13,6 +13,8 @@ use litchi_opc::{
 use quick_xml::{NsReader, events::Event, name::Namespace, name::ResolveResult};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod group;
+
 impl Error {
     pub(crate) const fn noncanonical_slide_edge() -> Self {
         Self::refused(
