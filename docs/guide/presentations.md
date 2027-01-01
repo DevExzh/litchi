@@ -299,7 +299,9 @@ To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
 one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
 columns keep their sizes.
 
-On a PowerPoint 97 or later binary slide, set `transitionSpeed` to `slow`,
+On a PowerPoint 97 or later binary slide, `transition=cut` selects a
+plain Cut, including on a slide that used Cut Through Black.
+Set `transitionSpeed` to `slow`,
 `medium` or `fast` even without a visual effect. Set `advanceTime` in
 milliseconds and use `advanceClick` to control manual advance. These
 settings can share one edit. For example, `transition=none`,

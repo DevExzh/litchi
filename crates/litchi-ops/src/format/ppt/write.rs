@@ -975,6 +975,16 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
             mask |= 1 << i;
             continue;
         }
+        // The projected name "cut" also covers Cut Through Black. An
+        // explicit cut selects the plain direction even on such a slide.
+        if spec.name == "transition"
+            && requested
+                .as_text()
+                .is_some_and(|v| v.eq_ignore_ascii_case("cut"))
+        {
+            mask |= 1 << i;
+            continue;
+        }
         if spec.name == "lang" {
             language = 1 << i;
         } else if spec.name == "level" {
@@ -1693,7 +1703,9 @@ fn build_plans(
                     let (kind, default_dir) = values
                         .effect
                         .unwrap_or((current.transition_type, current.direction));
-                    let dir = if current.transition_type == kind {
+                    let dir = if current.transition_type == kind
+                        && !(values.effect.is_some() && kind == litchi_ppt::TransitionType::Cut)
+                    {
                         current.direction
                     } else {
                         default_dir
@@ -2249,7 +2261,7 @@ fn transition_effect(
     use litchi_ppt::{TransitionDirection as D, TransitionType as T};
     let supported = [
         (T::None, D::None),
-        (T::Cut, D::ThroughBlack),
+        (T::Cut, D::None),
         (T::Blinds, D::Vertical),
         (T::Checkerboard, D::Horizontal),
         (T::Cover, D::FromLeft),
