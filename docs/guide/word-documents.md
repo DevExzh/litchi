@@ -1776,21 +1776,27 @@ you set it. Dumps warn when a value cannot be replayed.
 
 ## Tracked changes in RTF documents
 
-Use `query revision` to list tracked runs in source order across body
-paragraphs, table cells, headers, footers, footnotes and endnotes.
+Use `query revision` to list changes in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes. This
+includes hyperlink labels, field results, text boxes and equations.
 `get /revision[1]` shows the first change, including deleted text and
 the author and local date and time when available. The `type` is
-`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+`ins`, `del`, `moveFrom`, `moveTo` or `format`. A paragraph formatting
+change or row end can have empty `text`.
 
 Set `action=accept` or `action=reject` on one path or on `/revision`
-to review all runs. Selecting either end of a named move reviews both
-ends. Rejecting a character formatting change restores the saved
-properties. Discarding a tracked table row removes the row. Review
-overlapping changes and rows of inner tables in Word. Changes inside
-fields, links, equations and text boxes and changes of paragraph
-formatting are not listed and stay tracked. Reviewing `/revision` or a
-filter warns how many of these changes stay and where they are. Run the
-query again after editing because the remaining changes are renumbered.
+to review all changes. Selecting either end of a named move reviews
+both ends. Rejecting a formatting change restores the saved character
+or paragraph properties. Discarding a tracked label keeps the link.
+When the field itself is tracked, discarding it removes its result too.
+Discarding a tracked row removes the row, including in inner tables
+and tables with merged cells.
+
+Review overlapping changes or incomplete saved formatting in Word.
+A bulk or filtered review leaves such changes in links, fields, text
+boxes, equations and paragraph formatting as they are. It warns about
+them and about unlisted changes that remain, such as cell revisions. Run the query again after editing because the
+remaining changes are renumbered.
 
 ```sh
 litchi query draft.rtf revision
