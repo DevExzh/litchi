@@ -1,0 +1,367 @@
+//! Edit only the destinations and text tokens that supplied a legacy form field.
+use super::{
+    Bump, Commit, Error, Group, Package, Source, Splice, Token, assemble, bookmark_groups, escape,
+    inline, rename,
+};
+use crate::edit::{Edit, ensure_changed_publication_allowed};
+use crate::lexer::ControlWord;
+use crate::model::provenance::FormSource;
+use crate::raw::{FormField, FormFieldType, ProtectionType};
+
+/// Changes to one existing form field. Unspecified settings keep their source bytes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FormUpdate<'a> {
+    /// Bookmark name.
+    pub name: Option<&'a str>,
+    /// Whether filling in the field is allowed.
+    pub enabled: Option<bool>,
+    /// Display text of a text input.
+    pub text: Option<&'a str>,
+    /// Check state (zero or one) or zero-based list selection.
+    pub result: Option<u8>,
+    /// Replacement drop-down choices.
+    pub items: Option<&'a [String]>,
+}
+
+const UNSAFE: Error =
+    Error::unsupported_source("cannot isolate this RTF form field. Edit the field in Word");
+
+impl FormField<'_> {
+    /// The effective check state or list index. Word omits zero and writes
+    /// an explicit 25 for the default.
+    #[must_use]
+    pub fn effective_result(&self) -> Option<u8> {
+        if self.field_type == FormFieldType::Text {
+            return None;
+        }
+        let n = match self.result {
+            Some(25) => self.default_result.unwrap_or(0),
+            other => other.unwrap_or(0),
+        };
+        u8::try_from(n).ok().filter(|&i| i < 25)
+    }
+}
+
+impl Package {
+    /// Whether the document permits filling this control without editing
+    /// its settings or changing protection.
+    #[must_use]
+    pub fn form_fillable(&self, index: usize) -> bool {
+        let protection = self.raw().protection();
+        (!protection.is_protected()
+            || protection.protection_type() == ProtectionType::Forms
+                && protection.all != Some(true))
+            && self
+                .raw()
+                .form_fields()
+                .get(index)
+                .is_some_and(|f| !f.protected)
+            && self
+                .raw()
+                .form_field_statuses()
+                .get(index)
+                .is_some_and(|s| !s.locked)
+    }
+
+    /// Cached result of a legacy form field, including results inside table cells.
+    #[must_use]
+    pub fn form_result(&self, index: usize) -> Option<&str> {
+        let i = self.raw().text_provenance().forms.get(index)?.field?;
+        Some(&self.fields().get(i)?.result)
+    }
+}
+
+impl Edit {
+    /// Set or remove legacy form fields by zero-based source index in increasing
+    /// order. A missing update removes the complete field.
+    ///
+    /// # Errors
+    /// Refuses overlapping edits, unlocatable destinations and results that
+    /// do not read back as requested.
+    pub fn commit_forms(
+        mut self,
+        changes: &[(usize, Option<FormUpdate<'_>>)],
+    ) -> Result<Commit, Error> {
+        if self.framed() {
+            return self.edit_frame(&mut |e| e.commit_forms(changes));
+        }
+        if !self.operations.is_empty() || !self.marks.is_empty() {
+            return Err(Error::PatchConflict);
+        }
+        self.ensure_operation_room_for(changes.len())?;
+        let package = self.source.clone();
+        let (bytes, view) = inline::source_bytes_and_view(&package)?;
+        let arena = Bump::new();
+        let source = Source::new(&package, &view, &arena)?;
+        let forms = package.raw().form_fields();
+        let mut edits = Vec::new();
+        let mut previous = None;
+        let mut filling = true;
+        for &(i, change) in changes {
+            if previous.is_some_and(|last| last >= i) {
+                return Err(Error::PatchConflict);
+            }
+            previous = Some(i);
+            let pos = package.raw().text_provenance().forms.get(i).ok_or(UNSAFE)?;
+            let field = source.field(pos.field.ok_or(UNSAFE)?).ok_or(UNSAFE)?;
+            let start = edits.len();
+            let form = forms.get(i).ok_or(UNSAFE)?;
+            let marks = package.raw().bookmarks();
+            let mark = if change.is_none() || change.is_some_and(|c| c.name.is_some()) {
+                let start = marks
+                    .markers
+                    .partition_point(|&(at, _)| (at as usize) < field.range.start);
+                (start..marks.markers.len())
+                    .take_while(|&j| (marks.markers[j].0 as usize) < field.range.end)
+                    .find(|&j| {
+                        marks
+                            .bookmarks()
+                            .get(j)
+                            .is_some_and(|m| Some(m.name.as_ref()) == form.name.as_deref())
+                    })
+                    .map(|j| bookmark_groups(&source, &package, j))
+                    .transpose()?
+            } else {
+                None
+            };
+            if let Some(update) = change {
+                let first = source.groups.partition_point(|g| g.open < pos.destination);
+                let dest = source
+                    .groups
+                    .get(first)
+                    .filter(|g| {
+                        g.open == pos.destination
+                            && g.close < field.close
+                            && g.open > field.open
+                            && g.word == b"formfield"
+                    })
+                    .ok_or(UNSAFE)?;
+                update.settings(&source, dest, first, form, &mut edits)?;
+                if let Some(name) = update.name.filter(|n| Some(*n) != form.name.as_deref()) {
+                    super::check_name(name)?;
+                    if marks.contains(name) || forms.iter().any(|f| f.name.as_deref() == Some(name))
+                    {
+                        return Err(Error::DuplicateBookmark);
+                    }
+                    if let Some((begin, end)) = mark {
+                        rename(&source, begin, name, &mut edits)?;
+                        if let Some(end) = end {
+                            rename(&source, end, name, &mut edits)?;
+                        }
+                    }
+                }
+                filling &= package.form_fillable(i)
+                    && update
+                        .name
+                        .is_none_or(|name| form.name.as_deref() == Some(name))
+                    && update.enabled.is_none_or(|on| on != form.protected)
+                    && update.items.is_none_or(|items| items == form.list_entries);
+                let old = package.form_result(i).ok_or(UNSAFE)?;
+                let text = update.display(form, old)?;
+                if text != old {
+                    replace_result(&source, field, pos, text, &mut edits)?;
+                }
+            } else {
+                filling = false;
+                let kept =
+                    inline::field::crossing(&source, field, mark.map(|(start, _)| start.open));
+                if let Some((_, Some(end))) = mark
+                    && end.open > field.close
+                {
+                    edits.push(Splice {
+                        range: end.range.clone(),
+                        bytes: String::new(),
+                    });
+                }
+                edits.push(Splice {
+                    range: field.range.clone(),
+                    bytes: String::from_utf8(kept).map_err(|_| UNSAFE)?,
+                });
+            }
+            for edit in &edits[start..] {
+                self.charge_replacement(edit.bytes.len())?;
+            }
+        }
+        if edits.is_empty() {
+            return Ok(Commit::new(self.source, package, changes.len(), Vec::new()));
+        }
+        // Form protection authorizes only filling enabled controls. Keep
+        // every document and field protection setting intact.
+        if !filling || package.raw().has_unmatched_move_bookmarks() {
+            ensure_changed_publication_allowed(&package)?;
+        }
+        let output = assemble(&view, bytes, edits)?;
+        let next = Package::from_bytes_with_options(&output, package.options())?;
+        let mut removed = 0;
+        for &(i, change) in changes {
+            let Some(update) = change else {
+                removed += 1;
+                continue;
+            };
+            let j = i - removed;
+            let form = next.raw().form_fields().get(j).ok_or(UNSAFE)?;
+            if update.name.is_some_and(|n| form.name.as_deref() != Some(n))
+                || update.enabled == Some(form.protected)
+                || update.items.is_some_and(|items| items != form.list_entries)
+                || update
+                    .result
+                    .is_some_and(|n| form.effective_result() != Some(n))
+                || next.form_result(j)
+                    != Some(update.display(&forms[i], package.form_result(i).ok_or(UNSAFE)?)?)
+            {
+                return Err(UNSAFE);
+            }
+        }
+        if next.raw().form_fields().len() + removed != forms.len() {
+            return Err(UNSAFE);
+        }
+        Ok(Commit::new(self.source, next, changes.len(), Vec::new()))
+    }
+}
+
+impl FormUpdate<'_> {
+    fn display<'a>(&'a self, form: &'a FormField<'_>, old: &'a str) -> Result<&'a str, Error> {
+        // Word normally leaves the check box and drop-down cache empty.
+        // Other producers also store a visible label in fldrslt.
+        if let Some(index) = self.result {
+            if form.field_type == FormFieldType::CheckBox && index <= 1 {
+                return Ok("");
+            }
+            if form.field_type != FormFieldType::DropDown {
+                return Err(UNSAFE);
+            }
+            let i = usize::from(index);
+            let label = match self.items {
+                Some(items) => items.get(i).map(String::as_str),
+                None => form.list_entries.get(i).map(|s| s.as_ref()),
+            }
+            .ok_or(UNSAFE)?;
+            return Ok(if old.is_empty() { "" } else { label });
+        }
+        if self.items.is_some() || self.text.is_some() && form.field_type != FormFieldType::Text {
+            return Err(UNSAFE);
+        }
+        Ok(self.text.unwrap_or(old))
+    }
+
+    fn settings(
+        &self,
+        source: &Source<'_>,
+        dest: &Group,
+        first: usize,
+        form: &FormField<'_>,
+        edits: &mut Vec<Splice>,
+    ) -> Result<(), Error> {
+        let mut controls = String::new();
+        let mut name = self.name.filter(|n| Some(*n) != form.name.as_deref());
+        let items = self.items.filter(|items| *items != form.list_entries);
+        let mut result = self.result.filter(|n| Some(*n) != form.effective_result());
+        let mut protect = self.enabled.filter(|&on| on == form.protected);
+        for i in dest.open + 1..dest.close {
+            let Token::Control(word) = &source.tokens[i] else {
+                continue;
+            };
+            let bytes = match word {
+                ControlWord::FormFieldResult(_) if result.is_some() => {
+                    format!(r"\ffres{}", result.take().ok_or(UNSAFE)?)
+                },
+                ControlWord::FormFieldProtected(_) if protect.is_some() => {
+                    protect = None;
+                    if form.protected {
+                        String::new()
+                    } else {
+                        r"\ffprot".to_owned()
+                    }
+                },
+                _ => continue,
+            };
+            edits.push(Splice {
+                range: source.spans[i].clone(),
+                bytes,
+            });
+        }
+        if let Some(n) = result {
+            controls.push_str(&format!(r"\ffres{n}"));
+        }
+        if protect == Some(false) {
+            controls.push_str(r"\ffprot");
+        }
+        let groups = source.groups[first + 1..]
+            .iter()
+            .take_while(|g| g.open < dest.close);
+        for g in groups {
+            match g.word.as_slice() {
+                b"ffname" if name.is_some() => edits.push(Splice {
+                    range: g.range.clone(),
+                    bytes: format!(r"{{\*\ffname {}}}", escape(name.take().ok_or(UNSAFE)?)),
+                }),
+                b"ffl" if items.is_some() => edits.push(Splice {
+                    range: g.range.clone(),
+                    bytes: String::new(),
+                }),
+                _ => {},
+            }
+        }
+        if let Some(s) = name {
+            controls.push_str(&format!(r"{{\*\ffname {}}}", escape(s)));
+        }
+        if let Some(values) = items {
+            for s in values {
+                controls.push_str(&format!(r"{{\*\ffl\uc1 {}}}", escape(s)));
+            }
+        }
+        if !controls.is_empty() {
+            let end = source
+                .groups
+                .get(first + 1)
+                .filter(|g| g.close < dest.close && g.word == b"fftype")
+                .map_or(source.spans[dest.close].start, |g| {
+                    source.spans[g.close].start
+                });
+            edits.push(Splice {
+                range: end..end,
+                bytes: controls,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn replace_result(
+    source: &Source<'_>,
+    field: &Group,
+    pos: &FormSource,
+    text: &str,
+    edits: &mut Vec<Splice>,
+) -> Result<(), Error> {
+    let mut bytes = format!(r"{{\uc1 {}}}", escape(text));
+    if pos.text.is_empty() {
+        let first = source.groups.partition_point(|g| g.open <= field.open);
+        let result = source.groups[first..]
+            .iter()
+            .take_while(|g| g.open < field.close)
+            .find(|g| g.depth == field.depth + 1 && g.word == b"fldrslt");
+        let (at, bytes) = match result {
+            Some(g) => (source.spans[g.close].start, bytes),
+            None => (
+                source.spans[field.close].start,
+                format!(r"{{\fldrslt {bytes}}}"),
+            ),
+        };
+        edits.push(Splice {
+            range: at..at,
+            bytes,
+        });
+        return Ok(());
+    }
+    for r in &pos.text {
+        if r.start <= field.open || r.end > field.close {
+            return Err(UNSAFE);
+        }
+        edits.push(Splice {
+            range: source.spans[r.start].start..source.spans[r.end - 1].end,
+            bytes: std::mem::take(&mut bytes),
+        });
+    }
+    Ok(())
+}

@@ -88,6 +88,7 @@ impl Parser<'_> {
         self.field_drawing_captures
             .push(DrawingStoryCapture::default());
         let mut form_field = None;
+        let mut form = crate::model::provenance::FormSource::default();
         let mut data_field = None;
         let mut data_range = None;
         let mut grid = Vec::new();
@@ -482,6 +483,7 @@ impl Parser<'_> {
                                                         .to_string(),
                                                 ));
                                             }
+                                            form.destination = start;
                                             form_field = Some(self.parse_form_field_destination()?);
                                         },
                                         Some(ControlWord::DataField) => {
@@ -648,6 +650,14 @@ impl Parser<'_> {
                                     }
                                 }
                             }
+                            if in_result && result.len() > before && form_field.is_some() {
+                                if let Some(last) = form.text.last_mut().filter(|r| r.end == start)
+                                {
+                                    last.end = self.pos;
+                                } else {
+                                    form.text.push(start..self.pos);
+                                }
+                            }
                             let longest = instruction.len().max(result.len());
                             ceiling::FORM_FIELD_INSTRUCTION_OR_RESULT_BYTES.check(longest)?;
                         }
@@ -709,6 +719,7 @@ impl Parser<'_> {
             field.drawing_order = field_drawings.drawing_order;
             field.result_events = field_drawings.story_events;
             if form_field.is_some() {
+                form.field = Some(self.fields.len());
                 field_owner = crate::FieldOwner::FormField;
             }
             let field_position =
@@ -859,6 +870,7 @@ impl Parser<'_> {
                 .ok_or_else(|| ceiling::FORM_FIELD_AGGREGATE_TEXT.exceeded(usize::MAX))?;
             ceiling::FORM_FIELD_AGGREGATE_TEXT.check(self.form_field_text_bytes)?;
             let index = self.form_fields.len();
+            self.text_provenance.forms.push(form);
             self.form_fields.push(form_field);
             self.form_field_statuses.push(field_status);
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(

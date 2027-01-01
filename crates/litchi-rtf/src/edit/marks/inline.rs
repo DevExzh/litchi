@@ -13,7 +13,7 @@ mod breaks;
 mod comments;
 pub use breaks::BreakKind;
 pub use comments::CommentPatch;
-mod field;
+pub(super) mod field;
 mod links;
 mod story_text;
 pub use story_text::StoryText;
@@ -147,7 +147,7 @@ fn source_text(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
     source_bytes_and_view(package)
 }
 
-fn source_bytes_and_view(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
+pub(super) fn source_bytes_and_view(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
     let bytes = package.source_bytes().ok_or_else(refused)?;
     if crate::compressed::is_compressed_rtf(bytes) {
         return Err(Error::unsupported_source(
