@@ -52,6 +52,12 @@ fn switching_to_a_composite_layout_and_back_restores_the_original_records() {
             original.find_child(T::RoundTripContentMasterId12Atom)
         );
         assert_eq!(switched.text().unwrap(), file.text().unwrap());
+        let alternate = change(&switched, &["layout=titleOnly", "masterId=2147483660"]);
+        let binding = page(&alternate, 0);
+        let content = binding
+            .find_child(T::RoundTripContentMasterId12Atom)
+            .unwrap();
+        assert_eq!(&content.data[4..6], &6_u16.to_le_bytes());
         let restored = change(&switched, &["masterId=2147483660"]);
         assert_eq!(page(&restored, 0), original);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {

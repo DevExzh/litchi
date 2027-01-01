@@ -34,6 +34,9 @@ pub(super) fn retarget(page: &mut Vec<u8>, master: &[u8], layout: Option<Geometr
     // (including its instance and reserved bits) so returning to the original
     // master can restore even a custom layout on a nominally Blank slide.
     if let Some(target) = target {
+        if let Some(geometry) = layout {
+            layout_instance(master, geometry)?;
+        }
         if let Some(existing) = composite {
             let at = existing.as_ptr() as usize - page.as_ptr() as usize;
             page[at..at + target.len()].copy_from_slice(target);
@@ -50,25 +53,27 @@ pub(super) fn retarget(page: &mut Vec<u8>, master: &[u8], layout: Option<Geometr
     }
     let original = field(master, ORIGINAL)?.ok_or_else(unresolved)?;
     let id = read_payload_u32(original, 8)?;
-    if let Some(content) = content {
+    let replacement = if let (Some(content), None) = (content, layout) {
         let instance = u16::from_le_bytes([content[12], content[13]]);
         if id != read_payload_u32(content, 8)? || !has_layout(master, instance)? {
             return Err(unresolved());
         }
-    }
-    let replacement = if content.is_none() {
-        // A slide saved directly on a composite master has no previous
-        // content reference. Use the original master's title/body layout
-        // unless the caller selected a particular geometry.
+        None
+    } else {
+        // PowerPoint saves a slide originally on a composite without a
+        // content reference. Use Title and Content unless a layout was
+        // specified. An explicit geometry supersedes a dormant binding.
         let instance = layout_instance(master, layout.unwrap_or(Geometry::TitleBody))?;
         let mut data = id.to_le_bytes().to_vec();
         data.extend(u32::from(instance).to_le_bytes());
-        wire::encode(CONTENT, 0, 0, &data)?
-    } else {
-        Vec::new()
+        Some(wire::encode(CONTENT, 0, 0, &data)?)
     };
     if let Some(changed) = objects::filter(page, &mut |child| {
-        Ok((wire::record_type(child)? == COMPOSITE).then(|| replacement.clone()))
+        Ok(match wire::record_type(child)? {
+            COMPOSITE if content.is_some() => Some(Vec::new()),
+            COMPOSITE | CONTENT => replacement.clone(),
+            _ => None,
+        })
     })? {
         *page = changed;
     }
@@ -122,7 +127,11 @@ fn layout_instance(master: &[u8], layout: Geometry) -> Result<u16> {
             }
         }
     }
-    instance.ok_or_else(unresolved)
+    let instance = instance.ok_or_else(unresolved)?;
+    if !has_layout(master, instance)? {
+        return Err(unresolved());
+    }
+    Ok(instance)
 }
 
 fn layout_matches(data: &[u8], kind: &[u8]) -> std::result::Result<bool, String> {
