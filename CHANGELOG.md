@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In XLSX, move or swap rows and columns, follow links from controls on other sheets, and read hyperlinks and dump worksheets with UTF-16 text or a UTF-8 byte order mark.
+- In XLSX, move or swap rows and columns, update control links across sheets, and extend rules and editable ranges on insertion. Hyperlink reads and dumps support UTF-16 worksheets and UTF-8 worksheets with a byte order mark.
 - In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
