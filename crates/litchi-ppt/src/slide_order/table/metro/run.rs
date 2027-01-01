@@ -5,7 +5,8 @@ use super::{
     Event, Reader, Result, attribute_value, invalid, parts, patch, replace_header, unique, wire,
 };
 use crate::{font::FontCollection, text_edit::TextLanguage};
-use quick_xml::escape::{escape, unescape};
+use litchi_core::xml::escape_xml;
+use quick_xml::escape::unescape;
 
 pub(in crate::slide_order::table) fn sync(
     source: &[u8],
@@ -30,7 +31,7 @@ pub(in crate::slide_order::table) fn sync(
             let mut new = run.to_owned();
             if let Some(text) = &change.text {
                 let content = text_content(run)?;
-                replace(&mut new, run, content, &escape(text));
+                replace(&mut new, run, content, &escape_xml(text));
                 if text.is_empty() {
                     new.clear();
                 }
@@ -103,12 +104,12 @@ fn matching_run<'a>(body: &'a str, start: usize, original: &str) -> Option<&'a s
 
 fn attribute(xml: &mut String, name: &str, value: &str) {
     if let Some(range) = attribute_value(xml.as_bytes(), name.as_bytes()) {
-        xml.replace_range(range, &escape(value));
+        xml.replace_range(range, &escape_xml(value));
     } else {
         let at = xml
             .find([' ', '\r', '\n', '\t', '/', '>'])
             .unwrap_or(xml.len());
-        xml.insert_str(at, &format!(" {name}=\"{}\"", escape(value)));
+        xml.insert_str(at, &format!(" {name}=\"{}\"", escape_xml(value)));
     }
 }
 
