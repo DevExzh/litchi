@@ -253,3 +253,40 @@ fn moving_a_shared_page_past_other_links_keeps_it_on_the_original_slide() {
             == bytes
     );
 }
+
+#[test]
+fn a_new_page_shows_the_slide_above_the_text_where_powerpoint_puts_them() {
+    use litchi_ppt::{PlaceholderType as Kind, Shape as _};
+    // PowerPoint's own placement on a portrait and a landscape notes page,
+    // in units of 1/576 inch.
+    for (source, image, text) in [
+        (fresh(), (864, 720, 2592, 1944), (432, 2772, 3456, 2268)),
+        (
+            open_bytes(OFFICE).unwrap(),
+            (1584, 540, 2592, 1458),
+            (576, 2079, 4608, 1701),
+        ),
+    ] {
+        let item = NewNode::wire("notes").prop(Key::wire("text"), "Spoken");
+        let added = source.add(SLIDE, item).unwrap().file;
+        let deck = litchi_ppt::Package::from_bytes(&added.to_bytes().unwrap()).unwrap();
+        let reader = deck.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let page = slide.speaker_notes().unwrap().unwrap();
+        assert_eq!(page.slide_id_ref(), slide.slide_id());
+        let places: Vec<_> = page
+            .shapes()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                let shape = s.as_placeholder().unwrap();
+                let p = shape.properties();
+                (shape.placeholder_type(), (p.x, p.y, p.width, p.height))
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [(Kind::NotesSlideImage, image), (Kind::NotesSlideText, text)]
+        );
+    }
+}
