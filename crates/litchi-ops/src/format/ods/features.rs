@@ -303,6 +303,13 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
                 Vec::new()
             } else {
                 let styles = file.cache().format_styles(|| {
+                    if let super::OdsOwner::Flat(flat) = file.owner() {
+                        return sf::read_format_styles(
+                            Some(&flat.projection_xml()),
+                            file.maps_allowed(),
+                        )
+                        .map_err(super::core_error);
+                    }
                     let package = file.materialized()?;
                     let book = package.workbook().map_err(super::odf_error)?;
                     sf::read_format_styles(book.styles_xml(), file.maps_allowed())
@@ -331,8 +338,7 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
             .iter()
             .map(|validation| Data::Validation(Box::new(validation.clone())))
             .collect(),
-        Kind::Autofilter => cached(file, sheet)?
-            .data
+        Kind::Autofilter => sheet_features(file, sheet)?
             .auto_filter
             .clone()
             .map(Data::Autofilter)
@@ -369,7 +375,7 @@ pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
         Kind::Picture | Kind::Shape => drawings(file, sheet, kind)?.len(),
         Kind::Cf => sheet_features(file, sheet)?.formats.len(),
         Kind::DataValidation => sheet_features(file, sheet)?.validations.len(),
-        Kind::Autofilter => usize::from(cached(file, sheet)?.data.auto_filter.is_some()),
+        Kind::Autofilter => usize::from(sheet_features(file, sheet)?.auto_filter.is_some()),
         Kind::RowBreak => sheet_features(file, sheet)?.row_breaks.len(),
         Kind::ColBreak => sheet_features(file, sheet)?.column_breaks.len(),
         _ => 0,
@@ -386,14 +392,10 @@ fn drawings(file: &Ods, sheet: u32, kind: Kind) -> Result<&[Data]> {
 }
 
 fn sheet_features(file: &Ods, sheet: u32) -> Result<&sf::Features> {
-    // Drawings and autofilters access the flat cache directly.
-    if file.flat_bytes().is_some() {
-        file.content_xml()?;
-    }
     Ok(&cached(file, sheet)?.data)
 }
 
-/// The cached `content.xml` features of the worksheet at `sheet`.
+/// The cached package or flat XML features of the worksheet at `sheet`.
 fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
     let sheets = file.worksheets()?;
     let name = &sheets
