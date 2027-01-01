@@ -138,6 +138,8 @@ impl Checks {
             self.check("revision", &revisions, "/revision[1]", &[], "action=accept");
             let objects = fixture("microsoft-office/word/word-visual-objects.rtf");
             self.check("ole", &objects, "/ole[1]", &[], "");
+            let forms = fixture("libreoffice-core/sw/qa/extras/rtfexport/data/FORMDROPDOWN.rtf");
+            self.check("formfield", &forms, "/formfield[1]", &[], "result=0");
             self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             self.check("style", f, "/styles", &["name=Custom"], "bold=true");
             let list = self.check("abstractNum", f, "/numbering", &["id=7"], "indent=900");

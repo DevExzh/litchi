@@ -1816,6 +1816,29 @@ language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
 
+## Legacy form fields in RTF documents
+
+Use `view forms` to list existing text inputs, check boxes and drop-downs.
+Select a control by position or by its name. The first list item has
+`result=0`. A check box reports its current state in `checked` and its
+initial state in `default`.
+
+```sh
+litchi view survey.rtf forms
+litchi query survey.rtf 'formfield[checked=true]'
+litchi set survey.rtf '/formfield[@name=City]' --prop text=Boston
+litchi set survey.rtf '/formfield[2]' --prop checked=true
+litchi set survey.rtf '/formfield[3]' --prop items=East,West --prop result=1
+litchi remove survey.rtf '/formfield[3]'
+```
+
+Use `text` or `value` to fill a regular text input or select an entry by
+its label. In an unprotected document you can also rename a field with
+`name`, change `enabled` or replace its list of up to 25 choices. A document
+protected for form filling accepts only value changes on enabled fields.
+Use Word to insert a field or change its type. A dump warns when it omits
+form controls.
+
 ## Embedded and linked objects in RTF documents
 
 Use `/ole[N]` to address objects in source order across the body, table cells,

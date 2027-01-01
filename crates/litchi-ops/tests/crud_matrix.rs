@@ -268,6 +268,7 @@ const SPECS: &[Spec] = &[
             "rtf/column-break.rtf",
             "libreoffice-core/sw/qa/extras/rtfexport/data/table-rtl.rtf",
             "rtf/test437Encoding.rtf",
+            "libreoffice-core/sw/qa/extras/rtfexport/data/FORMDROPDOWN.rtf",
             "libreoffice-core/sw/qa/extras/rtfexport/data/tdf87034.rtf",
             "libreoffice-core/sw/qa/writerfilter/rtftok/data/endnote-at-section-end.rtf",
             "libreoffice-core/sw/qa/extras/rtfexport/data/tdf94377.rtf",
