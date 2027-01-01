@@ -54,6 +54,11 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
         {
             return lost_effect();
         },
+        Native(Refused(Refusal::UnsupportedSlideTransitionVisual { .. })) => (
+            "transitionSpeed",
+            "repair the missing, ambiguous or unrecognized slide transition in PowerPoint",
+            Code::UnsupportedProperty,
+        ),
         Native(Refused(Refusal::UnsupportedElement {
             element: "media playback",
             reason,
@@ -88,6 +93,7 @@ pub(super) fn authored_key(error: Error, props: &crate::Props<'_>) -> Error {
     if let Some(name) = error.property_wire()
         && let Some((key, _)) = props.iter().find(|(k, _)| {
             k.eq_ignore_ascii_case(name)
+                || (name == "transitionSpeed" && k.eq_ignore_ascii_case("transition"))
                 || (name == "direction" && k.eq_ignore_ascii_case("dir"))
                 || (name == "src" && k.eq_ignore_ascii_case("path"))
                 || (name == "autoPlay" && k.eq_ignore_ascii_case("autoStart"))
