@@ -243,8 +243,33 @@ impl Parser<'_> {
                         // Group depth, operand start and instruction start for
                         // each field embedded in the outer instruction.
                         let mut operands = Vec::<(usize, usize, Option<usize>)>::new();
+                        let mut object_tail = None;
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
+                            if let Some((end, resume_at)) = object_tail
+                                && start == end
+                            {
+                                object_tail = None;
+                                self.pos = resume_at;
+                                continue;
+                            }
+                            if in_result
+                                && matches!(token, Token::OpenBrace)
+                                && !scope.current.active
+                                && !inherited.active
+                                && matches!(
+                                    self.tokens.get(start + 1),
+                                    Some(Token::Control(ControlWord::Object))
+                                )
+                            {
+                                self.story_object(start);
+                                // Hyperlinks already separate the visible result
+                                // from their object's private destinations.
+                                if link.is_none() && object_tail.is_none() {
+                                    object_tail = self.enter_object_result()?;
+                                    continue;
+                                }
+                            }
                             scope.observe(Some(token), nested_depth);
                             if in_result
                                 && matches!(token, Token::Control(ControlWord::Revised(true)))

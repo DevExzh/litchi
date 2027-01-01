@@ -217,7 +217,22 @@ fn check_discarded(
     marks.sort_unstable();
     let mut marks = marks.into_iter().peekable();
     let (mut stack, mut inside, mut found) = (Vec::new(), false, 0);
+    // An object captured as one range goes with its run, including any
+    // picture or table in the cached result. Only uncovered destinations
+    // need the independent-content check below.
+    let mut removed = tracking
+        .parts
+        .iter()
+        .filter(|p| p.role == Role::Text && discarded.get(p.owner as usize) == Some(&true))
+        .peekable();
     for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
+        while removed.next_if(|p| p.bytes.end <= span.start).is_some() {}
+        if removed
+            .peek()
+            .is_some_and(|p| p.bytes.contains(&span.start))
+        {
+            continue;
+        }
         while let Some((_, discard)) = marks.next_if(|(at, _)| *at <= span.start) {
             inside = discard;
         }

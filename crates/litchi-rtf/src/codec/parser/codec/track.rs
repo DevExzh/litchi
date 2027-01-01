@@ -138,6 +138,9 @@ impl Parser<'_> {
                 change.date = Some(*n)
             },
             C::Deleted(_) if moved => change.kind = Kind::MovedFrom,
+            // Word restores the insertion of an object if its run still
+            // carries this flag after the other revision marks are gone.
+            C::Unknown("threaded", None) if change.kind == Kind::Insertion => {},
             C::Unknown("mvt", _) => change.kind = Kind::MovedTo,
             C::Unknown("mvauth", n) => change.author = *n,
             C::Unknown("mvdate", n) => change.date = *n,

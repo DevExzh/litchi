@@ -253,6 +253,26 @@ impl<'a> Parser<'a> {
                 _ => {},
             }
         }
+        if matches!(
+            self.tokens.get(self.pos),
+            Some(Token::Control(ControlWord::Object))
+        ) && let Some(kind) = self.current_state()?.revision_type
+        {
+            // The revision owns the complete group. Its cached picture and
+            // payload do not themselves inherit the surrounding text change.
+            if kind == crate::RevisionType::Deletion {
+                self.mark_unknown_syntax()?;
+                self.skip_until_close_brace()?;
+                self.states.pop();
+            } else {
+                let state = self.current_state_mut()?;
+                state.revision_type = None;
+                state.change = None;
+                self.dispatch_group_destination()?;
+            }
+            self.track_object(group_start, kind);
+            return Ok(());
+        }
         if self.current_state()?.revision_type.is_some()
             && !review_marker
             && matches!(
@@ -321,6 +341,11 @@ impl<'a> Parser<'a> {
         self.parse_content()?;
         if self.current_state()?.revision_type.is_some()
             && self.revision_text_bytes == revision_text_bytes_before
+            && self
+                .text_provenance
+                .tracking
+                .as_ref()
+                .is_none_or(|t| t.last_object < group_start)
         {
             // Word marks a revised paragraph mark or page break alone
             // (`{\revised \par}`); the read model holds revisions of text.
