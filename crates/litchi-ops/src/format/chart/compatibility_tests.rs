@@ -69,11 +69,22 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
         ("axisMin", "1"),
         ("VTitle", "USD"),
         ("catTitle", "Week"),
+        ("title", "New"),
+        ("legend", "top"),
     ] {
         let item = set(Props::from_wire([(name, value), ("x", "2")]));
         let edit = file.apply_with(&item, &warn).unwrap();
         assert!(edit.value().warnings.is_empty());
         assert_ne!(part(&edit.file().to_bytes().unwrap()), original);
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
         assert!(!edit.file().apply(&item).unwrap().value().changed);
     }
     for (name, value) in [
@@ -81,8 +92,6 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
         ("colors", "FF0000"),
         ("gapWidth", "20"),
         ("dataLabels", "true"),
-        ("title", "New"),
-        ("legend", "top"),
     ] {
         let item = set(Props::from_wire([(name, value), ("x", "2")]));
         let error = file.apply(&item).unwrap_err();
