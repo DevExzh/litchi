@@ -1,7 +1,7 @@
-//! The shared table-topology engine: inserting and removing one table row
+//! The shared table-topology engine: inserting, removing or reordering a row
 //! or column (lifted from `litchi-numbers` for Pages and Keynote).
 //!
-//! An axis edit moves every cell after the edited index. [`publish`]
+//! An axis edit moves every cell along the affected interval. [`publish`]
 //! rewrites, in one staged working set over the exact source:
 //!
 //! - the stored rows of every storage tile (a row edit renumbers the rows
@@ -29,6 +29,7 @@
 //! typed [`Unsupported`] reason so a failed edit never publishes.
 
 mod layout;
+mod reorder;
 mod shift;
 
 pub use layout::{
@@ -97,6 +98,10 @@ pub enum Unsupported {
     /// A chart or another non-table owner reads the table, or a formula
     /// reads it through legacy UUID ranges or UUID references.
     ReferencedByOtherOwners,
+    /// A reorder targeted a locked drawable.
+    Locked,
+    /// A range would split into disjoint cells.
+    SplitRange,
     /// The table has merged cells.
     Merges,
     /// The table has filtered rows or an active filter.
@@ -134,7 +139,11 @@ impl fmt::Display for Unsupported {
         formatter.write_str(match self {
             Self::Formulas => "calculation dependencies the coordinate shift does not rewrite",
             Self::ReferencedByOtherOwners => "charts or other owners elsewhere that read the table",
-            Self::Merges => "merged cells",
+            Self::Locked => "locked tables. Unlock the table first",
+            Self::SplitRange => {
+                "a formula range that would split. Choose a position that keeps it contiguous"
+            },
+            Self::Merges => "merged cells. Unmerge the affected range first",
             Self::Filters => "filters",
             Self::Categories => "categories",
             Self::Pivot => "pivot tables",
@@ -320,7 +329,7 @@ impl Step {
     pub const fn removed(self) -> Option<u32> {
         match self.edit {
             AxisEdit::Remove(index) => Some(index),
-            AxisEdit::Insert(_) => None,
+            AxisEdit::Insert(_) | AxisEdit::Reorder(_) => None,
         }
     }
 }
@@ -520,6 +529,12 @@ fn check_features<P: TableLeaf>(
     info: &[u8],
     step: Step,
 ) -> Result<(), Error> {
+    if matches!(step.edit, AxisEdit::Reorder(_))
+        && let Some(drawable) = single_bytes(info, 1)?
+        && single_varint(drawable, 5)?.unwrap_or(0) != 0
+    {
+        return Err(refuse(Unsupported::Locked));
+    }
     if single_varint(model, 40)?.unwrap_or(0) != 0 {
         return Err(refuse(Unsupported::Filters));
     }
@@ -583,7 +598,8 @@ fn check_features<P: TableLeaf>(
             return Err(refuse(Unsupported::Merges));
         }
     }
-    if let Some(owner) = single_bytes(model, 47)?
+    if !matches!(step.edit, AxisEdit::Reorder(_))
+        && let Some(owner) = single_bytes(model, 47)?
         && let Some(formulas) = single_bytes(owner, 2)?
         && !repeated_bytes(formulas, 3)?.is_empty()
     {
@@ -894,19 +910,35 @@ fn patch_cell<P: TableLeaf>(
     let bytes = litchi_numbers_wire::table_write::tile_cell(&current, local, patch.column, &limits)
         .map_err(layout)?
         .ok_or(Error::InvalidSource)?;
-    let mut cell = litchi_numbers_wire::BncCell::parse(&bytes, &limits)
-        .map_err(|_error| Error::InvalidSource)?;
     let mut released = None;
-    if let Some(key) = patch.formula_key {
-        cell.set_formula_identifier(key)
+    let cell_bytes = if patch.clear_cache {
+        use litchi_numbers_wire::{BncCellView, StoredValue};
+        let view = BncCellView::parse(&bytes, &limits).map_err(layout)?;
+        let StoredValue::Formula(key) = view.stored_value() else {
+            return Err(Error::InvalidSource);
+        };
+        released = view.formula_text_key();
+        let rewritten = view
+            .rewrite_formula_without_cache(key, &limits)
+            .map_err(layout)?;
+        if rewritten == bytes {
+            return Ok(None);
+        }
+        rewritten
+    } else {
+        let mut cell = litchi_numbers_wire::BncCell::parse(&bytes, &limits)
             .map_err(|_error| Error::InvalidSource)?;
-    }
-    if patch.error {
-        released = cell
-            .set_formula_cached_error()
-            .map_err(|_error| refuse(Unsupported::StorageLayout))?;
-    }
-    let cell_bytes = cell.encode(&limits).map_err(|_| Error::InvalidSource)?;
+        if let Some(key) = patch.formula_key {
+            cell.set_formula_identifier(key)
+                .map_err(|_error| Error::InvalidSource)?;
+        }
+        if patch.error {
+            released = cell
+                .set_formula_cached_error()
+                .map_err(|_error| refuse(Unsupported::StorageLayout))?;
+        }
+        cell.encode(&limits).map_err(|_| Error::InvalidSource)?
+    };
     let written = litchi_numbers_wire::table_write::tile_set_cell(
         &current,
         local,
@@ -949,9 +981,10 @@ fn plan<P: TableLeaf>(
     };
 
     // The calculation graph: the formula-coordinate shift.
-    let (insert, position) = match step.edit {
-        AxisEdit::Insert(index) => (true, index),
-        AxisEdit::Remove(index) => (false, index),
+    let (insert, position, order) = match step.edit {
+        AxisEdit::Insert(index) => (true, index, None),
+        AxisEdit::Remove(index) => (false, index, None),
+        AxisEdit::Reorder(order) => (false, order.from, Some(order)),
     };
     let calculation = shift::plan(
         source,
@@ -965,6 +998,7 @@ fn plan<P: TableLeaf>(
         shift::Shift {
             row_axis: step.row_axis,
             position,
+            order,
             insert,
             expand_footer: step.expand_footer,
             pending_clear: cells_pending,
@@ -1195,8 +1229,12 @@ fn plan<P: TableLeaf>(
     }
 
     // The model's counts.
-    let mut new_model = structure::put_varint(model, 6, u64::from(step.after.rows))?;
-    new_model = structure::put_varint(&new_model, 7, u64::from(step.after.columns))?;
+    let mut new_model = if let Some(order) = order {
+        reorder::merges(model, step.row_axis, order)?
+    } else {
+        let data = structure::put_varint(model, 6, u64::from(step.after.rows))?;
+        structure::put_varint(&data, 7, u64::from(step.after.columns))?
+    };
     for (number, old, new) in [
         (9, before.header_rows, step.after.header_rows),
         (10, before.header_columns, step.after.header_columns),
@@ -1211,7 +1249,9 @@ fn plan<P: TableLeaf>(
             structure::put_varint(&new_model, number, u64::from(new))?
         };
     }
-    push(target.model, model_index, new_model, Vec::new())?;
+    if new_model != model {
+        push(target.model, model_index, new_model, Vec::new())?;
+    }
 
     // The drawable's layout cache stays as it is: the application rebuilds a
     // cache that no longer describes the table, and the host editor, whose
@@ -1220,18 +1260,22 @@ fn plan<P: TableLeaf>(
     // The calculation engine: the shifted payloads, and the table formula
     // owner's extents.
     if let Some((object, index, payload)) = calculation.own {
-        let rewritten = calc::rewrite_extents(
-            &payload,
-            before.extents(),
-            step.after.extents(),
-            step.row_axis,
-            insert,
-        )
-        .map_err(|fault| match Fault::from(fault) {
-            Fault::Unsupported => refuse(Unsupported::Formulas),
-            other => other.into(),
-        })?
-        .unwrap_or(payload);
+        let rewritten = if order.is_some() {
+            payload
+        } else {
+            calc::rewrite_extents(
+                &payload,
+                before.extents(),
+                step.after.extents(),
+                step.row_axis,
+                insert,
+            )
+            .map_err(|fault| match Fault::from(fault) {
+                Fault::Unsupported => refuse(Unsupported::Formulas),
+                other => other.into(),
+            })?
+            .unwrap_or(payload)
+        };
         let (_, original) = message(working, object, &[4_008])?;
         if rewritten != original {
             push(object, index, rewritten, calculation.removed.clone())?;

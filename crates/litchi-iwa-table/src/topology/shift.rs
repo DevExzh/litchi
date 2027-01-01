@@ -112,7 +112,9 @@ pub(crate) struct Shift {
     pub(crate) row_axis: bool,
     /// The physical index inserted before, or removed.
     pub(crate) position: u32,
-    /// An insertion (else a removal).
+    /// A permutation keeps the geometry unchanged.
+    pub(crate) order: Option<super::storage::Reorder>,
+    /// An insertion (else a removal when there is no permutation).
     pub(crate) insert: bool,
     /// A body-row insertion: a footer range ending on the row before it
     /// grows.
@@ -132,6 +134,9 @@ impl Shift {
     /// The new coordinate of `value`; a removed coordinate is a typed
     /// refusal.
     fn coordinate(self, value: u32) -> Out<u32> {
+        if let Some(order) = self.order {
+            return Ok(order.apply(value));
+        }
         if value < self.position {
             return Ok(value);
         }
@@ -152,19 +157,33 @@ impl Shift {
     /// that a pending clear empties.
     const fn cleared(self, row: u32, column: u32) -> bool {
         (self.pending_clear || self.drop_hosts)
+            && self.order.is_none()
             && !self.insert
             && self.axis(row, column) == self.position
     }
 
     /// Whether `value` is the removed coordinate.
     const fn removed(self, value: u32) -> bool {
-        !self.insert && value == self.position
+        self.order.is_none() && !self.insert && value == self.position
+    }
+
+    fn range(self, first: u32, second: u32) -> Out<(u32, u32)> {
+        let (lo, hi) = self
+            .interval(first.min(second), first.max(second))?
+            .ok_or(Fault::Invalid)?;
+        Ok(if first <= second { (lo, hi) } else { (hi, lo) })
     }
 
     /// The interval `[low, high]` after the edit: a removed endpoint moves
     /// inward, as native Numbers shrinks a range that loses a row or column;
     /// `None` when the whole interval is removed.
     fn interval(self, low: u32, high: u32) -> Out<Option<(u32, u32)>> {
+        if let Some(order) = self.order {
+            return order
+                .interval(low, high)
+                .map(Some)
+                .ok_or(Failure::Refused(Unsupported::SplitRange));
+        }
         if self.insert || !(low..=high).contains(&self.position) {
             return Ok(Some((self.coordinate(low)?, self.coordinate(high)?)));
         }
@@ -885,7 +904,9 @@ fn rewrite_tract(
             let first = resolve_relative(anchor, relative.begin)?;
             let second = u32_of(u64::try_from(absolute.begin).map_err(|_error| Fault::Invalid)?)?;
             let (low, high) = (first.min(second), first.max(second));
-            if (low..=high).contains(&shift.position) {
+            if shift.order.is_some() {
+                Some(shift.range(first, second)?)
+            } else if (low..=high).contains(&shift.position) {
                 if shift.interval(low, high)?.is_none() {
                     return Ok(Tract::Removed);
                 }
@@ -1182,7 +1203,11 @@ fn range_removals(
             continue;
         };
         let (low, high) = (first.min(second), first.max(second));
-        if (low..=high).contains(&shift.position) {
+        if shift.order.is_some() {
+            let (start, end) = shift.range(first, second)?;
+            shrunk.insert(index, start);
+            shrunk.insert(index + 1, end);
+        } else if (low..=high).contains(&shift.position) {
             if overrides.contains_key(&index) || overrides.contains_key(&(index + 1)) {
                 index += 3;
                 continue;
@@ -1772,7 +1797,9 @@ fn rewrite_coord_set(set: &[u8], shift: Shift) -> Out<Vec<u8>> {
                         };
                         let low = row(begin)?;
                         let high = end.map(row).transpose()?.unwrap_or(low);
-                        let shifted = if dropping
+                        let shifted = if shift.order.is_some() {
+                            shift.range(low, high)?
+                        } else if dropping
                             && (low.min(high)..=low.max(high)).contains(&shift.position)
                         {
                             if low == high {
@@ -1871,6 +1898,8 @@ pub(crate) struct CellPatch {
     pub(crate) row: u32,
     /// The cell's column before the edit.
     pub(crate) column: u32,
+    /// A changed calculation order invalidates the saved result.
+    pub(crate) clear_cache: bool,
     /// The formula reads `#REF!`: its cached result becomes an error.
     pub(crate) error: bool,
     /// The cell moves to this formula-list entry (a shared formula split).
@@ -1918,12 +1947,13 @@ fn rewrite_formulas(
         if !adjustment.is_empty() {
             adjustments.insert((host.row, host.column), adjustment);
         }
-        if removed {
+        if removed || host.shift.order.is_some() {
             output.cell(CellPatch {
                 info,
                 row: host.row,
                 column: host.column,
-                error: true,
+                clear_cache: !removed,
+                error: removed,
                 formula_key: None,
             })?;
         }
@@ -2028,6 +2058,7 @@ fn rewrite_formulas(
                         info,
                         row: *row,
                         column: *column,
+                        clear_cache: false,
                         error: false,
                         formula_key: Some(u32_of(new_key)?),
                     })?;
@@ -2261,10 +2292,12 @@ pub(crate) fn plan(
             row,
             column,
             shift,
-            footer: (table.footer_rows > 0 && row >= boundary).then_some(Footer {
-                boundary,
-                expand_on_insert: shift.expand_footer,
-            }),
+            footer: (shift.order.is_none() && table.footer_rows > 0 && row >= boundary).then_some(
+                Footer {
+                    boundary,
+                    expand_on_insert: shift.expand_footer,
+                },
+            ),
             incoming: None,
         });
     }
@@ -2428,6 +2461,9 @@ pub(crate) fn plan(
 /// `mutate_incoming_target_range_coordinate` without retained hosts.
 fn incoming_range(range: [u32; 4], shift: Shift) -> Out<[u32; 4]> {
     let [left, top, right, bottom] = range;
+    if shift.order.is_some() {
+        return mutate_range(range, shift, None)?.ok_or(Fault::Invalid.into());
+    }
     let output = if shift.row_axis {
         [
             left,
