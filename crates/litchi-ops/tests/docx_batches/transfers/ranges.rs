@@ -100,3 +100,40 @@ fn unsafe_range_moves_name_the_obstacle_and_discard_the_override() {
     failed(&commit.value()[0], 0, Code::UnsupportedCapability);
     assert_eq!(file.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
 }
+
+#[test]
+fn tables_exchange_complete_comments_and_note_references_with_body_blocks() {
+    use super::{content, parts};
+    let real =
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-text-structure.docx");
+    for (file, p, n) in [
+        (super::open(false).batch(items(r#"[
+            {"command":"add","parent":"/body/p[1]","type":"comment","props":{"author":"Sam","text":"Check"}},
+            {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"Note"}}
+        ]"#),BatchMode::Atomic).unwrap().into_file(),1,2),
+        (litchi_ops::open_bytes(real.as_slice()).unwrap(),5,12),
+    ] {
+        let title = content(&file, &format!("/body/p[{p}]"));
+        let source = check(&file, &format!(r#"[
+            {{"command":"add","parent":"/body","type":"table","props":{{"rows":1,"cols":1,"data":"first"}}}},
+            {{"command":"add","parent":"/body","type":"p","props":{{"text":"separator"}}}},
+            {{"command":"add","parent":"/body","type":"table","props":{{"rows":1,"cols":1,"data":"second"}}}},
+            {{"command":"move","path":"/body/p[{n}]","to":"/body/tbl[1]/tr[1]/tc[1]"}},
+            {{"command":"move","path":"/body/p[{p}]","to":"/body/tbl[2]/tr[1]/tc[1]"}}
+        ]"#));
+        let swapped = check(&source, r#"[{"command":"swap","path":"/body/tbl[1]","path2":"/body/tbl[2]"}]"#);
+        assert_eq!(content(&swapped, "/body/tbl[1]/tr[1]/tc[1]/p[2]"), title);
+        let xml = main_document_xml(&swapped);
+        let (first, second) = xml.split_once("separator").unwrap();
+        assert!(first.contains("commentRangeStart") && first.contains("commentReference"));
+        assert!(second.contains("footnoteReference"));
+        let before = parts(&source);
+        for (name, bytes) in parts(&swapped) {
+            if name != "word/document.xml" {
+                assert_eq!(bytes, before[&name], "{name}");
+            }
+        }
+        let cmd = r#"[{"command":"swap","path":"/body/tbl[1]","path2":"/body/tbl[1]/tr[1]/tc[1]/p[2]"}]"#;
+        assert!(source.apply(&items(cmd)[0]).unwrap_err().message().contains("outside"));
+    }
+}

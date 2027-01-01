@@ -15,6 +15,50 @@ fn block(node: &Node<'_>) -> bool {
 }
 
 impl Docx {
+    /// A table may replace a paragraph in a different cell. Resolve both
+    /// original slots together so the first replacement cannot shift the second.
+    pub(in crate::format::docx::structure) fn swap_table(
+        &self,
+        editor: DocxEditor,
+        table: &Node<'_>,
+        other: &Node<'_>,
+        budget: usize,
+    ) -> Result<Commit> {
+        let a = super::structural_path(table)?;
+        let b = super::structural_path(other)?;
+        self.change_main(editor, budget, 1, |xml, _, source, _| {
+            let (left, _, i) = source.cut_slot(&a, false)?;
+            if a == b {
+                return Ok(xml.clone());
+            }
+            let (right, mut edges, j) = source.cut_slot(&b, true)?;
+            if left.start < right.end && right.start < left.end {
+                return Err(refusal(
+                    "choose a paragraph or table outside the selected table",
+                ));
+            }
+            if !super::compatible_scopes(
+                &super::scope_at(source, left.start)?,
+                &super::scope_at(source, right.start)?,
+                &xml[left.clone()],
+                &xml[right.clone()],
+            ) {
+                return Err(refusal("choose blocks with the same namespace bindings"));
+            }
+            let mut incoming = xml[left.clone()].to_vec();
+            if other.kind == Kind::Paragraph {
+                // The departing table ceases to be a neighbour.
+                if a.split_last().map(|p| p.0) == b.split_last().map(|p| p.0) && i.abs_diff(j) == 1
+                {
+                    edges[usize::from(i > j)] = false;
+                }
+                super::stories::separate(&mut incoming, edges, source.word_namespace());
+            }
+            let outgoing = xml[right.clone()].to_vec();
+            splice(xml, vec![(left, outgoing), (right, incoming)], budget)
+        })
+    }
+
     pub(in crate::format::docx::structure) fn swap_stories<'f>(
         &self,
         editor: &DocxEditor,
