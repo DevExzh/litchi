@@ -133,9 +133,18 @@ enum Role {
     Relationship,
 }
 
+pub(super) enum Action<'a> {
+    Copy,
+    Move,
+    NoteText,
+    // Word can give a hyperlink two local IDs in the two box renderings.
+    Compare(&'a litchi_opc::Relationships, HashMap<String, String>),
+}
+
 pub(super) struct Copy<'a> {
     donor: &'a Owner,
     receiver: &'a Owner,
+    pub(super) action: Action<'a>,
     pub(super) ids: Option<Reserved>,
     pub(super) control: Option<i32>,
     pub(super) graph: Option<litchi_docx::opc::Edit>,
@@ -147,6 +156,7 @@ impl<'a> Copy<'a> {
         Self {
             donor,
             receiver,
+            action: Action::Copy,
             ids: None,
             control: None,
             graph: None,
@@ -154,7 +164,7 @@ impl<'a> Copy<'a> {
         }
     }
     #[inline(never)]
-    fn reserve(&mut self, doc: &Docx, xml: &[u8]) -> Result<&mut Reserved> {
+    pub(super) fn reserve(&mut self, doc: &Docx, xml: &[u8]) -> Result<&mut Reserved> {
         if self.ids.is_none() {
             let mut ids = Reserved::default();
             if let Some(known) = doc.parts().copy_ids.get() {
@@ -178,8 +188,44 @@ impl<'a> Copy<'a> {
             .ok_or_else(|| refusal("missing identifier inventory"))
     }
 
+    /// Read the exact block once with the bindings at its original position.
+    /// Copies within the main story check those bindings at the paste slot.
     #[inline(never)]
-    pub(super) fn duplicate(
+    pub(super) fn fragment(
+        &mut self,
+        doc: &Docx,
+        main: &[u8],
+        source: &litchi_docx::document::Snapshot,
+        path: &super::ElementPath,
+        kind: Kind,
+    ) -> Result<(Vec<u8>, Option<InScopeNamespaces>)> {
+        let span = source.copy_range(path)?;
+        let scope = super::scope_at(source, span.start)?;
+        let mut selected = std::borrow::Cow::Borrowed(&source.xml_bytes()[span]);
+        if matches!(self.action, Action::Move)
+            && let Some(mark) = self.donor.note_label(source, path)?
+        {
+            selected.to_mut().drain(mark);
+            self.action = Action::NoteText;
+        }
+        let raw = self.duplicate(doc, main, &selected, &scope, source.word_namespace(), kind)?;
+        if matches!((self.donor, self.receiver), (Owner::Main, Owner::Main))
+            || matches!(self.action, Action::Compare(..))
+        {
+            return Ok((raw, Some(scope)));
+        }
+        let fragment = match scope
+            .make_self_contained(&raw, &Default::default())
+            .map_err(litchi_docx::Error::from)?
+        {
+            std::borrow::Cow::Borrowed(_) => raw,
+            std::borrow::Cow::Owned(bytes) => bytes,
+        };
+        Ok((fragment, None))
+    }
+
+    #[inline(never)]
+    fn duplicate(
         &mut self,
         doc: &Docx,
         xml: &[u8],
@@ -188,6 +234,7 @@ impl<'a> Copy<'a> {
         word: &str,
         kind: Kind,
     ) -> Result<Vec<u8>> {
+        let moving = !matches!(self.action, Action::Copy);
         let mut reader = NsReader::from_reader(source);
         for (prefix, uri) in scope.iter() {
             let p = if prefix.is_empty() {
@@ -198,7 +245,7 @@ impl<'a> Copy<'a> {
             reader
                 .resolver_mut()
                 .add(p, Namespace(uri))
-                .map_err(|_| refusal("invalid namespace on the copied element"))?;
+                .map_err(|_| refusal("invalid namespace on the selected element"))?;
         }
         let mut copy = Vec::with_capacity(source.len());
         let mut from = 0;
@@ -255,7 +302,7 @@ impl<'a> Copy<'a> {
                 )
             {
                 return Err(refusal(
-                    "change the floating drawing to an inline picture before copying it into a text box or note",
+                    "change the floating drawing to an inline picture before placing it in a text box or note",
                 ));
             }
             if is_word {
@@ -267,17 +314,21 @@ impl<'a> Copy<'a> {
                         if !matches!(self.receiver, Owner::Main) =>
                     {
                         return Err(refusal(
-                            "copy footnote and endnote references into the main document",
+                            "keep footnote and endnote references in the main document",
                         ));
                     },
                     b"commentReference" | b"commentRangeStart" | b"commentRangeEnd"
                         if !matches!(self.receiver, Owner::Main) =>
                     {
-                        return Err(refusal("copy the comment into the main document"));
+                        return Err(refusal(if moving {
+                            "Word drops comments outside the main story. Keep the comment in the body or a body table"
+                        } else {
+                            "copy the comment into the main document"
+                        }));
                     },
                     // Word leaves bookmark names and both ends of every range
                     // on the original, even if the copy includes just one end.
-                    b"bookmarkStart" | b"bookmarkEnd" => {
+                    b"bookmarkStart" | b"bookmarkEnd" if !moving => {
                         if opening {
                             reader
                                 .read_to_end(tag.name())
@@ -286,6 +337,16 @@ impl<'a> Copy<'a> {
                         copy.extend_from_slice(&source[from..start]);
                         from = reader.buffer_position() as usize;
                         continue;
+                    },
+                    b"footnoteRef" | b"endnoteRef" if moving => {
+                        return Err(refusal(
+                            "keep the note number in a separate run at the start of the note",
+                        ));
+                    },
+                    b"moveFrom" | b"moveTo" | b"moveFromRangeStart" | b"moveToRangeStart"
+                        if moving =>
+                    {
+                        return Err(refusal("accept or reject the tracked move in Word first"));
                     },
                     b"sectPr" | b"fldChar" | b"dataBinding" => {
                         return Err(refusal(
@@ -323,7 +384,7 @@ impl<'a> Copy<'a> {
                     (REL | STRICT_REL, b"id") => Role::Relationship,
                     (REL | STRICT_REL, _) => {
                         return Err(refusal(
-                            "copy this content in Word to preserve its related parts",
+                            "transfer this content in Word to preserve its related parts",
                         ));
                     },
                     (b"", b"id") if uri == WPS && matches!(name, b"txbx" | b"linkedTxbx") => {
@@ -367,12 +428,37 @@ impl<'a> Copy<'a> {
                     },
                     _ => continue,
                 };
+                // A cut keeps every identity. Only a relationship leaving
+                // its owning part needs a new local identifier.
+                if moving {
+                    match role {
+                        Role::Relationship
+                            if self.donor.part() != self.receiver.part()
+                                || is_word
+                                    && name == b"hyperlink"
+                                    && matches!(self.action, Action::Compare(..)) => {},
+                        // A numbered paragraph remains in the note.
+                        Role::Paragraph | Role::Text if matches!(self.action, Action::NoteText) => {
+                        },
+                        _ => continue,
+                    }
+                }
                 let value = transfer::value(&attr, &reader)?;
                 let pair = (alternate != 0
                     && !matches!(role, Role::Note | Role::Shape | Role::Chain | Role::Style))
                 .then(|| format!("{} {value}", role as u8));
-                let text = if let Some(previous) = pair.as_ref().and_then(|p| recalled(&paired, p))
-                {
+                let text = if let Action::Compare(rels, names) = &mut self.action {
+                    let rel = rels
+                        .get(&value)
+                        .filter(|rel| rel.is_external() && rel.reltype().ends_with("/hyperlink"))
+                        .ok_or_else(|| refusal("repair the text box hyperlink in Word first"))?;
+                    // XML values cannot contain a nul separator.
+                    let key = format!("{}\0{}", rel.reltype(), rel.target_ref());
+                    names
+                        .entry(key)
+                        .or_insert_with(|| rel.r_id().to_owned())
+                        .clone()
+                } else if let Some(previous) = pair.as_ref().and_then(|p| recalled(&paired, p)) {
                     previous
                 } else {
                     let text = match role {
@@ -427,7 +513,7 @@ impl<'a> Copy<'a> {
                 let start = (attr.value.as_ptr() as usize)
                     .checked_sub(source.as_ptr() as usize)
                     .filter(|p| (from..source.len()).contains(p))
-                    .ok_or_else(|| refusal("cannot locate the copied identifier"))?;
+                    .ok_or_else(|| refusal("cannot locate the selected identifier"))?;
                 copy.extend_from_slice(&source[from..start]);
                 copy.extend_from_slice(text.as_bytes());
                 from = start + attr.value.len();
