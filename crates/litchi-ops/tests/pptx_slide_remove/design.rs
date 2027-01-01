@@ -119,3 +119,29 @@ fn an_extension_using_the_same_relationship_keeps_the_layout() {
     assert!(error.to_string().contains("Another reference"), "{error}");
     assert!(file.to_bytes().unwrap() == input);
 }
+
+#[test]
+fn selecting_a_master_and_its_layout_preserves_other_master_ordinals() {
+    let file = litchi_ops::open_bytes(MANY.to_vec()).unwrap();
+    let query = super::scoped_slide_query(
+        "slideMaster[2], slideMaster[2] > slideLayout[1], slideMaster[3]",
+    );
+    let change = file.edit(|edit| edit.remove(query)).unwrap();
+    let bytes = change.file().to_bytes().unwrap();
+    let result = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    litchi_pptx::master_layout::validate_master_layout_graph(&result).unwrap();
+    for i in 1..=4 {
+        let name = PackURI::new(format!("/ppt/slideMasters/slideMaster{i}.xml")).unwrap();
+        assert_eq!(result.get_part(&name).is_ok(), matches!(i, 1 | 4));
+    }
+    assert!(
+        change
+            .patch()
+            .inverse()
+            .apply(change.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == MANY
+    );
+}
