@@ -1813,7 +1813,7 @@ pub(crate) fn remove_sheet(
     for (place, xml) in charts {
         grid.check_chart(xml, place)?;
     }
-    let mut edits = grid.plan(Change::Drop)?;
+    let mut edits = grid.sheet_plan(Change::Drop, None)?;
     edits.push((spans[table].start..spans[table].end, Vec::new()));
     let bytes = grid.publish(source, Change::Drop, edits, max_output)?;
     grid.drop_charts(bytes)
@@ -1858,6 +1858,7 @@ pub(crate) fn move_sheet(
         return Ok(source.to_vec());
     }
 
+    let mut positions = Vec::new();
     if package.package().has_file("settings.xml")? || Grid::has_references(&xml, &spans) {
         audit_structure_package(&package, Structure::Sheet)?;
         let grid = Grid {
@@ -1867,7 +1868,7 @@ pub(crate) fn move_sheet(
             table: selected,
             sheet,
         };
-        grid.plan(Change::Reorder)?;
+        positions = grid.sheet_plan(Change::Reorder, Some(final_position))?;
         if package.package().has_file("settings.xml")? {
             grid.views(Change::Reorder)?;
         }
@@ -1886,7 +1887,7 @@ pub(crate) fn move_sheet(
     let moved = order.remove(from);
     order.insert(final_position, moved);
     let part = XmlSourcePart::load(package.package(), CONTENT_PATH)?;
-    let mut publication = XmlSplicePublication::new(part.clone());
+    let mut publication = sheet_features::publication(&part, positions)?;
     for (slot, origin) in order.into_iter().enumerate() {
         if slot == origin {
             continue;
@@ -1975,7 +1976,7 @@ pub(crate) fn copy_sheet(
         || copy_at.is_none() && spans.iter().any(|s| is_element(s, STYLE, "map"));
     let name_range = if mapped {
         audit_structure_package(&package, Structure::Sheet)?;
-        edits = grid.plan(change)?;
+        edits = grid.sheet_plan(change, copy_at)?;
         if copy_at.is_none() {
             return grid.publish(source, change, edits, max_output);
         }
@@ -3342,7 +3343,7 @@ fn sheet_copy_attribute_supported(
         ),
         (
             Table,
-            b"table-cell",
+            b"table-cell covered-table-cell",
             Office,
             b"value-type value boolean-value date-value time-value string-value currency",
         ),
