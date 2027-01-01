@@ -68,7 +68,8 @@ impl Band {
         // Index the bounds already emitted in CondFmt. Offset zero
         // marks a deleted format whose extension must also disappear.
         let mut extensions = std::collections::HashMap::new();
-        for (_, r) in top_level(&raw_records(sheet)?) {
+        let records = raw_records(sheet)?;
+        for (index, r) in top_level(&records) {
             let p = &sheet[r.start + 4..r.end];
             let k = r.kind;
             // Use the Formula header after invalidation. Its optional
@@ -83,6 +84,12 @@ impl Band {
                 output.extend(record(FORMULA, &bytes)?);
                 start = range.end;
                 members = rest;
+                continue;
+            }
+            if let Some(shift) = self.line
+                && k == crate::view::WINDOW2_RECORD_TYPE
+            {
+                panes::patch(shift, sheet, &records[index..], &mut output, &mut start)?;
                 continue;
             }
             if let Some(shift) = self.line

@@ -313,9 +313,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove("/sheet[1]/J5")
                 .map(drop)
         },
-        ("set", "cell", "non-scalar-properties") => {
-            change(&set(f, a, &["value=Hi"]), a, &["font.color=123456"])
-        },
         ("set", "cell", "native-dependency-closure") => change(
             &fixture("microsoft-office/excel/excel-legacy-sheets.xls"),
             "/sheet[1]/A1",

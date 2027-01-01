@@ -25,13 +25,11 @@ fn member(file: &File, part: &str) -> String {
 #[test]
 fn alternate_content_keeps_model_chart_and_fallback() {
     let deck = office("modern-media");
-    for (from, kind) in [(6, "model3d"), (8, "chartEx")] {
-        let copy = deck
-            .add(
-                "/slide[1]",
-                NewNode::copy_from(&format!("/slide[{from}]/picture[1]")),
-            )
-            .unwrap();
+    for (from, kind) in [
+        ("/slide[6]/picture[1]", "model3d"),
+        ("/slide[8]/chart[1]", "chartEx"),
+    ] {
+        let copy = deck.add("/slide[1]", NewNode::copy_from(from)).unwrap();
         let xml = member(&copy, "ppt/slides/slide1.xml");
         assert!(
             xml.contains("<mc:Choice") && xml.contains("<mc:Fallback"),
