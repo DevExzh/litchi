@@ -10,9 +10,11 @@
 
 mod cell;
 mod find;
+mod frame;
 mod removal;
 use cell::direct_cell;
 pub(crate) use find::find;
+use frame::{degrees, frame_of, points};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,7 +43,7 @@ use crate::path::{IntoPath, PathArg};
 use crate::props::{PropValue, Props};
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::{LengthSpec, Scalar, ValueType};
+use crate::value::{Scalar, ValueType};
 use crate::{Placement, Result};
 
 /// The leaf failure of a Keynote transaction.
@@ -508,59 +510,6 @@ fn run_style(style: &mut Style, key: &str, value: &PropValue<'_>) -> Result<()> 
     Ok(())
 }
 
-/// The value of a length key in points; `null` is refused.
-fn points(value: &PropValue<'_>, key: &'static str, extent: bool) -> Result<f32> {
-    let ty = ValueType::Length(if extent {
-        LengthSpec::EXTENT
-    } else {
-        LengthSpec::POSITION
-    });
-    let points = value
-        .with_coerced(ty, |scalar| {
-            Ok(scalar.and_then(|scalar| match scalar {
-                Scalar::Length(length) => Some(length.points()),
-                _ => None,
-            }))
-        })
-        .map_err(|error| error.with_property_wire(key))?
-        .ok_or_else(|| {
-            refusal(Code::InvalidValue, "a frame property cannot be cleared")
-                .with_property_wire(key.to_owned())
-        })?;
-    let points = points as f32;
-    if !points.is_finite() || (extent && points <= 0.0) {
-        return Err(refusal(
-            Code::InvalidValue,
-            "a frame needs finite coordinates and a positive size",
-        )
-        .with_property_wire(key.to_owned()));
-    }
-    Ok(points)
-}
-
-/// The value of `rotation` in degrees; `null` is refused.
-fn degrees(value: &PropValue<'_>) -> Result<f32> {
-    let degrees = value
-        .with_coerced(ValueType::Number, |scalar| {
-            Ok(scalar.and_then(|scalar| match scalar {
-                Scalar::Number(value) => Some(value),
-                Scalar::Int(value) => Some(value as f64),
-                _ => None,
-            }))
-        })
-        .map_err(|error| error.with_property_wire("rotation"))?
-        .ok_or_else(|| {
-            refusal(Code::InvalidValue, "a frame property cannot be cleared")
-                .with_property_wire("rotation".to_owned())
-        })?;
-    let degrees = degrees as f32;
-    if !degrees.is_finite() {
-        return Err(refusal(Code::InvalidValue, "the rotation must be finite")
-            .with_property_wire("rotation".to_owned()));
-    }
-    Ok(degrees)
-}
-
 /// Keep the separator of each original gap when changing paragraph content.
 /// A structural edit supplies the adjusted sequence of separators.
 fn join_paragraphs<'a>(lines: &[&str], mut gaps: impl Iterator<Item = &'a str>) -> String {
@@ -600,27 +549,6 @@ fn chart_font_size(
         )
         .with_property_wire("font.size".to_owned())
     })
-}
-
-/// The frame of an item: its `x`, `y`, `width`, `height` and `rotation`.
-fn frame_of(node: &Node<'_>) -> Option<Geometry> {
-    let item = node.item();
-    let length = |key| match item.value(key) {
-        Some(crate::node::Value::Length(length)) => Some(length.points() as f32),
-        _ => None,
-    };
-    let mut geometry = Geometry::new(
-        length("x")?,
-        length("y")?,
-        length("width")?,
-        length("height")?,
-    );
-    if let Some(crate::node::Value::Number(rotation)) = item.value("rotation") {
-        {
-            geometry = geometry.with_rotation(*rotation as f32);
-        }
-    }
-    Some(geometry)
 }
 
 impl Pending {
