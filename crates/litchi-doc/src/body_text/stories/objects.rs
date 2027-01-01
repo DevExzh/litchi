@@ -48,10 +48,16 @@ impl Edit {
         // splice_checked permits the object's own picture. No other mark,
         // paragraph boundary or drawing can be consumed along with it.
         let units = editor.main_units(start, end + 1).map_err(Error::Invalid)?;
+        let mut candidate = editor.clone();
+        if preview.is_some() {
+            candidate
+                .move_separator_points(start, origin + separator)
+                .map_err(Error::Invalid)?;
+        }
         if units.first() != Some(&0x13)
             || units.last() != Some(&0x15)
             || units[(separator - cp) as usize] != 0x14
-            || editor.has_interior_anchor(start, end + 1)
+            || candidate.has_interior_anchor(start, end + 1)
             || (start..=end).zip(units).any(|(at, u)| match u {
                 1 => Some(at) != preview,
                 2 | 5 | 7 | 8 | 13 => true,
@@ -68,7 +74,6 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::TrackedText));
         }
-        let mut candidate = editor.clone();
         if let Some(cp) = preview {
             let offset = editor.picture_location_at_cp(cp).map_err(Error::Invalid)?;
             candidate

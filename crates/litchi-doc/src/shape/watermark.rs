@@ -18,6 +18,8 @@ pub struct Watermark {
     pub opacity: Option<i32>,
     /// WordArt font size in 16.16 points.
     pub size: Option<i32>,
+    /// Whether the picture is drawn with changed brightness or contrast.
+    pub washout: bool,
 }
 
 impl Watermark {
@@ -80,6 +82,8 @@ impl Watermark {
                 .rem_euclid(360 << 16),
             opacity: props.get_int(Id::FillOpacity),
             size: props.get_int(Id::GeoTextDefaultPointSize),
+            washout: picture
+                && (props.has(Id::PictureBrightness) || props.has(Id::PictureContrast)),
         })
     }
 }

@@ -31,9 +31,9 @@ impl Chart {
         chart: &litchi_xls::builder::Chart,
         details: &ChartDetails,
         title: Option<&str>,
+        series: usize,
     ) -> Self {
         let axes = chart.axes.len();
-        let series = chart.series.len();
         let mut values = Vec::with_capacity(HEAD + axes * AXIS + series * SERIES);
         values.extend([
             title.map(owned),
@@ -180,14 +180,19 @@ pub(super) fn nodes<'f>(parent: &Node<'f>, object: &Object) -> Result<Vec<Node<'
                 .map_err(damaged)?
             {
                 let chart = &source.entry().chart;
-                let mut node = Chart::new(chart, &details, chart.title.as_deref());
                 let data = source.series().map_err(damaged)?;
-                if data.len() != node.series {
+                // Trendlines and error bars are stored as series of their own.
+                let plotted = data.iter().filter(|row| !row.auxiliary).count();
+                let mut node = Chart::new(chart, &details, chart.title.as_deref(), plotted);
+                if data.len() != chart.series.len() {
                     return Err(damaged(
                         "inconsistent series count in the embedded Excel chart",
                     ));
                 }
                 for (s, row) in chart.series.iter().zip(&data) {
+                    if row.auxiliary {
+                        continue;
+                    }
                     node.push_series(
                         xls_chart::name(s, row),
                         xls_chart::points(row, CacheKind::Values),
@@ -203,7 +208,9 @@ pub(super) fn nodes<'f>(parent: &Node<'f>, object: &Object) -> Result<Vec<Node<'
         let book = litchi_ograph::chart::Book::open(bytes, Default::default()).map_err(damaged)?;
         for input in book.charts().map_err(damaged)? {
             let graph = Graph::read(input.map_err(damaged)?).map_err(damaged)?;
-            let mut node = Chart::new(&graph.chart, &graph.details, graph.plot.title.as_deref());
+            let title = graph.plot.title.as_deref();
+            let series = graph.chart.series.len();
+            let mut node = Chart::new(&graph.chart, &graph.details, title, series);
             for s in graph_series::series(&graph.plot) {
                 let [categories, values] = s.points;
                 node.push_series(

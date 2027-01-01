@@ -49,7 +49,8 @@ impl Reader<'_, '_, '_> {
             font: m.font.clone(),
             color: m.color.map(|(r, g, b)| format!("#{r:02X}{g:02X}{b:02X}")),
             rotation: Some(fixed(m.rotation)),
-            opacity: m.opacity.map(|v| fixed(v).to_string()),
+            // Without the property, Word draws the fill opaque.
+            opacity: (!m.washout).then(|| m.opacity.map_or(1., fixed).to_string()),
             size: m.size.map(|v| format!("{}pt", fixed(v))),
             width: Some(format!("{}pt", f64::from(w) / 20.)),
             height: Some(format!("{}pt", f64::from(h) / 20.)),

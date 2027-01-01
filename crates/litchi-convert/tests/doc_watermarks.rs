@@ -44,7 +44,9 @@ fn picture_marks_keep_their_media_without_an_extra_floating_picture() {
     for entry in package.header_footer_entries().unwrap() {
         if entry.role() == litchi_docx::header_footer::Role::Header {
             let xml = package.part_xml(entry.name()).unwrap().unwrap();
-            assert!(!std::str::from_utf8(&xml).unwrap().contains("<wp:anchor"));
+            let text = std::str::from_utf8(&xml).unwrap();
+            assert!(!text.contains("<wp:anchor"));
+            assert!(!text.contains("blacklevel"), "the source is not washed out");
             let mark = WatermarkShape::first(&xml).unwrap().unwrap();
             assert_eq!(mark.width.as_deref(), Some("300pt"));
             assert_eq!(mark.height.as_deref(), Some("150pt"));

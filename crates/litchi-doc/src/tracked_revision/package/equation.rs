@@ -243,7 +243,7 @@ impl RevisionEditor {
 
     /// Word sometimes anchors a point bookmark on the object separator.
     /// Keep the point at the splice, preserving the bookmark's name and flags.
-    fn move_separator_points(&mut self, start: u32, separator: u32) -> Result<()> {
+    pub(crate) fn move_separator_points(&mut self, start: u32, separator: u32) -> Result<()> {
         if !self
             .cp_tables
             .iter()

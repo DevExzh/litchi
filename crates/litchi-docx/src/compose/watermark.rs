@@ -13,7 +13,8 @@ pub(crate) struct HeaderMark {
 impl CompositionResources {
     /// Assign a watermark to an existing header of a zero-based section.
     /// For a picture, supply its index in [`super::Document::images`] and
-    /// both frame dimensions. The writer allocates the header relationship.
+    /// both frame dimensions; it is washed out unless its opacity is `1`.
+    /// The writer allocates the header relationship.
     pub fn set_header_watermark(
         &mut self,
         section: usize,

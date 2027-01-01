@@ -438,6 +438,46 @@ fn remove_story_objects_without_disturbing_the_table_or_header_text_box() {
 }
 
 #[test]
+fn a_header_object_whose_picture_holds_a_point_bookmark_is_removed() {
+    // Word marks the picture of most objects it makes with a hidden bookmark.
+    let plain = open_bytes(include_bytes!("../../../test-data/ole/doc/objects/graph.doc").to_vec())
+        .unwrap();
+    let marked = plain
+        .add(
+            "/body/p[1]",
+            NewNode::new(litchi_ops::ElementKind::Bookmark)
+                .prop(litchi_ops::keys::bookmark::NAME, "_1860262971"),
+        )
+        .unwrap();
+    let bytes = marked.file.to_bytes().unwrap();
+    let mut ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let long = |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+    let table = |index: usize| long(&word, 0x9A + 8 * index) as usize;
+    for entry in ole.list_streams() {
+        let names: Vec<_> = entry.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["1Table"] {
+            // The second header field character is the separator of the object.
+            let picture = long(&word, 0x4C) + long(&word, 0x50) + long(&data, table(17) + 4);
+            for bookmark in [22, 23] {
+                let at = table(bookmark);
+                data[at..at + 4].copy_from_slice(&picture.to_le_bytes());
+                data[at + 4..at + 8].copy_from_slice(&(picture + 200).to_le_bytes());
+            }
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    let source = open_bytes(out.into_inner()).unwrap();
+    let gone = remove(&source, "/header[2]/p[1]/ole[1]");
+    assert!(gone.get("/header[2]/p[1]/ole[1]").is_err());
+    assert_eq!(property(&gone, "/bookmark[1]", "name"), "_1860262971");
+}
+
+#[test]
 fn a_header_box_uses_its_own_story_for_extraction() {
     let source = include_bytes!("../../../test-data/ole/doc/objects/graph.doc");
     // Only this box's workbook differs, so another field cannot satisfy the check.

@@ -32,7 +32,8 @@ impl WatermarkShape {
         } else {
             None
         };
-        place(xml, number, false, self, picture)
+        let washout = self.opacity.as_deref() != Some("1");
+        place(xml, number, false, self, picture, washout)
     }
 }
 
@@ -48,7 +49,7 @@ pub(super) fn insert(
         let scale = (440.0 / x).min(1.0);
         ([x, y].map(|side| format!("{}pt", side * scale)), id)
     });
-    place(xml, number, strict, p, picture)
+    place(xml, number, strict, p, picture, true)
 }
 
 #[inline(never)]
@@ -58,6 +59,7 @@ fn place(
     strict: bool,
     p: &WatermarkShape,
     picture: Option<([String; 2], &str)>,
+    washout: bool,
 ) -> Result<Vec<u8>> {
     let tree = &shape::scan(xml)?;
     let w = stories::word_namespace(strict);
@@ -69,7 +71,14 @@ fn place(
             PICTURE,
             "_x0000_t75",
             shape_types::PICTURE,
-            format!(r#"<v:imagedata r:id="{id}" o:title="" gain="19661f" blacklevel="22938f"/>"#),
+            format!(
+                r#"<v:imagedata r:id="{id}" o:title=""{}/>"#,
+                if washout {
+                    r#" gain="19661f" blacklevel="22938f""#
+                } else {
+                    ""
+                }
+            ),
             String::new(),
             frame,
             0.,
