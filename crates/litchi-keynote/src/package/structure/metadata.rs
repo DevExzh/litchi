@@ -953,7 +953,10 @@ fn utf8(field: WireField, payload: &[u8]) -> Result<String, StructureError> {
         .map_err(|_| StructureError::Registry("locator UTF-8"))
 }
 
-fn decode_uuid(payload: &[u8], limits: WireLimits) -> Result<Uuid, StructureError> {
+pub(in crate::package) fn decode_uuid(
+    payload: &[u8],
+    limits: WireLimits,
+) -> Result<Uuid, StructureError> {
     let mut lower = None;
     let mut upper = None;
     for field in parse_wire_fields(payload, limits)? {

@@ -133,7 +133,12 @@ pub(super) const fn encode_transition_direction(
     // Each nested match is intentionally a compact whitelist for one wire
     // effect; all remaining enum directions are unrepresentable for it.
     match transition_type {
+        TransitionType::None => match direction {
+            TransitionDirection::None => Some(super::NO_EFFECT_DIRECTION),
+            _ => None,
+        },
         TransitionType::Cut => match direction {
+            TransitionDirection::None => Some(0),
             TransitionDirection::ThroughBlack => Some(1),
             _ => None,
         },
@@ -194,8 +199,7 @@ pub(super) const fn encode_transition_direction(
             TransitionDirection::Spokes8 => Some(8),
             _ => None,
         },
-        TransitionType::None
-        | TransitionType::Random
+        TransitionType::Random
         | TransitionType::Dissolve
         | TransitionType::Fade
         | TransitionType::Wedge
