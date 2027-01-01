@@ -7,9 +7,24 @@ use super::{
 use crate::shapes::{GroupTransform, shape_enum::GroupShape};
 use crate::slide_order::{connector, records::Replacement, stacking};
 
+/// Slide master units per unit of the coordinates that hold a table, for x and y.
+/// PowerPoint counts in EMUs inside a group. Row minimum heights and the
+/// alternate drawing always use the size on the slide.
+pub(in crate::slide_order) type Scale = [f64; 2];
+
+pub(in crate::slide_order) fn scale(map: GroupTransform) -> Scale {
+    let [_, _, x, y] = map.project([0., 0., 1., 1.], 0);
+    [x, y]
+}
+
+pub(super) fn scaled(n: i32, scale: f64) -> i32 {
+    (f64::from(n) * scale).round().max(f64::from(n.min(1))) as i32
+}
+
 pub(super) struct Site<'a> {
     pub table: &'a TableShape,
     pub parents: Vec<&'a GroupShape<'static>>,
+    pub scale: Scale,
 }
 
 impl<'a> Site<'a> {
@@ -22,13 +37,18 @@ impl<'a> Site<'a> {
             .as_table()
             .ok_or_else(unsupported)?;
         let mut parents = Vec::new();
+        let mut map = GroupTransform::IDENTITY;
         if let Some((_, outer)) = members.split_last() {
             let mut path = vec![target.shape().get()];
             path.extend_from_slice(outer);
-            GroupTransform::walk(slide.shapes()?, &path, Some(&mut parents))
+            map = GroupTransform::walk(slide.shapes()?, &path, Some(&mut parents))
                 .ok_or_else(unsupported)?;
         }
-        Ok(Self { table, parents })
+        Ok(Self {
+            table,
+            parents,
+            scale: scale(map),
+        })
     }
 
     pub(super) fn select<'b>(&self, mut group: &'b [u8]) -> Result<&'b [u8]> {

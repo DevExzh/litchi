@@ -334,3 +334,52 @@ fn shift_refusals_offer_a_way_to_resolve_the_problem() {
         .unwrap();
     assert!(detail(err).contains("hidden"));
 }
+
+#[test]
+fn a_batch_keeps_validation_between_the_rows_it_changes() {
+    let rule = r#"<table:content-validations><table:content-validation table:name="v" table:condition="of:cell-content()&gt;0" table:base-cell-address="S.A3"/></table:content-validations>"#;
+    let validated = r#"<table:table-row><table:table-cell table:content-validation-name="v"/></table:table-row>"#;
+    let plain = r#"<table:table-row><table:table-cell/><table:table-cell table:formula="of:=2+3"/><table:table-cell office:value-type="float" office:value="2"/></table:table-row>"#;
+    let file = input(
+        "",
+        rule,
+        &format!("{plain}{plain}{validated}{plain}{plain}"),
+        "",
+        "",
+    );
+    let mut items = vec![litchi_ops::BatchItem::new("move")];
+    items[0].path = Some("/S/row[2]".into());
+    items[0].index = Some(4);
+    let mut single = file.move_to("/S/row[2]", pos(4)).must();
+    for path in ["/S/A4", "/S/C4", "/S/A1"] {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(litchi_ops::Props::new().with(Key::wire("value"), 5));
+        items.push(item);
+        single = single.set(path, props! {Key::wire("value")=>5}).must();
+    }
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let commit = file.batch(&items, mode).must();
+        assert!(xml(commit.file()).contains(validated));
+        assert_eq!(xml(commit.file()), xml(&single));
+        for path in ["/S/A4", "/S/C4", "/S/A1"] {
+            assert_eq!(
+                super::prop(commit.file(), path, "value"),
+                super::prop(&single, path, "value")
+            );
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+}

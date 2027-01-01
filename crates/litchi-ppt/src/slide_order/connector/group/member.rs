@@ -282,7 +282,12 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'static>], change: Change<'_>) ->
                 && (before.width(), before.height()) != (a.width(), a.height())
             {
                 let old = header(&placed)?;
-                let mut data = crate::slide_order::table::metro::resize_header(old, table, a)?;
+                let mut data = crate::slide_order::table::metro::resize_header(
+                    old,
+                    table,
+                    a,
+                    crate::slide_order::table::scale(maps[parents.len()]),
+                )?;
                 data.extend_from_slice(&wire::payload(&placed)?[old.len()..]);
                 placed = wire::rebuild(&placed, &data)?;
             }

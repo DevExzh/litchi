@@ -1674,16 +1674,17 @@ fn build_plans(
                             .map_err(|_| invalid_geometry("invalid slide advance delay"))?,
                     );
                 }
-                if values.effect.is_some() || values.speed.is_some() {
+                // Clearing an absent effect alone needs no record. An explicit
+                // speed is stored even when there is no effect to play.
+                if values.speed.is_some()
+                    || values.effect.is_some_and(|(kind, _)| {
+                        !insert_timing || kind != litchi_ppt::TransitionType::None
+                    })
+                {
                     let current = slide.transition()?.unwrap_or_default();
                     let (kind, default_dir) = values
                         .effect
                         .unwrap_or((current.transition_type, current.direction));
-                    if values.speed.is_some() && kind == litchi_ppt::TransitionType::None {
-                        return Err(unsupported_target(
-                            "transition speed requires a slide effect",
-                        ));
-                    }
                     let dir = if current.transition_type == kind {
                         current.direction
                     } else {
@@ -2616,12 +2617,7 @@ fn stage_plans(
                 if plan.insert_timing {
                     let advance = plan.advance.unwrap_or_else(SlideAdvance::on_click);
                     let hidden = plan.hidden.unwrap_or(false);
-                    if hidden
-                        || advance != SlideAdvance::on_click()
-                        || plan.visual.is_some_and(|v| {
-                            v.transition_type() != litchi_ppt::TransitionType::None
-                        })
-                    {
+                    if hidden || advance != SlideAdvance::on_click() || plan.visual.is_some() {
                         edit.insert_slide_timing(plan.position, advance, plan.visual, hidden)
                             .map_err(native_edit_error)?;
                     }

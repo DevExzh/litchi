@@ -9,8 +9,8 @@ use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, tex
 use std::collections::BTreeSet;
 
 mod group;
-use group::Site;
-pub(super) use group::is_size;
+pub(super) use group::{Scale, is_size, scale};
+use group::{Site, scaled};
 mod join;
 pub(crate) mod metro;
 mod reset;
@@ -435,7 +435,7 @@ impl<'a> Grid<'a> {
         Ok(part)
     }
 
-    fn header(&self, right: i32, bottom: i32) -> Result<Vec<u8>> {
+    fn header(&self, right: i32, bottom: i32, scale: Scale) -> Result<Vec<u8>> {
         let (left, top) = (self.frame.left(), self.frame.top());
         let bounds = crate::Anchor::full(left, top, right, bottom)?
             .data()
@@ -460,7 +460,7 @@ impl<'a> Grid<'a> {
         data[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
         data[offset + 2..offset + 4].copy_from_slice(&n.to_le_bytes());
         for v in &self.heights {
-            data.extend(v.to_le_bytes());
+            data.extend(scaled(*v, scale[1]).to_le_bytes());
         }
         data.extend_from_slice(&original[offset + 6 + 4 * (self.ys.len() - 1)..]);
         let h = blank::replace_nested(self.header, &[0xf009], &bounds)?;
@@ -633,7 +633,13 @@ fn finish_group(payload: &mut Vec<u8>, owners: [&[u8]; 5]) -> Result<usize> {
 
 // Resize one axis only. Child and slide coordinates can have different
 // origins and scales. Leave the other axis and its minimum heights intact.
-fn resize_axis(header: &mut [u8], kind: u16, axis: usize, sizes: &[i32]) -> Result<Vec<i32>> {
+fn resize_axis(
+    header: &mut [u8],
+    kind: u16,
+    axis: usize,
+    sizes: &[i32],
+    scale: Scale,
+) -> Result<Vec<i32>> {
     if sizes.iter().any(|&n| n <= 0) {
         return Err(invalid());
     }
@@ -666,7 +672,7 @@ fn resize_axis(header: &mut [u8], kind: u16, axis: usize, sizes: &[i32]) -> Resu
     header[end..end + width].copy_from_slice(&last.to_le_bytes()[..width]);
     if axis == 1 {
         for (dst, n) in header[row_array..].chunks_exact_mut(4).zip(sizes) {
-            dst.copy_from_slice(&n.to_le_bytes());
+            dst.copy_from_slice(&scaled(*n, scale[1]).to_le_bytes());
         }
     }
     Ok(positions)
@@ -706,6 +712,7 @@ pub(super) fn format_grid(
         &Site {
             table,
             parents: Vec::new(),
+            scale: [1.; 2],
         },
         cell,
         changes,
@@ -757,15 +764,21 @@ fn format_at(
                 if *current == *n && row && !grid.mirror {
                     let data = wire::payload(unique(&header, &[0xf122])?)?;
                     let at = data.as_ptr() as usize - header.as_ptr() as usize + 18;
-                    if word(data, 18 + pos.get() * 4)? as i32 != *n {
+                    if word(data, 18 + pos.get() * 4)? as i32 != scaled(*n, site.scale[1]) {
                         for (dst, height) in header[at..].chunks_exact_mut(4).zip(&grid.heights) {
-                            dst.copy_from_slice(&height.to_le_bytes());
+                            dst.copy_from_slice(&scaled(*height, site.scale[1]).to_le_bytes());
                         }
                     }
                 } else if *current != *n {
                     *current = *n;
                     let axis = usize::from(row);
-                    resized[axis] = Some(resize_axis(&mut header, grid.anchor, axis, sizes)?);
+                    resized[axis] = Some(resize_axis(
+                        &mut header,
+                        grid.anchor,
+                        axis,
+                        sizes,
+                        site.scale,
+                    )?);
                 }
                 continue;
             },
@@ -774,7 +787,13 @@ fn format_at(
                     return Err(invalid());
                 }
                 if widths != &grid.widths {
-                    resized[0] = Some(resize_axis(&mut header, grid.anchor, 0, widths)?);
+                    resized[0] = Some(resize_axis(
+                        &mut header,
+                        grid.anchor,
+                        0,
+                        widths,
+                        site.scale,
+                    )?);
                     grid.widths.copy_from_slice(widths);
                 }
                 continue;
@@ -782,7 +801,13 @@ fn format_at(
             DrawingChange::RowHeight(height) => {
                 if grid.heights.iter().any(|n| n != height) {
                     grid.heights.fill(*height);
-                    resized[1] = Some(resize_axis(&mut header, grid.anchor, 1, &grid.heights)?);
+                    resized[1] = Some(resize_axis(
+                        &mut header,
+                        grid.anchor,
+                        1,
+                        &grid.heights,
+                        site.scale,
+                    )?);
                 }
                 continue;
             },
@@ -825,6 +850,7 @@ fn format_at(
                 merges: &[],
                 change: None,
                 texts: &[],
+                scale: site.scale,
             },
         )?;
     }
