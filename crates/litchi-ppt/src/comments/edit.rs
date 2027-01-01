@@ -361,27 +361,25 @@ pub(crate) fn raise_author_seed(
     author: &str,
     index: i32,
 ) -> Result<Option<Vec<u8>>> {
-    let name = wire::utf16(author);
-    raise_seeds(document, &|key| (key == name).then_some(index))
+    raise_seeds(document, &|name| (name == author).then_some(index))
 }
 
-/// Update all affected authors in one rewrite of the document extension.
+/// The seed has a fixed width. Patch only those four bytes for each
+/// affected author and keep every enclosing header and sibling verbatim.
 pub(crate) fn raise_seeds(
     document: &[u8],
-    lookup: &dyn Fn(&[u8]) -> Option<i32>,
+    lookup: &dyn Fn(&str) -> Option<i32>,
 ) -> Result<Option<Vec<u8>>> {
     if wire::record_type(document)? != RecordType::Document as u16 {
         return Err(
             Error::Corrupted("comment authors owner is not a DocumentContainer".into()).into(),
         );
     }
-    // [MS-PPT] 2.4.1: the document's programmable tags live in its
-    // `DocInfoListContainer`.
-    let children = wire::child_list(document)?;
     let mut info = None;
-    for (position, child) in children.iter().enumerate() {
+    for child in wire::children(document)? {
+        let child = child?;
         if wire::record_type(child)? == RecordType::DocInfoList as u16
-            && info.replace(position).is_some()
+            && info.replace(child).is_some()
         {
             return Err(unsupported("the document has several information lists"));
         }
@@ -389,79 +387,44 @@ pub(crate) fn raise_seeds(
     let Some(info) = info else {
         return Ok(None);
     };
-    let Some(rewritten) = raise_seed_in(children[info], lookup)? else {
-        return Ok(None);
-    };
-    let mut data = Vec::with_capacity(document.len().saturating_add(8));
-    for (position, child) in children.iter().enumerate() {
-        if position == info {
-            data.extend_from_slice(&rewritten);
-        } else {
-            data.extend_from_slice(child);
-        }
-    }
-    Ok(Some(wire::rebuild(document, &data)?))
-}
-
-fn raise_seed_in(list: &[u8], lookup: &dyn Fn(&[u8]) -> Option<i32>) -> Result<Option<Vec<u8>>> {
-    let located =
-        binary_tag_edit::locate(list, RecordType::DocInfoList as u16, "___PPT10", ELEMENT)?;
-    let document = list;
-    let mut records = Vec::with_capacity(located.records().len());
-    let mut changed = false;
-    for record in located.records() {
+    let tag = binary_tag_edit::locate(info, RecordType::DocInfoList as u16, "___PPT10", ELEMENT)?;
+    let mut changed = None;
+    for record in tag.records() {
         if wire::record_type(record)? != RecordType::CommentIndex10 as u16 {
-            records.push(record.to_vec());
             continue;
         }
-        let children = wire::child_list(record)?;
-        let Some(name) = children
-            .first()
-            .filter(|c| wire::record_type(c).ok() == Some(CSTRING))
-        else {
-            records.push(record.to_vec());
+        let mut children = wire::children(record)?;
+        let Some(name) = children.next().transpose()? else {
             continue;
         };
-        let Some(index) = lookup(author_key(wire::payload(name)?)) else {
-            records.push(record.to_vec());
+        if wire::record_type(name)? != CSTRING {
+            continue;
+        }
+        // The author codec has already checked the UTF-16 and seed.
+        let key = crate::odraw::utf16z_string(wire::payload(name)?).unwrap_or_default();
+        let Some(index) = lookup(&key) else {
             continue;
         };
-        let mut rewritten = Vec::with_capacity(children.len());
-        for child in &children {
-            if wire::record_type(child)? == RecordType::CommentIndex10Atom as u16 {
-                let mut payload = wire::payload(child)?.to_vec();
-                if payload.len() != 8 {
-                    return Err(
-                        Error::Corrupted("CommentIndex10Atom has an invalid size".into()).into(),
-                    );
-                }
-                let seed = i32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
-                if seed < index {
-                    payload[4..8].copy_from_slice(&index.to_le_bytes());
-                    changed = true;
-                    rewritten.push(wire::rebuild(child, &payload)?);
-                    continue;
-                }
+        for child in children {
+            let child = child?;
+            if wire::record_type(child)? != RecordType::CommentIndex10Atom as u16 {
+                continue;
             }
-            rewritten.push(child.to_vec());
+            let payload = wire::payload(child)?;
+            if payload.len() != 8 {
+                return Err(
+                    Error::Corrupted("CommentIndex10Atom has an invalid size".into()).into(),
+                );
+            }
+            let seed = i32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+            if seed < index {
+                let at = payload.as_ptr() as usize - document.as_ptr() as usize + 4;
+                changed.get_or_insert_with(|| document.to_vec())[at..at + 4]
+                    .copy_from_slice(&index.to_le_bytes());
+            }
         }
-        records.push(if changed {
-            wire::rebuild(record, &rewritten.concat())?
-        } else {
-            record.to_vec()
-        });
     }
-    if !changed {
-        return Ok(None);
-    }
-    located.rebuild(document, &records, &[]).map(Some)
-}
-
-/// Match the reader's handling of NUL-terminated UTF-16 author names.
-pub(crate) fn author_key(name: &[u8]) -> &[u8] {
-    name.chunks_exact(2)
-        .position(|c| c == [0, 0])
-        .map_or(name, |n| &name[..n * 2])
+    Ok(changed)
 }
 
 fn comment_indexes(blob: &Blob<'_>) -> Result<Vec<usize>> {
