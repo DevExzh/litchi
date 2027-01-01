@@ -133,10 +133,9 @@ impl Shift<'_> {
                 break;
             }
         }
-        let marked = &mut effects.marked;
-        self.collect(edit.staged.blob(book)?, usize::MAX, &mut graph, marked)?;
+        self.collect(edit.staged.blob(book)?, usize::MAX, &mut graph, effects)?;
         for (uri, sheet) in sheets {
-            self.collect(edit.staged.blob(uri)?, *sheet, &mut graph, marked)?;
+            self.collect(edit.staged.blob(uri)?, *sheet, &mut graph, effects)?;
         }
         graph.spread(effects);
         let mut pending = Effects::default();
@@ -161,7 +160,7 @@ impl Shift<'_> {
         data: &[u8],
         sheet: usize,
         graph: &mut Graph,
-        marked: &mut BTreeSet<u64>,
+        effects: &mut Effects,
     ) -> Result<()> {
         /// Bit fAlwaysCalc of GrbitFmla, [MS-XLSB] 2.5.97.3.
         const ALWAYS_CALC: u8 = 2;
@@ -188,6 +187,9 @@ impl Shift<'_> {
                     names += 1;
                     Target::Name(names - 1)
                 },
+                // A moved shared formula such as ROW() can still be
+                // calculated separately for each member.
+                kind::SHR_FMLA if effects.cells.contains(&pack(sheet, row, column)) => continue,
                 // The preceding formula owns the definition, even if a
                 // shared range has a hole at its top left.
                 kind::SHR_FMLA | kind::ARR_FMLA => Target::Block((sheet, row, column)),
@@ -195,7 +197,7 @@ impl Shift<'_> {
                     column = get(p, 0)?;
                     let flags = flags_at(k, p)?.and_then(|at| p.get(at));
                     if flags.is_some_and(|flags| flags & ALWAYS_CALC != 0) {
-                        marked.insert(pack(sheet, row, column));
+                        effects.marked.insert(pack(sheet, row, column));
                     }
                     Target::Cell((sheet, row, column))
                 },
@@ -210,7 +212,14 @@ impl Shift<'_> {
             let (mut all, mut text) = (false, false);
             for [tokens, extra] in formulas(k, p, self.limits)? {
                 let body = &p[tokens];
-                if body.is_empty() || body[0] == ptg_types::PTG_EXP {
+                if body.is_empty() {
+                    continue;
+                }
+                if body[0] == ptg_types::PTG_EXP {
+                    let anchor = pack(sheet, get(body, 1)?, get(&p[extra], 0)?);
+                    if effects.cells.contains(&anchor) {
+                        effects.cells.insert(pack(sheet, row, column));
+                    }
                     continue;
                 }
                 let parsed = Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)

@@ -279,8 +279,8 @@ impl Shift<'_> {
                             a != b && ((a..=b).contains(&self.at) || (a..=b).contains(&to))
                         },
                     };
-                    // Keep unrelated templates verbatim. The ordinary grid
-                    // shifter cannot translate offsets relative to each member.
+                    // Expand only if members need different translations.
+                    // A changed result alone can keep its shared formula.
                     if k == kind::SHR_FMLA
                         && (overlaps
                             || self
@@ -291,7 +291,7 @@ impl Shift<'_> {
                                     self.point(a).ok() == Some(a),
                                     &Effects::default(),
                                 )
-                                .map_or(true, |impact| impact.changed))
+                                .is_err())
                     {
                         expand.push(r.offset());
                     }

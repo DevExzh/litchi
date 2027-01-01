@@ -432,6 +432,13 @@ fn deleting_an_array_input_discards_every_result_and_its_readers() {
         assert_eq!(read(after, "/Sheet1/E6", "cachedValue"), None);
         assert_eq!(read(after, "/Sheet2/D4", "cachedValue"), None);
         assert_eq!(text(after, "/Sheet1/C5").as_deref(), Some("10"));
+        let mut shared = records(&file, kind::SHR_FMLA);
+        for definition in &mut shared {
+            definition[8] -= 1;
+            definition[12] -= 1;
+        }
+        assert_eq!(records(after, kind::SHR_FMLA), shared);
+        assert_eq!(text(after, "/Sheet1/C103").as_deref(), Some("206"));
         assert_eq!(
             result
                 .patch()
