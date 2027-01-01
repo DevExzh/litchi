@@ -10,6 +10,7 @@ mod ole;
 mod pictures;
 mod placeholder;
 mod tables;
+mod timing;
 
 use super::{Code, ElementKind, File, FileFormat, Out, Props, Result};
 use crate::format::ppt::{node::shown, styles, write::elements::replayed_link};
@@ -90,6 +91,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
     let mut tables = tables::Tables::default();
     let mut pictures = pictures::Pictures::default();
     let mut notes = notes::Notes::default();
+    let mut timings = timing::Timings::default();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
@@ -106,7 +108,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
                 losses.add(Loss::Name);
             }
         }
-        let has_notes = losses.slide(&page);
+        let (has_notes, timing) = losses.slide(&page);
         let mut bodies = bodies(
             reader,
             &page,
@@ -134,6 +136,11 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
             break;
         }
         let item = out.items.len();
+        if let Some(atom) = timing
+            && !timings.collect(item, &page, atom)
+        {
+            losses.add(Loss::Timing);
+        }
         out.add("/", ElementKind::Slide, props);
         replayed += 1;
         if has_notes {
@@ -382,6 +389,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
         replayed,
         losses.limited || losses.uncertain,
     );
+    timings.write(out, &history, losses.limited || losses.uncertain);
     file.check_source()?;
     Ok(grouped_drawings && losses.limited)
 }

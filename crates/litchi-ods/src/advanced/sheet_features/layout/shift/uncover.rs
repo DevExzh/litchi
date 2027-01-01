@@ -2,7 +2,7 @@
 //! covered cell becomes a regular cell with its own style and contents.
 //! Moving a covered line out releases just the cells on the moved line.
 
-use super::{Grid, Result, Splice, invalid, put_lines, sf};
+use super::{Grid, Result, Splice, columns, invalid, put_lines, sf};
 use crate::advanced::bounded_append;
 pub(super) use crate::worksheet::validation::MAX_CONTENT_XML_BYTES;
 use sf::{RowRun, invalid_error};
@@ -36,10 +36,20 @@ impl Uncover {
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let mut remaining = MAX_CONTENT_XML_BYTES;
+        let refs = edits.len();
         for row in rows {
             let cells = sf::cell_runs(grid.xml, grid.spans, row.span)?;
-            rewrite(grid, row, &cells, &self.0, None, &mut remaining, edits)?;
+            rewrite(
+                grid,
+                row,
+                &cells,
+                &self.0,
+                None,
+                &mut remaining,
+                (refs, edits),
+            )?;
         }
+        edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
         Ok(())
     }
 
@@ -71,7 +81,7 @@ pub(super) fn rewrite(
     bands: &[(u32, u32, u32)],
     cut: Option<u32>,
     remaining: &mut usize,
-    edits: &mut Vec<Splice>,
+    (refs, edits): (usize, &mut Vec<Splice>),
 ) -> Result<bool> {
     let mut removed = false;
     for cell in cells {
@@ -82,6 +92,10 @@ pub(super) fn rewrite(
         let end = cell.first.saturating_add(cell.repeat);
         let mut cursor = cell.first;
         let i = bands.partition_point(|&(_, b, _)| b <= cursor);
+        // A covered formula and its cached result can change in the same
+        // edit. Apply those splices before changing the cell element name.
+        let inner = columns::nested(s, &mut edits[..refs]);
+        let piece = |n| grid.fragment(cell, n, "table:number-columns-repeated", inner, true);
         let mut text = String::new();
         for &(a, b, until) in &bands[i..] {
             if a >= end {
@@ -95,19 +109,19 @@ pub(super) fn rewrite(
             }
             let start = a.max(cursor);
             if cursor < start {
-                bounded_append(&mut text, &piece(grid, cell, start - cursor)?, *remaining)?;
+                bounded_append(&mut text, &piece(start - cursor)?, *remaining)?;
             }
             let skip = cut == Some(start);
             removed |= skip;
             cursor = end.min(b);
             let n = cursor - start - u32::from(skip);
             if n > 0 {
-                bounded_append(&mut text, &ordinary(piece(grid, cell, n)?)?, *remaining)?;
+                bounded_append(&mut text, &ordinary(piece(n)?)?, *remaining)?;
             }
         }
         if cursor != cell.first {
             if cursor < end {
-                bounded_append(&mut text, &piece(grid, cell, end - cursor)?, *remaining)?;
+                bounded_append(&mut text, &piece(end - cursor)?, *remaining)?;
             }
             // A drawing belongs only to the first occurrence of a run.
             // Splitting its enclosing cell would duplicate or detach it.
@@ -118,15 +132,12 @@ pub(super) fn rewrite(
             {
                 return invalid("a drawing is inside a covered ODS cell. Unmerge the cells first");
             }
+            columns::consume(inner);
             *remaining -= text.len();
             put_lines(edits, s.start..s.end, text)?;
         }
     }
     Ok(removed)
-}
-
-fn piece(grid: &Grid<'_>, cell: &RowRun, count: u32) -> Result<String> {
-    grid.fragment(cell, count, "table:number-columns-repeated", &[], true)
 }
 
 /// Change only the element name, including its closing tag when present.
