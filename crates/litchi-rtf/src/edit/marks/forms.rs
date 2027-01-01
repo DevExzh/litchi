@@ -111,8 +111,10 @@ impl Edit {
                 let start = marks
                     .markers
                     .partition_point(|&(at, _)| (at as usize) < field.range.start);
-                (start..marks.markers.len())
-                    .take_while(|&j| (marks.markers[j].0 as usize) < field.range.end)
+                let end = marks
+                    .markers
+                    .partition_point(|&(at, _)| (at as usize) < field.range.end);
+                (start..end)
                     .find(|&j| {
                         marks
                             .bookmarks()
@@ -178,7 +180,7 @@ impl Edit {
                     bytes: String::from_utf8(kept).map_err(|_| UNSAFE)?,
                 });
             }
-            for edit in &edits[start..] {
+            for edit in edits.iter().skip(start) {
                 self.charge_replacement(edit.bytes.len())?;
             }
         }
@@ -207,7 +209,10 @@ impl Edit {
                     .result
                     .is_some_and(|n| form.effective_result() != Some(n))
                 || next.form_result(j)
-                    != Some(update.display(&forms[i], package.form_result(i).ok_or(UNSAFE)?)?)
+                    != Some(update.display(
+                        forms.get(i).ok_or(UNSAFE)?,
+                        package.form_result(i).ok_or(UNSAFE)?,
+                    )?)
             {
                 return Err(UNSAFE);
             }
@@ -257,8 +262,14 @@ impl FormUpdate<'_> {
         let items = self.items.filter(|items| *items != form.list_entries);
         let mut result = self.result.filter(|n| Some(*n) != form.effective_result());
         let mut protect = self.enabled.filter(|&on| on == form.protected);
-        for i in dest.open + 1..dest.close {
-            let Token::Control(word) = &source.tokens[i] else {
+        for (token, span) in source
+            .tokens
+            .iter()
+            .zip(&source.spans)
+            .take(dest.close)
+            .skip(dest.open + 1)
+        {
+            let Token::Control(word) = token else {
                 continue;
             };
             let bytes = match word {
@@ -276,7 +287,7 @@ impl FormUpdate<'_> {
                 _ => continue,
             };
             edits.push(Splice {
-                range: source.spans[i].clone(),
+                range: span.clone(),
                 bytes,
             });
         }
@@ -286,14 +297,16 @@ impl FormUpdate<'_> {
         if protect == Some(false) {
             controls.push_str(r"\ffprot");
         }
-        let groups = source.groups[first + 1..]
+        let groups = source
+            .groups
             .iter()
+            .skip(first + 1)
             .take_while(|g| g.open < dest.close);
         for g in groups {
             match g.word.as_slice() {
                 b"ffname" if name.is_some() => edits.push(Splice {
                     range: g.range.clone(),
-                    bytes: format!(r"{{\*\ffname {}}}", escape(name.take().ok_or(UNSAFE)?)),
+                    bytes: format!(r"{{\*\ffname\uc1 {}}}", escape(name.take().ok_or(UNSAFE)?)),
                 }),
                 b"ffl" if items.is_some() => edits.push(Splice {
                     range: g.range.clone(),
@@ -303,7 +316,7 @@ impl FormUpdate<'_> {
             }
         }
         if let Some(s) = name {
-            controls.push_str(&format!(r"{{\*\ffname {}}}", escape(s)));
+            controls.push_str(&format!(r"{{\*\ffname\uc1 {}}}", escape(s)));
         }
         if let Some(values) = items {
             for s in values {
@@ -315,9 +328,10 @@ impl FormUpdate<'_> {
                 .groups
                 .get(first + 1)
                 .filter(|g| g.close < dest.close && g.word == b"fftype")
-                .map_or(source.spans[dest.close].start, |g| {
-                    source.spans[g.close].start
-                });
+                .unwrap_or(dest)
+                .range
+                .end
+                - 1;
             edits.push(Splice {
                 range: end..end,
                 bytes: controls,
@@ -337,16 +351,15 @@ fn replace_result(
     let mut bytes = format!(r"{{\uc1 {}}}", escape(text));
     if pos.text.is_empty() {
         let first = source.groups.partition_point(|g| g.open <= field.open);
-        let result = source.groups[first..]
+        let result = source
+            .groups
             .iter()
+            .skip(first)
             .take_while(|g| g.open < field.close)
             .find(|g| g.depth == field.depth + 1 && g.word == b"fldrslt");
         let (at, bytes) = match result {
-            Some(g) => (source.spans[g.close].start, bytes),
-            None => (
-                source.spans[field.close].start,
-                format!(r"{{\fldrslt {bytes}}}"),
-            ),
+            Some(g) => (g.range.end - 1, bytes),
+            None => (field.range.end - 1, format!(r"{{\fldrslt {bytes}}}")),
         };
         edits.push(Splice {
             range: at..at,
@@ -359,7 +372,8 @@ fn replace_result(
             return Err(UNSAFE);
         }
         edits.push(Splice {
-            range: source.spans[r.start].start..source.spans[r.end - 1].end,
+            range: source.spans.get(r.start).ok_or(UNSAFE)?.start
+                ..source.spans.get(r.end - 1).ok_or(UNSAFE)?.end,
             bytes: std::mem::take(&mut bytes),
         });
     }
