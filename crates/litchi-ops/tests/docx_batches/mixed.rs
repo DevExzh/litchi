@@ -183,3 +183,25 @@ fn tracking_cannot_silently_turn_a_wrapper_edit_into_an_untracked_change() {
         }
     }
 }
+
+#[test]
+fn direct_and_wrapped_direction_changes_use_the_edited_paragraph_positions() {
+    let xml = XML.replace(
+        "<w:r><w:t>second</w:t></w:r>",
+        r#"<w:smartTag w:element="word"><w:r><w:t>second</w:t></w:r></w:smartTag>"#,
+    );
+    let f = litchi_ops::open_bytes(super::bytes_with_xml(&xml)).unwrap();
+    let props = Props::from_wire([("direction", "rtl")]);
+    let separate = f
+        .set("/body/p, p", props.clone())
+        .unwrap()
+        .set("/body/r, r", props)
+        .unwrap();
+    for path in ["/body/p, r", "/body/r, p"] {
+        let result = check(
+            &f,
+            &format!(r#"[{{"command":"set","path":"{path}","props":{{"direction":"rtl"}}}}]"#),
+        );
+        assert_eq!(main_document_xml(&result), main_document_xml(&separate));
+    }
+}

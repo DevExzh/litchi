@@ -8,6 +8,7 @@
 //! them. Source-backed owners refuse them: their publication overlays the
 //! main document only.
 
+use crate::document::RunAnchor;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -378,6 +379,21 @@ impl Edit<Package> {
         &mut self,
         paragraph: &ElementPath,
         at: Option<Position>,
+        target: &HyperlinkTarget,
+        run: &NewRun,
+    ) -> Result<Position> {
+        self.insert_anchored_hyperlink(paragraph, at.into(), target, run)
+    }
+
+    /// As [`Self::insert_hyperlink_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_hyperlink_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_hyperlink(
+        &mut self,
+        paragraph: &ElementPath,
+        at: RunAnchor,
         target: &HyperlinkTarget,
         run: &NewRun,
     ) -> Result<Position> {

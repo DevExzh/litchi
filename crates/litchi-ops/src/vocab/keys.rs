@@ -777,6 +777,9 @@ pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 /// `filters` (string): pivottable in xls, xlsb, xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
+/// `find` (string): sdt in docx.
+pub const FIND: PropKey<Text> = PropKey::new("find");
+
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
 
@@ -11317,6 +11320,10 @@ pub mod sdt {
     /// `editable` (bool, read only), scoped to the `sdt` element.
     /// Declared by docx.
     pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
+
+    /// `find` (string), scoped to the `sdt` element.
+    /// Declared by docx.
+    pub const FIND: PropKey<Text> = PropKey::new("find");
 
     /// `format` (string), scoped to the `sdt` element.
     /// Declared by docx.

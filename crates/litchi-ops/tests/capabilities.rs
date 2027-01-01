@@ -703,10 +703,10 @@ fn ordinary_reports_hide_native_selection_fields() {
                 assert!(!property.add());
             } else if element.name() == "sdt" {
                 let name = property.name();
-                assert_eq!(property.get(), name != "text", "{name}");
+                assert_eq!(property.get(), !matches!(name, "text" | "find"), "{name}");
                 assert_eq!(
                     property.set(),
-                    !matches!(name, "type" | "editable"),
+                    !matches!(name, "type" | "editable" | "find"),
                     "{name}"
                 );
                 assert_eq!(property.add(), name != "editable", "{name}");
