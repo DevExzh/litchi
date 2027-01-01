@@ -256,6 +256,7 @@ impl Shift<'_> {
         };
         let mut row = 0;
         let mut row_stays = true;
+        let mut anchor = 0;
         let mut content_changed = self.action == Action::Insert;
         let mut out = Vec::with_capacity(data.len());
         let mut row_break = false;
@@ -455,11 +456,13 @@ impl Shift<'_> {
             match k {
                 kind::NAME => effects.found.push(affected),
                 kind::SHR_FMLA | kind::ARR_FMLA if affected.changed => {
-                    let cell = (effects.sheet, get(bytes, 0)?, get(bytes, 8)?);
-                    return Err(self.unknown_result(cell));
+                    effects.insert(row, anchor);
                 },
-                k if affected.changed && is_cell_kind(k) => {
-                    effects.insert(row, get(bytes, 0)?);
+                k if is_cell_kind(k) => {
+                    anchor = get(bytes, 0)?;
+                    if affected.changed {
+                        effects.insert(row, anchor);
+                    }
                 },
                 _ => {},
             }

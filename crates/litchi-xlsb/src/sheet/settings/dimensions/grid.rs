@@ -274,7 +274,9 @@ impl Shift<'_> {
                     let overlaps = match self.action {
                         Action::Delete => a < self.at + self.count && b >= self.at,
                         Action::Insert => a < self.at && b >= self.at,
-                        Action::Move(to) => (a..=b).contains(&self.at) || (a..=b).contains(&to),
+                        Action::Move(to) => {
+                            a != b && ((a..=b).contains(&self.at) || (a..=b).contains(&to))
+                        },
                     };
                     // Keep unrelated templates verbatim. The ordinary grid
                     // shifter cannot translate offsets relative to each member.

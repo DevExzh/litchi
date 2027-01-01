@@ -302,3 +302,91 @@ fn a_known_cell_can_be_overwritten_beside_a_reserved_record() {
             .is_err()
     );
 }
+
+#[test]
+fn a_relative_shared_definition_moves_with_its_members_and_inputs() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_shared_formula(2, 2, 5, 2, "A3+1").unwrap();
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let mut expected = records(&file, kind::SHR_FMLA);
+    expected[0][0] += 1;
+    expected[0][4] += 1;
+    expected[0][8] += 1;
+    expected[0][12] += 1;
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch(
+                [
+                    add("row", Some(0), Props::new()),
+                    add("column", Some(0), Props::new()),
+                ],
+                mode,
+            )
+            .unwrap();
+        let after = result.file();
+        assert_eq!(records(after, kind::SHR_FMLA), expected);
+        for n in 4..=7 {
+            assert_eq!(
+                read(after, &format!("/Sheet1/D{n}"), "formula").unwrap(),
+                format!("(B{n}+1)")
+            );
+        }
+        let back = after
+            .remove("/Sheet1/row[1]")
+            .unwrap()
+            .remove("/Sheet1/col[A]")
+            .unwrap();
+        assert_eq!(
+            records(&back, kind::SHR_FMLA),
+            records(&file, kind::SHR_FMLA)
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn deleting_an_array_input_discards_every_result_and_its_readers() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec())
+        .unwrap()
+        .set("/Sheet1/F6", props! {Key::wire("formula")=>"C7+1"})
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1/col[A]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch([remove.clone()], mode).unwrap();
+        let after = result.file();
+        for n in 4..=7 {
+            let path = format!("/Sheet1/B{n}");
+            assert_eq!(read(after, &path, "arrayref").as_deref(), Some("B4:B7"));
+            assert!(read(after, &path, "formula").unwrap().contains("#REF!"));
+            assert_eq!(read(after, &path, "cachedValue"), None);
+        }
+        assert_eq!(read(after, "/Sheet1/E6", "cachedValue"), None);
+        assert_eq!(read(after, "/Sheet2/D4", "cachedValue"), None);
+        assert_eq!(text(after, "/Sheet1/C5").as_deref(), Some("10"));
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}

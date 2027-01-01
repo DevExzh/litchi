@@ -72,11 +72,6 @@ pub(super) struct Effects {
 }
 
 impl Shift<'_> {
-    #[cold]
-    pub(super) fn unknown_result(&self, cell: ResultCell) -> Error {
-        result_error(&self.context.worksheet_names, self.former(cell), false)
-    }
-
     /// Where a cell was before the edit.
     fn former(&self, (sheet, mut row, mut column): ResultCell) -> ResultCell {
         let line = if self.rows { &mut row } else { &mut column };
@@ -148,8 +143,7 @@ impl Shift<'_> {
         for node in &graph.nodes {
             if node.dirty {
                 match node.target {
-                    Target::Group(cell) => return Err(self.unknown_result(cell)),
-                    Target::Table((s, r, c)) => {
+                    Target::Block((s, r, c)) => {
                         pending.cells.insert(pack(s, r, c));
                     },
                     _ => {},
@@ -157,7 +151,7 @@ impl Shift<'_> {
             }
         }
         if !pending.cells.is_empty() {
-            edit.discard_tables(pending, effects)?;
+            edit.discard_blocks(pending, effects)?;
         }
         Ok(())
     }
@@ -173,6 +167,7 @@ impl Shift<'_> {
         const ALWAYS_CALC: u8 = 2;
         let mut row = 0;
         let mut names = 0;
+        let mut column = 0;
         for record in Records::new(data, self.limits) {
             let r = record?;
             let (k, p) = (r.kind(), r.payload());
@@ -185,7 +180,7 @@ impl Shift<'_> {
                 kind::TABLE => {
                     let table = graph.what_if(sheet, p, self.limits)?;
                     let (r, c) = table.outputs.top_left();
-                    graph.reads_areas(Target::Table((sheet, r, c)), table.inputs);
+                    graph.reads_areas(Target::Block((sheet, r, c)), table.inputs);
                     continue;
                 },
                 kind::NAME => {
@@ -193,9 +188,11 @@ impl Shift<'_> {
                     names += 1;
                     Target::Name(names - 1)
                 },
-                kind::SHR_FMLA | kind::ARR_FMLA => Target::Group((sheet, get(p, 0)?, get(p, 8)?)),
+                // The preceding formula owns the definition, even if a
+                // shared range has a hole at its top left.
+                kind::SHR_FMLA | kind::ARR_FMLA => Target::Block((sheet, row, column)),
                 kind::FMLA_NUM | kind::FMLA_STRING | kind::FMLA_BOOL | kind::FMLA_ERROR => {
-                    let column = get(p, 0)?;
+                    column = get(p, 0)?;
                     let flags = flags_at(k, p)?.and_then(|at| p.get(at));
                     if flags.is_some_and(|flags| flags & ALWAYS_CALC != 0) {
                         marked.insert(pack(sheet, row, column));
@@ -205,6 +202,11 @@ impl Shift<'_> {
                 _ => continue,
             };
             let (areas, used) = (graph.areas.len(), graph.names.len());
+            if matches!(target, Target::Block(_)) {
+                // Include the anchor so a changed definition alone also
+                // invalidates the group, even with no remaining inputs.
+                graph.areas.push((sheet, sheet, [row, row, column, column]));
+            }
             let (mut all, mut text) = (false, false);
             for [tokens, extra] in formulas(k, p, self.limits)? {
                 let body = &p[tokens];
@@ -372,8 +374,7 @@ impl Shift<'_> {
 
 enum Target {
     Cell(ResultCell),
-    Group(ResultCell),
-    Table(ResultCell),
+    Block(ResultCell),
     Name(usize),
 }
 
@@ -470,7 +471,7 @@ impl Graph {
                     Target::Cell((s, r, c)) => {
                         cells.insert(pack(s, r, c));
                     },
-                    Target::Group(_) | Target::Table(_) => {},
+                    Target::Block(_) => {},
                 }
             }
             if !changed {
