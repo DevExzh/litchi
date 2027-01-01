@@ -11,6 +11,7 @@ type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, Bat
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Group {
+    Slides,
     Drawings,
     Groups,
     Settings,
@@ -56,6 +57,15 @@ fn candidate(item: &BatchItem<'_>) -> Option<Group> {
         return None;
     }
     Some(match item.kind.as_deref()? {
+        "slide"
+            if item.parent.as_deref() == Some("/")
+                && item
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.len() == 1 && p.get(crate::Key::wire("name")).is_some()) =>
+        {
+            Group::Slides
+        },
         "shape" | "connector" => Group::Drawings,
         "group" => Group::Groups,
         "comment" => Group::Settings,
@@ -74,6 +84,9 @@ fn linked_paragraph(item: &BatchItem<'_>) -> Option<(usize, usize)> {
 
 pub(super) fn starts(item: &BatchItem<'_>, atomic: bool, replay: bool) -> Option<Group> {
     let group = candidate(item)?;
+    if group == Group::Slides {
+        return replay.then_some(group);
+    }
     // Atomic batches already stage ordinary sets and appends. Buffer the
     // interleaved passes of a dump and the additions that need a retry.
     (!atomic
@@ -101,6 +114,16 @@ pub(super) fn apply_group<'i>(
     while let Some((index, next)) = source.peek() {
         if *index >= limits.max_operations()
             || candidate(next) != Some(group)
+                && !(group == Group::Slides
+                    && candidate(next) == Some(Group::Drawings)
+                    && next.kind.as_deref() == Some("shape")
+                    && next
+                        .props
+                        .as_ref()
+                        .is_some_and(crate::format::odp::write::coalesce::slide_box)
+                    && items.last().is_some_and(|last| {
+                        last.kind.as_deref() == Some("slide") || next.parent == last.parent
+                    }))
             || matches!(group, Group::Drawings | Group::Groups) && next.parent != items[0].parent
         {
             break;

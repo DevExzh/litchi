@@ -213,7 +213,7 @@ struct Planner<'a> {
     style_tags: litchi_odf_common::drawing::style::StyleTags,
     connector_ids: Option<std::collections::HashSet<String>>,
     /// New page names chosen in this plan.
-    names: Vec<String>,
+    names: std::collections::HashSet<String>,
     /// Character formatting staged per formatted node.
     formats: Formats<'a>,
     links: std::collections::HashMap<usize, links::Edit<'a>>,
@@ -257,7 +257,7 @@ pub(super) fn plan_in(
         tags: BTreeMap::new(),
         style_tags: Default::default(),
         connector_ids: None,
-        names: Vec::new(),
+        names: Default::default(),
         formats: Formats::default(),
         links: Default::default(),
         removed_inline: Vec::new(),
@@ -786,13 +786,13 @@ impl<'a> Planner<'a> {
             .iter()
             .enumerate()
             .any(|(other, page)| other != index && page.name.as_deref() == Some(name))
-            || self.names.iter().any(|taken| taken == name)
+            || self.names.contains(name)
         {
             return Err(invalid("another ODP page already has this name"));
         }
         let prefix = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let range = page.start_tag.clone();
-        self.names.push(name.to_owned());
+        self.names.insert(name.to_owned());
         self.tag(&range, format!("{prefix}:name"), Some(name.to_owned()));
         Ok(())
     }
@@ -848,7 +848,7 @@ impl<'a> Planner<'a> {
                     .pages
                     .iter()
                     .any(|page| page.name.as_deref() == Some(name))
-                    || self.names.iter().any(|taken| taken == name)
+                    || self.names.contains(name)
                 {
                     return Err(invalid("another ODP page already has this name"));
                 }
@@ -894,7 +894,7 @@ impl<'a> Planner<'a> {
         } else {
             markup.push_str("/>");
         }
-        self.names.push(name);
+        self.names.insert(name);
         let at = match self.scene.pages.get(index) {
             Some(next) => next.range.start,
             None => match self.scene.pages.last() {

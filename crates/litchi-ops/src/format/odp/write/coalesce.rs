@@ -11,6 +11,8 @@
 //! first, so it resolves against the published result.
 
 mod notes;
+mod slides;
+pub(crate) use slides::slide_box;
 
 use std::collections::{HashMap, HashSet};
 
@@ -228,6 +230,7 @@ impl Index {
 
 #[derive(Clone, Copy)]
 enum Append {
+    Slides(usize),
     Drawings { shapes: usize, connectors: usize },
     GroupsBefore(usize),
     Comments(usize),
@@ -340,6 +343,11 @@ impl Run {
             || self.append.is_none() && !self.changes.is_empty()
         {
             return None;
+        }
+        if replay
+            && (node.kind_name() == "slide" || matches!(self.append, Some((_, Append::Slides(_)))))
+        {
+            return self.append_slide(parent, node, limits, index);
         }
         let kind = match node.kind_name() {
             "notes" => return self.append_note(parent, node, limits, index),
@@ -795,7 +803,15 @@ impl Run {
         let mut unchanged = Vec::new();
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if matches!(self.append, Some((_, Append::NoteRuns { .. })))
+        let commit = if matches!(self.append, Some((_, Append::Slides(_)))) {
+            // All page positions are now known. Attach the boxes in input
+            // order after inserting their parents in the same package edit.
+            let (pages, boxes): (Vec<_>, Vec<_>) = self
+                .changes
+                .into_iter()
+                .partition(|c| matches!(c, Change::InsertSlide { .. }));
+            super::commit_reporting(&self.base, &pages, &boxes, limits, &mut unchanged)?
+        } else if matches!(self.append, Some((_, Append::NoteRuns { .. })))
             || !self.index.formats.is_empty() && !self.index.stories.is_empty()
         {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
