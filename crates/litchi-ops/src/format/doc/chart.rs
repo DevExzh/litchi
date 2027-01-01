@@ -130,6 +130,29 @@ fn owned(s: &str) -> Value<'static> {
     Value::from(s.to_owned())
 }
 
+/// The charts of an object, or one chart without properties when its workbook
+/// cannot be read, so that one object never hides the charts of the others.
+/// Reading that chart by its path reports the reason.
+pub(super) fn listed<'f>(parent: &Node<'f>, object: &Object) -> Result<Vec<Node<'f>>> {
+    match nodes(parent, object) {
+        Err(error)
+            if matches!(
+                error.code(),
+                crate::Code::CorruptFile | crate::Code::UnsupportedCapability
+            ) =>
+        {
+            let chart = Chart {
+                values: std::iter::repeat_with(|| None).take(HEAD).collect(),
+                axes: 0,
+                series: 0,
+            };
+            let item = Item::Chart(Arc::new(chart));
+            Ok(vec![parent.child(Kind::Chart, item, Position::new(0))])
+        },
+        other => other,
+    }
+}
+
 pub(super) fn nodes<'f>(parent: &Node<'f>, object: &Object) -> Result<Vec<Node<'f>>> {
     let mut out = Vec::new();
     let Some(program) = object.program.as_deref() else {

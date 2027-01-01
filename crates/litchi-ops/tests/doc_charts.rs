@@ -89,6 +89,84 @@ fn graph_series_and_axes_keep_their_owning_paths() {
     assert!(file.to_bytes().unwrap() == GRAPH);
 }
 
+/// Rebuild a document with one of its streams changed.
+fn edit_stream(source: &[u8], path: &[&str], edit: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let mut ole = litchi_cfb::OleFile::open_slice(source, Default::default()).unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for entry in ole.list_streams() {
+        let names: Vec<_> = entry.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == path {
+            edit(&mut data);
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn trendlines_and_error_bars_are_not_series() {
+    const BOOK: &[u8] =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xls");
+    let mut book = litchi_cfb::OleFile::open_slice(BOOK, Default::default())
+        .unwrap()
+        .open_stream(&["Workbook"])
+        .unwrap();
+    // Put the line chart of the first worksheet in place of the last sheet, as
+    // a chart sheet of its own.
+    let start = book
+        .windows(8)
+        .position(|w| w == [0x09, 0x08, 0x10, 0, 0, 0x06, 0x20, 0])
+        .unwrap();
+    let mut end = start;
+    while book[end..end + 4] != [0x0A, 0, 0, 0] {
+        end += 4 + usize::from(u16::from_le_bytes([book[end + 2], book[end + 3]]));
+    }
+    let chart = book[start..end + 4].to_vec();
+    let name = book.windows(9).position(|w| w == b"Combo_013").unwrap();
+    let sheet = u32::from_le_bytes(book[name - 8..name - 4].try_into().unwrap());
+    book[name - 3] = 2;
+    book.truncate(sheet as usize);
+    book.extend(chart);
+    let bytes = edit_stream(EXCEL, &["ObjectPool", "_1853584157", "Workbook"], |data| {
+        data.clone_from(&book);
+    });
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(property(&file, CHART, "chartType"), "line");
+    assert_eq!(property(&file, CHART, "seriesCount"), "3");
+    assert_eq!(file.query("series").unwrap().count(), 3);
+    for i in 1..=3 {
+        property(&file, &format!("{CHART}/series[{i}]"), "values");
+    }
+    assert!(file.get(&format!("{CHART}/series[4]")).is_err());
+}
+
+#[test]
+fn an_unreadable_chart_leaves_the_others_listed() {
+    let whole = open_bytes(GRAPH.to_vec()).unwrap();
+    let charts = whole.query("chart").unwrap().count();
+    let series = whole.query("series").unwrap().count();
+    let bytes = edit_stream(GRAPH, &["ObjectPool", "_1860262976", "Workbook"], |data| {
+        data.truncate(data.len() / 2)
+    });
+    let file = open_bytes(bytes).unwrap();
+    let mut unreadable = Vec::new();
+    for hit in file.query("chart").unwrap() {
+        let hit = hit.unwrap();
+        if hit.view().format().unwrap().count() == 0 {
+            unreadable.push(hit.path().to_string());
+        }
+    }
+    assert_eq!(file.query("chart").unwrap().count(), charts);
+    assert_eq!(file.query("series").unwrap().count(), series - 2);
+    let [path] = &unreadable[..] else {
+        panic!("expected one unreadable chart, found {unreadable:?}")
+    };
+    assert_eq!(file.get(path).err().unwrap().code(), Code::CorruptFile);
+}
+
 #[test]
 fn chart_reads_and_read_only_warnings_observe_the_batch_revision() {
     let file = open_bytes(EXCEL.to_vec()).unwrap();

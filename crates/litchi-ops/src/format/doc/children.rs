@@ -132,7 +132,7 @@ impl<'f> Children<'f> {
                 State::List(nodes.into_iter())
             },
             (Item::Ole(object), _) if wants(Kind::Chart) => {
-                State::List(super::chart::nodes(parent, object)?.into_iter())
+                State::List(super::chart::listed(parent, object)?.into_iter())
             },
             (Item::Chart(chart), Kind::Chart) => {
                 State::List(chart.children(parent, wants).into_iter())

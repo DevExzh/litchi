@@ -1492,7 +1492,8 @@ and `seriesCount`. Series include the name, categories and comma-separated
 values when available. Select an axis by position or by a unique role,
 such as `axis[@role=value]`, to read its title and explicit scale settings.
 Save the parent object with `get --save` to keep the workbook separately
-from a dump.
+from a dump. A chart that cannot be read is listed without properties. Use
+`get` with its path to see the reason.
 
 ## DOCX pictures
 
