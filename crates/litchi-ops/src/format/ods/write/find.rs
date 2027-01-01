@@ -147,7 +147,10 @@ fn read<'s>(
             for cell in line.cells() {
                 let columns = column..column.saturating_add(cell.repeat());
                 column = columns.end;
-                if cell.formula.is_some() || !matches!(cell.value, CellValue::Text(_)) {
+                if cell.merge == litchi_ods::Merge::Covered
+                    || cell.formula.is_some()
+                    || !matches!(cell.value, CellValue::Text(_))
+                {
                     continue;
                 }
                 for at_row in rows.clone() {
