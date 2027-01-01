@@ -1161,7 +1161,8 @@ impl Parser {
                     element_depth = element_depth.checked_add(1).ok_or_else(|| {
                         Error::InvalidFormat("XML element depth overflow".to_string())
                     })?;
-                    let element_type = Self::classify(ns_class, element.local_name().as_ref());
+                    let local = element.local_name();
+                    let element_type = Self::classify(ns_class, local.as_ref());
                     Self::validate_three_dimensional_child_element(
                         shape_stack.last(),
                         element_type,
@@ -1209,9 +1210,10 @@ impl Parser {
                             in_slide = true;
                         },
                         Element::Notes if in_slide => in_notes = true,
-                        _ if current_paragraph.is_some()
-                            && ns_class == NsClass::Text
-                            && element.local_name().as_ref() == b"note" =>
+                        Element::Other
+                            if ns_class == NsClass::Text
+                                && local.as_ref() == b"note"
+                                && current_paragraph.is_some() =>
                         {
                             // The citation and body belong to the note, not the slide paragraph.
                             Self::skip_animation_subtree(reader, collector)?;
