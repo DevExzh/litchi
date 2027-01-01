@@ -21,6 +21,7 @@ static INLINE: &[PropSpec] = &[
     read("tag", ValueType::Text),
     read("lock", ValueType::Text),
     read("placeholder", ValueType::Bool),
+    super::raw("sdtId", ValueType::Int),
 ];
 
 pub(super) const FORM_FIELD: ElementSpec<Kind> = ElementSpec {
@@ -36,15 +37,18 @@ pub(super) const FORM_FIELD: ElementSpec<Kind> = ElementSpec {
     )
 };
 
-pub(super) const SDT: ElementSpec<Kind> = element(
-    Kind::Sdt,
-    "sdt",
-    &["contentcontrol", "sdt"],
-    &[Kind::Paragraph, Kind::Heading],
-    &[],
-    &["/body/p[N]/sdt[M]", "/body/h[N]/sdt[M]"],
-    INLINE,
-);
+pub(super) const SDT: ElementSpec<Kind> = ElementSpec {
+    identities: &["sdtId"],
+    ..element(
+        Kind::Sdt,
+        "sdt",
+        &["contentcontrol", "sdt"],
+        &[Kind::Paragraph, Kind::Heading],
+        &[],
+        &["/body/p[N]/sdt[M]", "/body/h[N]/sdt[M]"],
+        INLINE,
+    )
+};
 
 pub(in crate::format::odt) fn value(c: &Control, kind: Kind, index: usize) -> Option<Value<'_>> {
     Some(match index {
@@ -72,6 +76,7 @@ pub(in crate::format::odt) fn value(c: &Control, kind: Kind, index: usize) -> Op
         5 => Value::Text(c.tag.as_deref()?.into()),
         6 => Value::Text(c.lock.as_deref().unwrap_or("unlocked").into()),
         7 => Value::Bool(c.placeholder),
+        8 => Value::Int(c.identity()?.parse().ok()?),
         _ => return None,
     })
 }

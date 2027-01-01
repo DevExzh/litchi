@@ -37,6 +37,7 @@ pub struct Control {
     editable: bool,
     display: Range<usize>,
     options: Vec<Range<usize>>,
+    id: Option<String>,
     pub kind: &'static str,
     pub name: Option<String>,
     pub tag: Option<String>,
@@ -121,6 +122,11 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
             kind,
             anchor: None,
             referenced: false,
+            id: if inline {
+                string(tag, p, ns, "id")
+            } else {
+                None
+            },
             name: string(tag, p, ns, if inline { "alias" } else { "name" }),
             tag: string(tag, p, ns, "tag"),
             lock: string(tag, p, ns, "lock"),
@@ -204,6 +210,15 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
 }
 
 impl Control {
+    /// Form field name or Writer's optional native content control identifier.
+    pub fn identity(&self) -> Option<&str> {
+        if self.source.parent == NodeId::BODY {
+            self.name.as_deref()
+        } else {
+            self.id.as_deref()
+        }
+    }
+
     fn read_items(&mut self, body: Body<'_>) -> Result<()> {
         let p = body.prefixes();
         let xml = body.content();

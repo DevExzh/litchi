@@ -329,3 +329,17 @@ fn empty_control_expansion_preserves_unrelated_attributes() {
         );
     }
 }
+
+#[test]
+fn native_control_identity_requires_a_raw_path() {
+    let file = sample("c:id='452'", "First");
+    let path = "/body/p[1]/sdt[@sdtId=452]";
+    assert_eq!(file.get(path).unwrap_err().code(), Code::InvalidPath);
+    let query = litchi_ops::query::raw::query("sdt[@sdtId=452]").unwrap();
+    assert_eq!(file.query(query).unwrap().count(), 1);
+    let raw = litchi_ops::path::raw::path(path).unwrap();
+    assert_eq!(
+        file.get(raw).unwrap().view().text().unwrap().unwrap(),
+        "First"
+    );
+}

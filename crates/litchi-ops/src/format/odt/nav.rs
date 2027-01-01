@@ -328,14 +328,13 @@ impl<'f> Nav<'f> {
                     .map_err(super::core_error)?;
                 let index = match select {
                     Select::Name { name, .. } if kind == Kind::FormField => Some(name),
-                    _ if kind == Kind::FormField => identity(select, "name").flatten(),
-                    _ => None,
+                    _ => identity(select, SPEC.elements[kind as usize].identities[0]).flatten(),
                 };
                 let ordinal = if let Some(name) = index {
                     let mut matches = body.controls().map_err(super::core_error)?[range.clone()]
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| c.name.as_deref() == Some(name));
+                        .filter(|(_, c)| c.identity() == Some(name));
                     let first = matches.next().map(|(i, _)| i);
                     if matches.next().is_some() {
                         return Ok(Lookup::Ambiguous(2));
