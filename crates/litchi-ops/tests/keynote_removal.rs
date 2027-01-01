@@ -180,3 +180,59 @@ fn a_theme_preset_supplies_the_first_or_replacement_table() {
         }
     }
 }
+
+#[test]
+fn hiding_a_placeholder_preserves_other_objects_animations() {
+    use litchi_keynote::{Package, SlideSelector};
+    let builds = |file: &File| {
+        let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let slide = SlideSelector::index(0);
+        let drawables = package.slide_drawable_list(slide).unwrap();
+        package
+            .slide_build_list(slide)
+            .unwrap()
+            .iter()
+            .map(|build| {
+                let target = &drawables[build.drawable().as_index()];
+                (
+                    target.kind(),
+                    target.geometry(),
+                    build.settings().clone(),
+                    build.chunks(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let file = fixture("media-comments-baseline-native.key");
+    let path = "/slide[1]/placeholder[1]";
+    let before = builds(&file);
+    assert!(!before.is_empty());
+    let commit = file.edit(|edit| edit.remove(path)).unwrap();
+    let hidden = reopen(commit.file());
+    assert_eq!(builds(&hidden), before);
+    let visible = hidden
+        .set(path, props! {Key::wire("hidden") => false})
+        .unwrap();
+    assert_eq!(builds(&reopen(&visible)), before);
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn a_slide_style_override_explains_why_a_placeholder_cannot_be_hidden() {
+    let file = fixture("chart-grid-authored-native.key");
+    let path = "/slide[1]/placeholder[1]";
+    let error = file.remove(path).unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .to_string()
+            .contains("slide style")
+    );
+    let error = file
+        .set(path, props! {Key::wire("hidden") => true})
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("hidden"));
+}

@@ -180,8 +180,8 @@ pub(super) struct Pending {
     >,
     /// Root table-cell comments: (slide, table, row, column) → (text, item).
     comments: BTreeMap<(usize, usize, u32, u32), (Option<String>, usize)>,
-    /// Placeholder visibility: (slide, TITLE or BODY) → (hidden, item).
-    visibility: BTreeMap<(usize, usize), (bool, usize)>,
+    /// A hidden flag and its set item, or no item for removal by path.
+    visibility: BTreeMap<(usize, usize), (bool, Option<usize>)>,
     /// What the sets of each staged text touched.
     groups: BTreeMap<Text, TextGroup>,
 }
@@ -1064,7 +1064,7 @@ impl Pending {
                     return Err(key_refusal(node, key));
                 }
                 let hidden = super::super::write::boolean(value, "hidden")?;
-                self.visibility.insert((slide, slot), (hidden, index));
+                self.visibility.insert((slide, slot), (hidden, Some(index)));
             },
             (
                 "slide" | "placeholder" | "notes" | "paragraph" | "shape" | "picture" | "connector"
@@ -1311,7 +1311,7 @@ impl Pending {
             }
         }
         for ((slide, slot), (hidden, index)) in std::mem::take(&mut self.visibility) {
-            let error = |error| (failure(LeafError::KeynotePlaceholder(error)), Some(index));
+            let error = |error| (removal::visibility_error(error, index.is_some()), index);
             let kind = if slot == TITLE {
                 litchi_keynote::slide::placeholder::Kind::Title
             } else {
@@ -2009,7 +2009,7 @@ pub(crate) fn remove(
                 if slot != TITLE && slot != BODY {
                     return Err(removal_gap(node));
                 }
-                pending.visibility.insert((slide, slot), (true, 0));
+                pending.visibility.insert((slide, slot), (true, None));
             },
             "table" => {
                 if line == NONE {

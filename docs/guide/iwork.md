@@ -108,6 +108,11 @@ shapes. Removing an object also removes its animation builds and their
 steps. If another object still needs the target, remove that dependency
 in Keynote first. Charts and groups cannot be removed through these paths.
 
+Removing a title or body placeholder hides it on the slide. Use
+`hidden=false` to show it again. Animations on other objects stay in
+place. If a build targets the placeholder itself or the slide style
+overrides visibility, change that setting in Keynote first.
+
 ## Paragraph boundaries
 
 Pages body text and Keynote text objects follow the paragraph starts in
