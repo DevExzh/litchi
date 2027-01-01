@@ -58,6 +58,7 @@ pub(crate) enum Element {
     /// A text run: a piece of one paragraph with one character format.
     Run {
         shape: ShapeItem,
+        cell: Option<(litchi_core::Position, litchi_core::Position)>,
         paragraph: usize,
         run: usize,
         body: Arc<litchi_ppt::text_edit::TextRuns>,
@@ -855,6 +856,11 @@ fn run_value<'a>(
 
 /// The text runs of a shape node's text body, or `None`.
 pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<Arc<litchi_ppt::text_edit::TextRuns>>> {
+    if let super::node::Item::Paragraph(p) = node.item()
+        && let Some(cell) = &p.cell
+    {
+        return Ok(Some(Arc::clone(&cell.body)));
+    }
     let (Some(shape), Some(item)) = (node.shape(), node.shape_item()) else {
         return Ok(None);
     };

@@ -1,5 +1,6 @@
 //! Find tracked changes that a review leaves alone, and where they are.
 use super::{RevisionKind as Kind, changes::Role};
+use crate::edit::ReviewAction;
 use crate::lexer::{ControlWord as C, Lexer, Token};
 use std::borrow::Cow;
 
@@ -116,7 +117,8 @@ impl Scan {
 
 impl crate::Package {
     /// Tracked changes missing from [`Self::tracked_changes`], for example in
-    /// fields, equations and paragraph properties. The source is read again
+    /// comments and table properties, and those that need Word
+    /// ([`TrackedChange::needs_word`](super::TrackedChange::needs_word)). The source is read again
     /// only if it still contains a control that marks a change.
     ///
     /// # Errors
@@ -150,15 +152,21 @@ impl crate::Package {
     }
 
     fn scan_unlisted(&self, input: &str) -> crate::Result<Vec<UnlistedChange>> {
-        let mut listed: Vec<_> = self
-            .model()
-            .text_provenance()
-            .tracking
-            .iter()
-            .flat_map(|tracking| &tracking.parts)
-            .filter(|part| part.role != Role::Text)
-            .map(|part| part.bytes.clone())
-            .collect();
+        let mut listed = Vec::new();
+        if let Some(t) = &self.model().text_provenance().tracking {
+            listed.extend_from_slice(&t.unchanged);
+            listed.extend(
+                t.parts
+                    .iter()
+                    .filter(|part| matches!(part.role, Role::Mark | Role::Previous))
+                    .filter(|part| {
+                        !t.changes
+                            .get(part.owner as usize)
+                            .is_some_and(|c| c.needs_word(ReviewAction::Reject))
+                    })
+                    .map(|part| part.bytes.clone()),
+            );
+        }
         listed.sort_unstable_by_key(|range| range.start);
         let mut listed = listed.into_iter().peekable();
 

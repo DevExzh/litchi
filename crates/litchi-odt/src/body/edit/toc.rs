@@ -42,7 +42,7 @@ impl ContentsUpdate {
 }
 
 // Split an indexed element at its original tags, including the empty form.
-fn split(element: &str) -> (&str, &str) {
+pub(super) fn split(element: &str) -> (&str, &str) {
     let end = xml::tag_end(element.as_bytes(), 0).unwrap_or(element.len());
     let close = element.rfind("</").unwrap_or(end).max(end);
     (&element[..end], &element[end..close])

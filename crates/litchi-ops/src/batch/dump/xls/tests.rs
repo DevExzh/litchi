@@ -492,6 +492,11 @@ fn page_text_does_not_trial_replay_formatted_cells() {
         )
         .unwrap()
         .set(
+            "/sheet[1]/A2",
+            Props::new().with(Key::wire("font.color"), "#123456"),
+        )
+        .unwrap()
+        .set(
             "/sheet[1]",
             Props::new().with(Key::wire("firstHeader.left"), "Test"),
         )

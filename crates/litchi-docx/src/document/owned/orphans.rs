@@ -25,7 +25,7 @@ fn xml_error() -> Error {
 
 // The relationship an attribute names, also when characters of its
 // identifier are written as references.
-fn named(
+pub(super) fn named(
     attribute: &quick_xml::events::attributes::Attribute<'_>,
     ids: &BTreeSet<String>,
     decoder: quick_xml::encoding::Decoder,
@@ -44,13 +44,39 @@ impl Edit<Package> {
     /// Removing the last reference in a note or comment can also release
     /// a picture or embedded object owned by that story.
     pub(super) fn replace_after_removal(&mut self, name: &str, updated: Vec<u8>) -> Result<()> {
+        self.replace_releasing_parts(name, updated, None)
+            .map(|_| ())
+    }
+
+    pub(super) fn replace_story_runs(
+        &mut self,
+        name: &str,
+        before: &[u8],
+        after: Vec<u8>,
+        check: Option<crate::document::BlockReadback>,
+    ) -> Result<&mut Self> {
+        if std::str::from_utf8(before).is_ok_and(|xml| {
+            xml.contains("drawing") || xml.contains("pict") || xml.contains("object")
+        }) {
+            self.replace_releasing_parts(name, after, check)
+        } else {
+            self.replace_part_with_splices(name, after, check)
+        }
+    }
+
+    fn replace_releasing_parts(
+        &mut self,
+        name: &str,
+        updated: Vec<u8>,
+        check: Option<crate::document::BlockReadback>,
+    ) -> Result<&mut Self> {
         let owner = self.owner(Some(super::StoryTarget::Part(name)))?;
         let before = self.owner_referenced(&owner)?;
-        self.replace_part(name, updated)?;
+        self.replace_part_with_splices(name, updated, check)?;
         if !before.is_empty() {
             self.drop_released(&owner, &before)?;
         }
-        Ok(())
+        Ok(self)
     }
 
     /// The identifiers of the main part's relationships that an attribute of

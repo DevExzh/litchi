@@ -7,7 +7,7 @@
 //! The owner keeps its public facade and semantic models stable while separating
 //! XML codecs, document-level composition, and focused regression coverage.
 
-mod codec;
+pub(crate) mod codec;
 mod model;
 mod package;
 

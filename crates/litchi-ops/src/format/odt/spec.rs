@@ -3,6 +3,7 @@
 //! capability report read.
 
 mod character;
+pub(super) mod controls;
 mod paragraph;
 mod styles;
 
@@ -106,6 +107,12 @@ pub enum Kind {
     Chart,
     /// A packaged object in a body frame.
     Ole,
+    /// A form control declared in the body.
+    FormField,
+    /// A Writer content control in a paragraph or heading.
+    Sdt,
+    /// A tracked change in declaration order (`/revision[N]`).
+    Revision,
 }
 
 impl Kind {
@@ -152,10 +159,13 @@ impl Kind {
             Self::Shape => "shape",
             Self::Equation => "equation",
             Self::Column => "column",
+            Self::Revision => "revision",
             Self::Ruby => "ruby",
             Self::Break => "break",
             Self::Chart => "chart",
             Self::Ole => "ole",
+            Self::FormField => "formfield",
+            Self::Sdt => "sdt",
         }
     }
 
@@ -195,7 +205,7 @@ impl Kind {
     }
 
     /// The number of kinds, for per-kind counters.
-    pub(crate) const COUNT: usize = 38;
+    pub(crate) const COUNT: usize = Self::Revision as usize + 1;
     /// The structural kinds, `Document` through `Metadata`; the parts
     /// follow them.
     pub(crate) const STRUCTURAL: usize = Self::Metadata as usize + 1;
@@ -241,10 +251,13 @@ impl ElementKind for Kind {
             "shape" => Self::Shape,
             "equation" => Self::Equation,
             "col" => Self::Column,
+            "revision" => Self::Revision,
             "ruby" => Self::Ruby,
             "break" => Self::Break,
             "chart" => Self::Chart,
             "ole" => Self::Ole,
+            "formfield" => Self::FormField,
+            "sdt" => Self::Sdt,
             _ => return None,
         })
     }
@@ -285,11 +298,18 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Equation => "equation",
             Self::Column => "col",
+            Self::Revision => "revision",
             Self::Ruby => "ruby",
             Self::Break => "break",
             Self::Chart => "chart",
             Self::Ole => "ole",
+            Self::FormField => "formfield",
+            Self::Sdt => "sdt",
         }
+    }
+
+    fn public_identity(self, key: &str) -> bool {
+        self == Self::Revision && key.eq_ignore_ascii_case("id")
     }
 
     fn ordinal(self) -> u8 {
@@ -679,6 +699,23 @@ pub(crate) static LEVEL_PROPS: &[PropSpec] = &[
     write("italic", ValueType::Bool),
 ];
 
+pub(super) static REVIEW_ACTION: Tokens =
+    Tokens::new("revision action", &["accept", "reject"], &[]);
+pub(super) static REVISION_PROPS: &[PropSpec] = &[
+    read("type", ValueType::Text),
+    read("author", ValueType::Text),
+    read("date", ValueType::Text),
+    read("id", ValueType::Text),
+    read("text", ValueType::Text),
+    prop(
+        "action",
+        ValueType::Token(&REVIEW_ACTION),
+        false,
+        true,
+        false,
+    ),
+];
+
 static RUBY_POSITION: Tokens = Tokens::new("ruby position", &["above", "below"], &[]);
 static RUBY_ALIGN: Tokens = Tokens::new(
     "ruby alignment",
@@ -821,6 +858,7 @@ const PARAGRAPH_CHILDREN: &[Kind] = &[
     K::Frame,
     K::Tab,
     K::Break,
+    K::Sdt,
 ];
 
 const fn element(
@@ -865,6 +903,8 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 K::Field,
                 K::Toc,
                 K::Ruby,
+                K::FormField,
+                K::Revision,
             ],
             &["/"],
             super::document::PROPS,
@@ -1258,28 +1298,24 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/body/ole[N]"],
             OLE,
         ),
+        controls::FORM_FIELD,
+        controls::SDT,
+        ElementSpec {
+            identities: &["id", "type"],
+            ..element(
+                K::Revision,
+                "revision",
+                &["revision"],
+                &[K::Document],
+                &[],
+                &["/revision[N]", "/revision", "/revision[@type=X]"],
+                REVISION_PROPS,
+            )
+        },
     ],
     gaps: &[
-        GapSpec {
-            subject: Subject::ElementWire("revision"),
-            code: crate::Code::UnsupportedCapability,
-            follow_up: "follow-up: ODT tracked changes as revision nodes",
-            reason: "the ODT body index skips text:tracked-changes",
-        },
         read_gap("group"),
-        GapSpec {
-            subject: Subject::ElementWire("formfield"),
-            code: crate::Code::UnsupportedCapability,
-            follow_up: "follow-up: ODT form controls as formfield nodes and their writes",
-            reason: "the ODT body index skips office:forms and its controls",
-        },
         read_gap("settings"),
-        GapSpec {
-            subject: Subject::ElementWire("sdt"),
-            code: crate::Code::UnsupportedPath,
-            follow_up: "none: content controls are DOCX-only",
-            reason: "OpenDocument text has no structured document tags",
-        },
         GapSpec {
             subject: Subject::ElementWire("watermark"),
             code: crate::Code::UnsupportedCapability,
@@ -1370,7 +1406,6 @@ pub(crate) const ABSENT: &[&str] = &[
     "instrText",
     "permStart",
     "ptab",
-    "sdt",
     "series",
     "theme",
 ];
@@ -1384,6 +1419,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "endnote",
     "footer",
     "footnote",
+    "formfield",
     "frame",
     "h",
     "header",
@@ -1394,7 +1430,9 @@ pub(crate) const SETTABLE: &[&str] = &[
     "p",
     "picture",
     "r",
+    "revision",
     "ruby",
+    "sdt",
     "section",
     "style",
     "tab",
@@ -1441,6 +1479,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "comment",
     "endnote",
     "footnote",
+    "formfield",
     "frame",
     "h",
     "hyperlink",
@@ -1450,6 +1489,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "p",
     "picture",
     "r",
+    "sdt",
     "section",
     "style",
     "tab",

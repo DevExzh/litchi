@@ -313,7 +313,12 @@ impl super::Edit {
         let located = super::locate(&self.projected, paragraph.steps())?;
         let start = located.start;
         let before = self.element_bytes(located)?;
-        let spans = crate::picture_spans::picture_spans(&before).map_err(Error::Document)?;
+        let spans = crate::chart::inline::active_pictures(
+            self.projected.xml_bytes(),
+            located.start,
+            &before,
+        )
+        .map_err(Error::Document)?;
         let span = spans
             .get(ordinal.get())
             .ok_or_else(|| refusal(Refusal::RunNotFound))?;

@@ -403,8 +403,52 @@ fn parse_params(walker: &mut RecordWalker<'_, '_>, connection: &mut Connection) 
     }
 }
 
+/// A query table names its connection by ID and its destination by a
+/// worksheet-local name. Leave the walker at the optional refresh records.
+pub(crate) fn query_binding(walker: &mut RecordWalker<'_, '_>) -> Result<(u32, String)> {
+    let begin = walker.required_begin(crate::raw::Kind::new(0x01bf)?, "BrtBeginQsi")?;
+    let mut qsi = Cursor::new(begin.payload(), "BrtBeginQsi", walker.limits());
+    qsi.skip(6)?;
+    let id = qsi.read_u32()?;
+    let name = qsi.read_wide_string()?;
+    qsi.finish()?;
+    Ok((id, name))
+}
+
+impl Parameter {
+    /// A cell parameter ends with one PtgRef3d or, after Excel deletes the
+    /// input, PtgRefErr3d with the old address still present. Excel keeps
+    /// the flags of a relative address, but its coordinates are absolute too.
+    pub(crate) fn cell_token(&self, limits: crate::raw::Limits) -> Option<crate::formula::Token> {
+        use crate::formula::{FormulaStreams, Parser, Token};
+        let Some(ParameterValue::CellFormula(bytes)) = &self.value else {
+            return None;
+        };
+        if bytes.len() != 17 || self.parameter_type != ParameterType::CellReference {
+            return None;
+        }
+        let (formula, 17) = FormulaStreams::parse(bytes, limits).ok()? else {
+            return None;
+        };
+        let (body, []) = formula.parts() else {
+            return None;
+        };
+        let mut tokens = Parser::new(body, limits).parse().ok()?;
+        match tokens.as_slice() {
+            [
+                Token::CellRef3d { .. }
+                | Token::ReferenceError {
+                    sheet_index: Some(_),
+                    is_area: false,
+                },
+            ] => tokens.pop(),
+            _ => None,
+        }
+    }
+}
+
 /// `BrtBeginECParam` payload (MS-XLSB 2.4.63).
-fn parse_param(walker: &mut RecordWalker<'_, '_>, data: &[u8]) -> Result<Parameter> {
+pub(crate) fn parse_param(walker: &mut RecordWalker<'_, '_>, data: &[u8]) -> Result<Parameter> {
     const CONTEXT: &str = "BrtBeginECParam";
     let mut cursor = Cursor::new(data, CONTEXT, walker.limits());
     let flags = cursor.read_u16()?;
@@ -422,7 +466,11 @@ fn parse_param(walker: &mut RecordWalker<'_, '_>, data: &[u8]) -> Result<Paramet
     let tail = &data[cursor.position()..];
     let prompt = if pbt == PBT_CELL_REFERENCE
         && tail.len() == 17
-        && tail.starts_with(&[9, 0, 0, 0, crate::formula::ptg_types::PTG_REF_3D])
+        && tail.starts_with(&[9, 0, 0, 0])
+        && matches!(
+            tail[4],
+            crate::formula::ptg_types::PTG_REF_3D | crate::formula::ptg_types::PTG_REF_ERR_3D
+        )
         && tail.ends_with(&[0; 4])
     {
         None

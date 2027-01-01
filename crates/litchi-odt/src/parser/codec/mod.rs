@@ -11,6 +11,5 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-pub(super) use wire::{
-    correlate_change_ranges, parse_change_declarations, parse_comments, parse_sections,
-};
+pub(crate) use wire::{correlate_change_ranges, parse_change_declarations};
+pub(super) use wire::{parse_comments, parse_sections};

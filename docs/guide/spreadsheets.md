@@ -30,6 +30,10 @@ Deleting a populated line removes its cells. A formula that loses its
 entire input gets a `#REF!` reference. Select a line outside an array
 formula or what-if table to avoid splitting its results.
 
+Insert or remove a line within an XLS frozen heading to resize it.
+At least one line stays frozen. To unfreeze the sheet, set `freeze=none`.
+Split panes keep their screen positions.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
@@ -52,9 +56,22 @@ omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
 cells. Excel recalculates them on open with automatic calculation enabled.
 In manual mode, recalculate the workbook in Excel.
 
+In XLSX, changing an input clears stored results of dependent formulas,
+including formulas in worksheets encoded in UTF-16, ISO-8859-1,
+Windows-1252 or US-ASCII. Litchi saves changed worksheets as UTF-8 and
+keeps the original bytes of untouched worksheets.
+
+To set XLS cell colors, use `font.color=#123456` or `fill=#332255`.
+Litchi uses a free entry in the workbook's 56-color palette when needed.
+If all entries are in use, the command warns which nearest color it used.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
+
+In XLS, a formula such as `FutureTax+1` keeps the name even if it has
+no definition. Excel evaluates the missing name as `#NAME?`. Set
+`ref=5` on `/namedrange[FutureTax]` to define it for all formulas using it.
 
 In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
 classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`
@@ -550,8 +567,14 @@ Enter a formula as it should appear in the first selected cell on each
 sheet. With the same bounds, `formula=B2*$A$1` on column F writes
 `B2*$A$1` in F2 and `B8*$A$1` in F8. Read the results on the individual
 cells. You can set layout properties such as `width` or `height` in the
-same command. For a different span, or to write dates, true/false values or
-numbers as text with `type`, select an explicit cell range.
+same command.
+
+Use `type` with `value` to choose how Excel stores it. For example,
+`type=string` keeps the leading zeros in `value=007`. Other choices include
+`number`, `boolean` and `date`. Giving only `type` converts the existing
+values individually and leaves empty cells alone. Replace formulas with
+values before converting them. For more than 65,536 cells, split the fill
+into smaller ranges such as `/Sheet1/C2:C5000`.
 
 The fill replaces headings and hidden cells in the span too. It is refused
 without any change if it would write into the covered part of a merged
@@ -631,8 +654,10 @@ end unless you give an insertion position.
 The copy keeps cells, formatting, formulas, local names, merges, validation
 rules, notes, drawings and charts. A workbook name that refers only to the
 source sheet becomes a local name on the copy unless a local definition
-already takes precedence. Ordinary tables receive new names and
-IDs. Use Excel to copy a worksheet with a VBA code name, linked tables,
+already takes precedence. Tables receive new names and IDs. The copy
+has its own query outputs, including those in tables, and uses the original
+workbook connections and their parameters. Use Excel to copy a worksheet
+with a VBA code name, XML mappings, a table linked directly to a connection,
 pivot reports or embedded objects. Turn off shared-workbook revision
 tracking before changing the tab order.
 
@@ -651,14 +676,19 @@ only. Changing an input, a heading or the formula under test clears the
 table’s stored results and the results of formulas that read them. Excel
 recalculates them when it opens the workbook.
 
-Inserting, moving or removing rows or columns can split a shared formula
-into individual formulas. Keep an array together and keep a what-if table
-with its headings. Change the table’s inputs before deleting their cells.
+Moving or renaming a sheet keeps its shared and array formulas together.
+When a sheet is removed, references to it in surviving groups become
+`#REF!`. A shared formula can move with its inputs. When a row or
+column edit splits the group or requires different references for
+individual cells, each member gets its own formula. Keep an array
+together and keep a what-if table with its headings. Change the
+table’s inputs before deleting their cells.
 When a worksheet table moves as a whole, references in calculated columns
 and totals follow the moved cells.
 If a row contains an unrecognized cell record, you can still replace an
 existing ordinary number in the row or remove cells in other rows when
-shared strings do not need to be renumbered.
+shared strings do not need to be renumbered. You can shift the row as a
+whole or edit columns to the right of all its recorded column spans.
 
 Removing a defined name or clearing a print area updates references in
 calculated columns and totals. If a formula could refer to a name whose
@@ -691,8 +721,11 @@ a table backed by a query. Both standalone queries and table queries go
 with their sheet. Excel import connections go with the last query that
 uses them. Power Query connections and connections used by other tables
 or XML maps stay in the workbook.
-Cell parameters in connections follow the referenced sheet. If the sheet
-is removed, a direct cell parameter keeps a deleted sheet reference.
+Direct cell parameters in connections follow sheet changes and row or
+column edits. Deleting the input cell or its sheet leaves a broken
+reference. A standalone query with a simple named output range follows
+that range. Use Excel to remove the entire output or change a query with
+its own sort or an unrecognized extension.
 References to a removed table in cells, defined names and calculated
 columns become `#REF!`. Excel recalculates the results on opening.
 Remove cell parameters in Excel before deleting a Power Query's last output.

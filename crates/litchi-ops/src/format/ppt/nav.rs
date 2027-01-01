@@ -49,6 +49,9 @@ pub(crate) struct Nav<'f> {
     file: &'f Ppt,
     links: Links<'f>,
     pub(super) removing: bool,
+    /// The selector names a table, row or cell, so it also reaches the text
+    /// inside cells.
+    pub(super) cell_text: bool,
 }
 
 impl<'f> Nav<'f> {
@@ -58,6 +61,7 @@ impl<'f> Nav<'f> {
             charts: super::chart::Domain::Strict,
             links: Links::Resolved,
             removing: false,
+            cell_text: false,
         }
     }
 
@@ -236,6 +240,12 @@ impl<'f> Nav<'f> {
                 })
             },
             (Item::Shape(shape), Kind::Paragraph) => self.paragraph(parent, shape, step.select),
+            (Item::Element(element), Kind::Paragraph) => match element.as_ref() {
+                super::elements::Element::Cell { shape, .. } => {
+                    self.paragraph(parent, shape, step.select)
+                },
+                _ => Ok(Lookup::NotApplicable),
+            },
             (Item::Shape(shape), Kind::Row | Kind::Col) if shape.kind == Kind::Table => {
                 self.table_band(parent, shape, kind, step.select)
             },
@@ -459,13 +469,18 @@ impl<'f> Nav<'f> {
         let Some(native) = parent.shape() else {
             return Ok(Lookup::Missing);
         };
-        let Some(text) = native.paragraph_text() else {
+        let cell = super::node::CellText::read(parent)?;
+        let Some(text) = cell
+            .as_ref()
+            .map(|c| c.body.text())
+            .or_else(|| native.paragraph_text())
+        else {
             return Ok(Lookup::NotApplicable);
         };
         let index = match select {
             Select::None => 0,
             Select::Ordinal(position) => position.get(),
-            Select::Last => paragraph_count(native) - 1,
+            Select::Last => text.matches('\r').count(),
             _ => return Ok(Lookup::NotApplicable),
         };
         let mut start = 0;
@@ -480,6 +495,7 @@ impl<'f> Nav<'f> {
             parent.file(),
             parent.steps(),
             shape.clone(),
+            cell,
             index,
             bytes,
         )))
@@ -703,6 +719,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 self.charts,
                 self.links,
                 self.removing,
+                self.cell_text,
             ))
         })
     }
@@ -896,6 +913,10 @@ pub(crate) fn run_node<'f>(
         PathStep::at(Kind::Run.name(), Position::new(run)),
         super::elements::Element::Run {
             shape: shape.clone(),
+            cell: match paragraph_node.item() {
+                Item::Paragraph(p) => p.cell.as_ref().map(|c| c.position),
+                _ => None,
+            },
             paragraph,
             run,
             body,

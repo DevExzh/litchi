@@ -50,16 +50,18 @@ impl<'a> References<'a> {
             .max()
             .unwrap_or(0);
         for table in book.tables_on_sheet(sheet) {
-            if table.table_type != crate::package::table::Type::Range
-                || table.connection_id.is_some()
-            {
-                return Err(refused("copy sheets with linked tables in Excel"));
-            }
             let base = table
                 .display_name
                 .as_ref()
                 .or(table.name.as_ref())
                 .ok_or_else(|| refused("a table has no name. Name it in Excel first"))?;
+            if table.table_type == crate::package::table::Type::Xml || table.connection_id.is_some()
+            {
+                return Err(Error::GridDependency {
+                    reason: format!("copy linked table {base:?} in Excel").into_boxed_str(),
+                    placement: false,
+                });
+            }
             let name = loop {
                 id = id
                     .checked_add(1)
@@ -200,7 +202,8 @@ impl<'a> References<'a> {
         Ok(())
     }
 
-    pub(super) fn table(&self, source: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn table(&self, part: &dyn litchi_opc::Part) -> Result<Vec<u8>> {
+        let source = part.blob();
         let limits = self.book.raw_limits_value();
         let mut out = Vec::new();
         let mut records = Records::new(source, limits);
@@ -208,8 +211,32 @@ impl<'a> References<'a> {
             let r = r?;
             if r.kind() == kind::BEGIN_LIST {
                 let mut cursor = crate::raw::Cursor::new(r.payload(), "BrtBeginList", limits);
-                cursor.skip(20)?;
+                cursor.skip(16)?;
+                let query = cursor.read_u32()? == crate::package::table::Type::QueryTable as u32;
                 let old = cursor.read_u32()?;
+                if query
+                    && part
+                        .rels()
+                        .iter()
+                        .filter(|edge| {
+                            !edge.is_external()
+                                && matches!(
+                                    edge.reltype(),
+                                    super::children::QUERY | super::children::STRICT_QUERY
+                                )
+                        })
+                        .count()
+                        != 1
+                {
+                    return Err(Error::GridDependency {
+                        reason: format!(
+                            "repair the query link of {} in Excel before copying the sheet",
+                            part.partname()
+                        )
+                        .into_boxed_str(),
+                        placement: false,
+                    });
+                }
                 let (_, new, name) = self
                     .tables
                     .iter()
