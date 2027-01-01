@@ -7,8 +7,12 @@ use litchi_ooxml_common::mce::InScopeNamespaces;
 use std::sync::Arc;
 
 pub(in crate::format::docx::structure) enum Side<'a> {
-    Add,
-    Remove,
+    /// Whether an empty paragraph was added before and after the block.
+    Add([bool; 2]),
+    /// The paragraph mark stays when Word needs it between two tables.
+    Remove {
+        keep: bool,
+    },
     Exchange(&'a [u8]),
 }
 
@@ -42,8 +46,16 @@ pub(in crate::format::docx::structure) fn record(
     };
     meta.record(&xml, ns, limits, budget, &records, ids, &mut |writer| {
         if matches!(path.steps().last(), Some(ElementStep::Table(_))) {
-            let mut rows =
-                super::table::transfer(&xml, span.clone(), ns, matches!(side, Side::Add), writer)?;
+            let mut rows = super::table::transfer(
+                &xml,
+                span.clone(),
+                ns,
+                matches!(side, Side::Add(_)),
+                writer,
+            )?;
+            if let Side::Add([left, right]) = side {
+                separators(&xml, &span, ns, left, right, writer, &mut rows)?;
+            }
             if let Side::Exchange(incoming) = side {
                 let added = super::table::transfer(incoming, 0..incoming.len(), ns, true, writer)?;
                 let bytes = super::main_part::splice(incoming, added, budget)?;
@@ -70,7 +82,7 @@ pub(in crate::format::docx::structure) fn record(
             Ok(())
         })?;
         match side {
-            Side::Add => {
+            Side::Add(_) => {
                 let id = (writer.allocate)()?;
                 mark::Cursor::new(doc, &[], &records).insert(
                     *p,
@@ -84,7 +96,7 @@ pub(in crate::format::docx::structure) fn record(
                     &mut edits,
                 )?;
             },
-            Side::Remove if label.is_none() => {
+            Side::Remove { keep: false } if label.is_none() => {
                 mark::delete(
                     doc,
                     &[(*p, false)],
@@ -98,7 +110,7 @@ pub(in crate::format::docx::structure) fn record(
             _ => {},
         }
         let mut deleted = Vec::new();
-        if !matches!(side, Side::Add) {
+        if !matches!(side, Side::Add(_)) {
             let mut prior = None;
             for run in &runs {
                 if let Some(end) = prior {
@@ -140,7 +152,7 @@ pub(in crate::format::docx::structure) fn record(
         }
         if let (Some(first), Some(last)) = (runs.first(), runs.last()) {
             let range = first.start..last.end;
-            if matches!(side, Side::Add) {
+            if matches!(side, Side::Add(_)) {
                 writer.wrapper("ins", &old[range.clone()], &mut content)?;
             } else {
                 writer.wrapper("del", &deleted, &mut content)?;
@@ -160,6 +172,47 @@ pub(in crate::format::docx::structure) fn record(
         }
         Ok(edits)
     })
+}
+
+/// Rejecting an inserted table also removes the empty paragraphs that kept it
+/// apart from its neighbours. The last paragraph of a cell has to stay.
+fn separators(
+    xml: &[u8],
+    table: &std::ops::Range<usize>,
+    ns: &str,
+    left: bool,
+    right: bool,
+    writer: &mut change::Writer<'_>,
+    edits: &mut Vec<(std::ops::Range<usize>, Vec<u8>)>,
+) -> Result<()> {
+    let empty = format!(r#"<w:p xmlns:w="{ns}"/>"#);
+    let after = table.end + empty.len();
+    let right = right
+        && xml
+            .get(after..)
+            .is_some_and(|rest| !rest.trim_ascii_start().starts_with(b"</"));
+    for (add, start) in [
+        (left, table.start.checked_sub(empty.len())),
+        (right, Some(table.end)),
+    ] {
+        let Some(start) = start.filter(|_| add) else {
+            continue;
+        };
+        let range = start..start + empty.len();
+        if xml.get(range.clone()) != Some(empty.as_bytes()) {
+            return Err(complex());
+        }
+        let id = (writer.allocate)()?;
+        let attributes = &writer.attributes;
+        edits.push((
+            range,
+            format!(
+                r#"<w:p xmlns:w="{ns}"><w:pPr><w:rPr><w:ins {attributes} w:id="{id}"/></w:rPr></w:pPr></w:p>"#
+            )
+            .into_bytes(),
+        ));
+    }
+    Ok(())
 }
 
 fn complex() -> crate::Error {

@@ -273,6 +273,7 @@ impl<'a> Transfer<'a> {
         let mut at = None;
         let doc = self.doc;
         self.change(owner, &mut |snapshot, ids| {
+            let (_, _, edges) = snapshot.paste_slot(paste.step, paste.parent, paste.anchor)?;
             let (xml, raw) = paste.insert(snapshot, matches!(owner, Owner::Box(_)))?;
             if at.replace(raw).is_some_and(|p| p != raw) {
                 return Err(refusal("match both versions of the text box in Word first"));
@@ -286,7 +287,7 @@ impl<'a> Transfer<'a> {
                 return tracked::record(
                     tree.source(),
                     &paste.parent.child(step),
-                    Side::Add,
+                    Side::Add(edges),
                     doc.property_package()?.semantic_limits(),
                     paste.budget,
                     &mut || ids.take().map(i64::from),
@@ -330,7 +331,9 @@ impl<'a> Transfer<'a> {
             if let Some(ids) = ids {
                 let side = replacement
                     .as_ref()
-                    .map_or(Side::Remove, |(_, bytes)| Side::Exchange(bytes));
+                    .map_or(Side::Remove { keep: edges[0] }, |(_, bytes)| {
+                        Side::Exchange(bytes)
+                    });
                 return tracked::record(
                     &source,
                     path,

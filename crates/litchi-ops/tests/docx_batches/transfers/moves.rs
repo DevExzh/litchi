@@ -644,3 +644,85 @@ fn a_tracked_nested_table_moves_with_its_rows() {
         );
     }
 }
+
+#[test]
+fn reviewing_a_tracked_transfer_keeps_neighbouring_tables_apart() {
+    let file = setup()
+        .batch(
+            items(
+                r#"[
+        {"command":"add","parent":"/body","type":"p","props":{"text":"between"}},
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"last"}},
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"top"}},
+        {"command":"add","parent":"/header[1]","type":"p","props":{"text":"end"}},
+        {"command":"move","path":"/body/tbl[3]","to":"/header[1]","index":1},
+        {"command":"set","path":"/","props":{"trackChanges":true}}
+    ]"#,
+            ),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let kinds = |file: &litchi_ops::File, part: &str| {
+        let xml = String::from_utf8(parts(file).remove(part).unwrap()).unwrap();
+        let (mut depth, mut kinds) = (0, String::new());
+        for tag in xml.split('<') {
+            if tag.starts_with("w:tbl>") || tag.starts_with("w:tbl ") {
+                depth += 1;
+                kinds.push('t');
+            } else if tag.starts_with("/w:tbl>") {
+                depth -= 1;
+            } else if depth == 0
+                && (tag.starts_with("w:p>") || tag.starts_with("w:p ") || tag.starts_with("w:p/"))
+            {
+                kinds.push('p');
+            }
+        }
+        kinds
+    };
+    let paragraph = file
+        .query("p:contains(between)")
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .to_string();
+    for (command, part) in [
+        (
+            r#"[{"command":"move","path":"/body/tbl[1]","before":"/header[1]/tbl[1]"}]"#.to_owned(),
+            "word/header1.xml",
+        ),
+        (
+            r#"[{"command":"move","path":"/body/tbl[1]","after":"/header[1]/tbl[1]"}]"#.to_owned(),
+            "word/header1.xml",
+        ),
+        (
+            format!(r#"[{{"command":"move","path":"{paragraph}","to":"/footer[1]"}}]"#),
+            "word/document.xml",
+        ),
+    ] {
+        let pending = check(&file, &command);
+        let plain = file
+            .set(
+                "/",
+                litchi_ops::Props::from_wire([("trackChanges", "false")]),
+            )
+            .unwrap();
+        let plain = check(&plain, &command);
+        for (action, expected) in [("accept", &plain), ("reject", &file)] {
+            let reviewed = pending
+                .set(
+                    "/revision",
+                    litchi_ops::Props::from_wire([("action", action)]),
+                )
+                .unwrap();
+            assert_eq!(
+                kinds(&reviewed, part),
+                kinds(expected, part),
+                "{action} {command}"
+            );
+            assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+        }
+    }
+}
