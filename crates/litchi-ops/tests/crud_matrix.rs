@@ -137,6 +137,7 @@ const SPECS: &[Spec] = &[
             "libreoffice-core/sd/qa/unit/data/pptx/tdf163852.pptx",
             "ooxml/pptx/shape-glow-effect.pptx",
             "ooxml/pptx/shapes.pptx",
+            "ooxml/pptx/shape-soft-edges.pptx",
             "ooxml/pptx/radar-chart.pptx",
             "libreoffice-core/oox/qa/unit/data/tdf131082.pptx",
             "ooxml/pptx/connectorConnection.pptx",
@@ -2822,7 +2823,7 @@ fn run_format(spec: &Spec) -> Report {
         let name = element.name().to_owned();
         report.order.push(name.clone());
         let read = instances(element, &fixtures, &walked, false);
-        let found = instances(element, &fixtures, &walked, true);
+        let mut found = instances(element, &fixtures, &walked, true);
         found_by_element.push(found.clone());
         let claim = |verb: &str| element_claim(&caps, element, verb);
         let mut cells: Vec<(&'static str, Observed)> = Vec::new();
@@ -3000,6 +3001,11 @@ fn run_format(spec: &Spec) -> Report {
         } else {
             let mut errors = Errors::default();
             let mut removed = None;
+            // Every generated deck uses its first master. Reach the spare
+            // designs before the bounded scan exhausts those first masters.
+            if spec.format == FileFormat::Pptx && name == "slideMaster" {
+                found.sort_by_key(|instance| instance.path.ends_with("[1]"));
+            }
             // Keep the scan bounded, but reach a later sibling when the
             // first candidate is structurally non-removable (for example,
             // Pages' required first section).

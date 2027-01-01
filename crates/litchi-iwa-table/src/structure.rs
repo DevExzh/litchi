@@ -105,6 +105,11 @@ impl From<litchi_numbers_wire::table_topology::Error> for Fault {
         use litchi_numbers_wire::table_topology::Error as E;
         match error {
             E::Unsupported => Self::Unsupported,
+            E::IdentityLimit { observed, maximum } => Self::Limit {
+                kind: FaultLimit::Identifiers,
+                observed: observed as u64,
+                maximum: maximum as u64,
+            },
             E::Allocation { amount } => Self::Allocation { amount },
             _ => Self::Invalid,
         }

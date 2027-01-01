@@ -20,6 +20,8 @@ mod note_order;
 #[cfg(feature = "odt")]
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
+mod picture;
+#[cfg(any(feature = "odt", feature = "rtf"))]
 mod retained;
 #[cfg(any(feature = "odt", feature = "rtf"))]
 mod revision;
@@ -150,10 +152,9 @@ pub fn doc_to_docx(
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
-    let mut resources = model::CompositionResources::default();
-    let (document, text) = from_doc::read(source, &mut recorder, Some(&mut resources))?;
-    audit_source_doc_shape(source, &document, text, &mut recorder)?;
-    let package = write_docx((document, resources), &mut recorder)?;
+    let (document, text) = from_doc::read(source, &mut recorder, true)?;
+    audit_source_doc_shape(source, &document.0, text, &mut recorder)?;
+    let package = write_docx(document, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -161,7 +162,7 @@ fn write_docx(
     (mut document, mut resources): model::Composition,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_docx::Package> {
-    prepare_images(&mut document, recorder)?;
+    prepare_images(&mut document, &resources, recorder)?;
     // A part too large for the package's own reader is refused here, as
     // `litchi_docx::Error::ComposeLimit`, before any output exists.
     let compose_options = litchi_docx::compose::Options::new()
@@ -226,9 +227,12 @@ fn fit_font_table(table: &mut litchi_docx::font::Table) -> Result<()> {
 }
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
-fn read_doc(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<model::Document> {
-    let (model, main_source_text) = from_doc::read(package, recorder, None)?;
-    audit_source_doc_shape(package, &model, main_source_text, recorder)?;
+fn read_doc(
+    package: &litchi_doc::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<model::Composition> {
+    let (model, main_source_text) = from_doc::read(package, recorder, false)?;
+    audit_source_doc_shape(package, &model.0, main_source_text, recorder)?;
     Ok(model)
 }
 
@@ -1059,8 +1063,15 @@ fn compose_header_textbox_content(document: &model::Document) -> String {
 
 /// Re-encodes every picture a DOCX package cannot hold, or empties it so
 /// the writer leaves it out; each is reported.
-fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -> Result<()> {
+fn prepare_images(
+    document: &mut model::Document,
+    resources: &model::CompositionResources,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
     for (index, image) in document.images.iter_mut().enumerate() {
+        if resources.picture_crops.resolve(index).0 != index {
+            continue;
+        }
         let kind = bridge::report_kind(image.kind);
         let location = Location::Image { index };
         let prepared = crate::shared::image::prepare(
@@ -1096,12 +1107,12 @@ fn doc_composition(
     // The DOC reader counts paragraphs, styles, lists and tables while
     // lowering them. Include its field and drawing placements as well.
     let mut counts = Recorder::new(recorder.options());
-    bridge::count(&document, &mut counts);
+    bridge::count(&document.0, &mut counts);
     let counts = counts.finish(()).report;
     for category in [Category::Fields, Category::Images, Category::Shapes] {
         recorder.converted(category, counts.converted(category));
     }
-    Ok((document, Default::default()))
+    Ok(document)
 }
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
@@ -1677,8 +1688,8 @@ mod tests {
     fn a_table_story_audit_keeps_the_entire_native_text() {
         let source = fixture("commented-table.doc");
         let options = Options::new();
-        let (mut model, cached) =
-            from_doc::read(&source, &mut Recorder::new(&options), None).unwrap();
+        let ((mut model, _), cached) =
+            from_doc::read(&source, &mut Recorder::new(&options), false).unwrap();
         let text = cached.expect("the table required the complete main story");
         assert!(!text.is_empty());
         assert_eq!(

@@ -91,6 +91,13 @@ impl NewPicture {
         litchi_ooxml_common::picture::svg_root(data).is_some()
     }
 
+    /// The intrinsic width and height of an SVG in EMUs, if present in
+    /// its absolute dimensions or view box.
+    #[must_use]
+    pub fn svg_dimensions(data: &[u8]) -> Option<(i64, i64)> {
+        svg::size(data)?
+    }
+
     /// The raster image that stands for an SVG one.
     #[must_use]
     pub fn with_fallback(mut self, data: Vec<u8>) -> Self {

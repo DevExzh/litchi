@@ -29,13 +29,9 @@ use crate::{Placement, Result};
 fn coalescible(kind: &str, key: &str) -> bool {
     matches!(
         (kind, key),
-        ("slide", "hidden")
-            | ("placeholder" | "notes" | "shape" | "paragraph", "text")
-            | (
-                "placeholder" | "shape" | "picture",
-                "x" | "y" | "width" | "height" | "rotation"
-            )
-    )
+        ("slide", "hidden") | ("placeholder" | "notes" | "shape" | "paragraph", "text")
+    ) || (super::write::frame::supported(kind, key)
+        && (kind != "audio" || matches!(key, "x" | "y")))
 }
 
 /// The tree item a set of `props` on `target` stages, when a run can stage
@@ -283,9 +279,17 @@ impl Run {
         self.admit(index)?;
         let Self { base, pending, .. } = self;
         let node = Node::new(base, node);
+        let frame = pending.frame(&node);
         let mut changed = false;
         for (key, value) in props.iter() {
-            changed |= pending.stage_set(base, &node, key.as_str(), value, index)?;
+            match pending.stage_set(base, &node, key.as_str(), value, index) {
+                Ok(staged) => changed |= staged,
+                Err(error) => {
+                    // A retry without the refused key starts from here.
+                    pending.restore_frame(&node, frame);
+                    return Err(error);
+                },
+            }
         }
         Ok(changed)
     }

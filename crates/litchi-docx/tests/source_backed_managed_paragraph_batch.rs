@@ -894,3 +894,28 @@ fn managed_bulk_controls_publish_reopen_and_restore_the_exact_archive() {
     assert_eq!(inverse_budget.used(Resource::Memory), 0);
     assert_eq!(inverse_budget.used(Resource::Objects), 0);
 }
+
+#[test]
+fn managed_batch_keeps_both_note_references_around_a_changed_middle() {
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>à</w:t><w:footnoteReference w:id="1"/></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>β</w:t></w:r><w:r><w:endnoteReference w:id="2"/><w:t>猫</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let bytes = archive_fixture(xml.as_bytes(), false);
+    let (_budget, _cancel, package) = managed(bytes.clone());
+    let mut edit = package.edit().unwrap();
+    edit.replace_body_paragraph_texts(&[ParagraphTextReplacement::new(Position::new(0), "àone猫")])
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let mut output = Vec::new();
+    let publication = package.publish_with_inverse(&mut output, &commit).unwrap();
+    assert_eq!(
+        part_bytes(&output, MAIN),
+        xml.replace('β', "one").as_bytes()
+    );
+    let (_budget, _cancel, reopened) = managed(output);
+    let mut restored = Vec::new();
+    reopened
+        .publish_inverse(&mut restored, &publication)
+        .unwrap();
+    assert_eq!(restored, bytes);
+}

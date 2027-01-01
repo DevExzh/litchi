@@ -43,6 +43,8 @@ pub(crate) struct Nav<'f> {
     docx: &'f Docx,
     inline_controls: bool,
     stories: bool,
+    // A shallow list may still select individual notes within either collection.
+    shallow_stories: Option<[bool; 2]>,
 }
 
 fn names_story(bits: u128) -> bool {
@@ -65,6 +67,7 @@ impl<'f> Nav<'f> {
             docx,
             inline_controls: true,
             stories: true,
+            shallow_stories: None,
         }
     }
 
@@ -81,8 +84,20 @@ impl<'f> Nav<'f> {
             .iter()
             .any(|c| KindSet::from_bits(c.kinds).contains(Kind::Sdt));
         // An unscoped paragraph or run query stays in the main story.
-        self.stories = KindSet::from_bits(plan.wanted).contains(Kind::Hyperlink)
-            || plan.compounds.iter().any(|c| names_story(c.kinds));
+        let wanted = KindSet::from_bits(plan.wanted);
+        let links = wanted.contains(Kind::Hyperlink);
+        self.stories = links || plan.compounds.iter().any(|c| names_story(c.kinds));
+        // In a list such as `footnote, r` only the story itself can
+        // match. A :has predicate still walks its own descendants.
+        self.shallow_stories = (self.stories
+            && !links
+            && !plan.is_scoped()
+            && plan.top.len() > 1
+            && plan.top.iter().all(|&id| plan.chains[id as usize].len == 1))
+        .then_some([
+            wanted.contains(Kind::Footnote),
+            wanted.contains(Kind::Endnote),
+        ]);
         crate::query::walk::Walk::new(self, plan)
     }
 }
@@ -861,6 +876,14 @@ impl<'f> Inspect<'f> for Nav<'f> {
     }
 
     fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {
+        if let Some([footnote, endnote]) = self.shallow_stories {
+            match node.kind {
+                Kind::Footnotes => return !footnote,
+                Kind::Endnotes => return !endnote,
+                Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote => return true,
+                _ => {},
+            }
+        }
         node.kind == Kind::Paragraph
             && !self.inline_controls
             && !Kind::Paragraph

@@ -70,11 +70,8 @@ impl Edit {
         change: &BackgroundEdit,
     ) -> Result<bool> {
         self.ensure_ready()?;
-        let (part, ty) = match layout {
-            None => (self.master_part(master)?, ct::PML_SLIDE_MASTER),
-            Some(layout) => (self.layout_part(master, layout)?, ct::PML_SLIDE_LAYOUT),
-        };
-        self.background(&[part], ty, change)
+        let part = self.design_part(master, layout)?;
+        self.background(&[part.part_name], part.content_type, change)
     }
 
     fn background(&mut self, parts: &[PackURI], ty: &str, change: &BackgroundEdit) -> Result<bool> {

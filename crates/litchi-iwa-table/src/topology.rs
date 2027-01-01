@@ -1,7 +1,7 @@
-//! The shared table-topology engine: inserting and removing one table row
+//! The shared table-topology engine: inserting, removing or reordering a row
 //! or column (lifted from `litchi-numbers` for Pages and Keynote).
 //!
-//! An axis edit moves every cell after the edited index. [`publish`]
+//! An axis edit moves every cell along the affected interval. [`publish`]
 //! rewrites, in one staged working set over the exact source:
 //!
 //! - the stored rows of every storage tile (a row edit renumbers the rows
@@ -29,6 +29,7 @@
 //! typed [`Unsupported`] reason so a failed edit never publishes.
 
 mod layout;
+mod reorder;
 mod shift;
 
 pub use layout::{
@@ -97,6 +98,10 @@ pub enum Unsupported {
     /// A chart or another non-table owner reads the table, or a formula
     /// reads it through legacy UUID ranges or UUID references.
     ReferencedByOtherOwners,
+    /// A reorder targeted a locked drawable.
+    Locked,
+    /// A range would split into disjoint cells.
+    SplitRange,
     /// The table has merged cells.
     Merges,
     /// The table has filtered rows or an active filter.
@@ -134,7 +139,11 @@ impl fmt::Display for Unsupported {
         formatter.write_str(match self {
             Self::Formulas => "calculation dependencies the coordinate shift does not rewrite",
             Self::ReferencedByOtherOwners => "charts or other owners elsewhere that read the table",
-            Self::Merges => "merged cells",
+            Self::Locked => "locked tables. Unlock the table first",
+            Self::SplitRange => {
+                "a formula range that would split. Choose a position that keeps it contiguous"
+            },
+            Self::Merges => "merged cells. Unmerge the affected range first",
             Self::Filters => "filters",
             Self::Categories => "categories",
             Self::Pivot => "pivot tables",
@@ -320,7 +329,7 @@ impl Step {
     pub const fn removed(self) -> Option<u32> {
         match self.edit {
             AxisEdit::Remove(index) => Some(index),
-            AxisEdit::Insert(_) => None,
+            AxisEdit::Insert(_) | AxisEdit::Reorder(_) => None,
         }
     }
 }
@@ -520,6 +529,12 @@ fn check_features<P: TableLeaf>(
     info: &[u8],
     step: Step,
 ) -> Result<(), Error> {
+    if matches!(step.edit, AxisEdit::Reorder(_))
+        && let Some(drawable) = single_bytes(info, 1)?
+        && single_varint(drawable, 5)?.unwrap_or(0) != 0
+    {
+        return Err(refuse(Unsupported::Locked));
+    }
     if single_varint(model, 40)?.unwrap_or(0) != 0 {
         return Err(refuse(Unsupported::Filters));
     }
@@ -583,7 +598,8 @@ fn check_features<P: TableLeaf>(
             return Err(refuse(Unsupported::Merges));
         }
     }
-    if let Some(owner) = single_bytes(model, 47)?
+    if !matches!(step.edit, AxisEdit::Reorder(_))
+        && let Some(owner) = single_bytes(model, 47)?
         && let Some(formulas) = single_bytes(owner, 2)?
         && !repeated_bytes(formulas, 3)?.is_empty()
     {
@@ -894,19 +910,36 @@ fn patch_cell<P: TableLeaf>(
     let bytes = litchi_numbers_wire::table_write::tile_cell(&current, local, patch.column, &limits)
         .map_err(layout)?
         .ok_or(Error::InvalidSource)?;
-    let mut cell = litchi_numbers_wire::BncCell::parse(&bytes, &limits)
-        .map_err(|_error| Error::InvalidSource)?;
     let mut released = None;
-    if let Some(key) = patch.formula_key {
-        cell.set_formula_identifier(key)
+    let cell_bytes = if patch.clear_cache {
+        use litchi_numbers_wire::{BncCellView, StoredValue};
+        let view =
+            BncCellView::parse(&bytes, &limits).map_err(|_| refuse(Unsupported::StorageLayout))?;
+        let StoredValue::Formula(key) = view.stored_value() else {
+            return Err(Error::InvalidSource);
+        };
+        released = view.formula_text_key();
+        let rewritten = view
+            .rewrite_formula_without_cache(key, &limits)
+            .map_err(|_| refuse(Unsupported::StorageLayout))?;
+        if rewritten == bytes {
+            return Ok(None);
+        }
+        rewritten
+    } else {
+        let mut cell = litchi_numbers_wire::BncCell::parse(&bytes, &limits)
             .map_err(|_error| Error::InvalidSource)?;
-    }
-    if patch.error {
-        released = cell
-            .set_formula_cached_error()
-            .map_err(|_error| refuse(Unsupported::StorageLayout))?;
-    }
-    let cell_bytes = cell.encode(&limits).map_err(|_| Error::InvalidSource)?;
+        if let Some(key) = patch.formula_key {
+            cell.set_formula_identifier(key)
+                .map_err(|_error| Error::InvalidSource)?;
+        }
+        if patch.error {
+            released = cell
+                .set_formula_cached_error()
+                .map_err(|_error| refuse(Unsupported::StorageLayout))?;
+        }
+        cell.encode(&limits).map_err(|_| Error::InvalidSource)?
+    };
     let written = litchi_numbers_wire::table_write::tile_set_cell(
         &current,
         local,
@@ -949,9 +982,10 @@ fn plan<P: TableLeaf>(
     };
 
     // The calculation graph: the formula-coordinate shift.
-    let (insert, position) = match step.edit {
-        AxisEdit::Insert(index) => (true, index),
-        AxisEdit::Remove(index) => (false, index),
+    let (insert, position, order) = match step.edit {
+        AxisEdit::Insert(index) => (true, index, None),
+        AxisEdit::Remove(index) => (false, index, None),
+        AxisEdit::Reorder(order) => (false, order.from, Some(order)),
     };
     let calculation = shift::plan(
         source,
@@ -965,6 +999,7 @@ fn plan<P: TableLeaf>(
         shift::Shift {
             row_axis: step.row_axis,
             position,
+            order,
             insert,
             expand_footer: step.expand_footer,
             pending_clear: cells_pending,
@@ -1105,11 +1140,32 @@ fn plan<P: TableLeaf>(
     // A removed row can leave the last strip without a place in the grid.
     let strips = u64::from(step.after.rows).div_ceil(size.max(1)).max(1);
     let past_end = |key: u32| step.row_axis && u64::from(key) >= strips;
-    let mut dropped_tiles = Vec::new();
+    let mut dropped = Vec::new();
+    let headers = single_bytes(store, 1)?.ok_or(Error::InvalidSource)?;
+    let buckets = repeated_bytes(headers, 2)?;
+    let mut redistributed = if step.row_axis && (!cells_pending || step.removed().is_some()) {
+        reorder::redistribute(
+            working,
+            before.rows,
+            step,
+            if cells_pending { &[] } else { &tiles },
+            size,
+            &buckets,
+            &patched,
+        )?
+    } else {
+        reorder::Parts::default()
+    };
     for (key, tile) in tiles.iter().filter(|_| !cells_pending) {
         let (index, original) = message(working, *tile, &[TILE_MESSAGE_TYPE])?;
         let data = patched.get(tile).map_or(original, Vec::as_slice);
-        let rewritten = if step.row_axis {
+        let rewritten = if let Some(bytes) = redistributed
+            .tiles
+            .get_mut(*key as usize)
+            .and_then(Option::take)
+        {
+            Ok((bytes != original).then_some(bytes))
+        } else if step.row_axis {
             storage::tile_rows(
                 data,
                 *key,
@@ -1124,8 +1180,8 @@ fn plan<P: TableLeaf>(
             if !repeated_bytes(rewritten.as_deref().unwrap_or(data), 5)?.is_empty() {
                 return Err(refuse(Unsupported::StorageLayout));
             }
-            structure::reserve(&mut dropped_tiles, 1)?;
-            dropped_tiles.push(*tile);
+            structure::reserve(&mut dropped, 1)?;
+            dropped.push(*tile);
             continue;
         }
         match rewritten {
@@ -1137,12 +1193,19 @@ fn plan<P: TableLeaf>(
 
     // Header buckets: the edited axis's headers move (a removed one goes),
     // and the other axis's headers lose the removed cells from their counts.
-    let headers = single_bytes(store, 1)?.ok_or(Error::InvalidSource)?;
-    for (bucket, reference) in repeated_bytes(headers, 2)?.into_iter().enumerate() {
+    let keep = u64::from(step.after.rows).div_ceil(HEADER_BUCKET_ROWS);
+    let mut trim_headers = false;
+    for (bucket, reference) in buckets.into_iter().enumerate() {
         let identifier = references::reference_identifier(reference)?;
         let (index, data) = message(working, identifier, &[HEADER_BUCKET_MESSAGE_TYPE])?;
         let bucket = u64::try_from(bucket).map_err(|_error| Error::InvalidSource)?;
-        let rewritten = if step.row_axis {
+        let rewritten = if let Some(bytes) = redistributed
+            .headers
+            .get_mut(bucket as usize)
+            .and_then(Option::take)
+        {
+            Ok((bytes != data).then_some(bytes))
+        } else if step.row_axis {
             storage::header_bucket(data, bucket, Some(HEADER_BUCKET_ROWS), step.edit, &none)
         } else {
             storage::header_bucket(
@@ -1154,7 +1217,16 @@ fn plan<P: TableLeaf>(
             )
         }
         .map_err(storage_fault)?;
-        if let Some(rewritten) = rewritten {
+        if step.after.rows < before.rows && bucket >= keep && !cells_pending {
+            if !repeated_bytes(rewritten.as_deref().unwrap_or(data), 2)?.is_empty()
+                || Some(identifier) == single_reference(store, 2)?
+            {
+                return Err(refuse(Unsupported::StorageLayout));
+            }
+            trim_headers = true;
+            structure::reserve(&mut dropped, 1)?;
+            dropped.push(identifier);
+        } else if let Some(rewritten) = rewritten {
             push(identifier, index, rewritten, Vec::new())?;
         }
     }
@@ -1207,8 +1279,12 @@ fn plan<P: TableLeaf>(
     }
 
     // The model's counts.
-    let mut new_model = structure::put_varint(model, 6, u64::from(step.after.rows))?;
-    new_model = structure::put_varint(&new_model, 7, u64::from(step.after.columns))?;
+    let mut new_model = if let Some(order) = order {
+        reorder::merges(model, step.row_axis, order)?
+    } else {
+        let data = structure::put_varint(model, 6, u64::from(step.after.rows))?;
+        structure::put_varint(&data, 7, u64::from(step.after.columns))?
+    };
     for (number, old, new) in [
         (9, before.header_rows, step.after.header_rows),
         (10, before.header_columns, step.after.header_columns),
@@ -1223,10 +1299,21 @@ fn plan<P: TableLeaf>(
             structure::put_varint(&new_model, number, u64::from(new))?
         };
     }
-    if !dropped_tiles.is_empty() {
-        new_model = structure::put_bytes(&new_model, 4, &without_strips(store, strips)?)?;
+    if !dropped.is_empty() {
+        let mut trimmed = without_strips(store, strips)?;
+        if trim_headers {
+            let ids = references::identifiers(store, &[1, 2])?;
+            let retained = &ids[..keep as usize];
+            if retained.iter().any(|id| dropped.contains(id)) {
+                return Err(refuse(Unsupported::StorageLayout));
+            }
+            trimmed = references::rewrite(&trimmed, &[1, 2], retained)?;
+        }
+        new_model = structure::put_bytes(&new_model, 4, &trimmed)?;
     }
-    push(target.model, model_index, new_model, dropped_tiles.clone())?;
+    if new_model != model {
+        push(target.model, model_index, new_model, dropped.clone())?;
+    }
 
     // The drawable's layout cache stays as it is: the application rebuilds a
     // cache that no longer describes the table, and the host editor, whose
@@ -1235,18 +1322,22 @@ fn plan<P: TableLeaf>(
     // The calculation engine: the shifted payloads, and the table formula
     // owner's extents.
     if let Some((object, index, payload)) = calculation.own {
-        let rewritten = calc::rewrite_extents(
-            &payload,
-            before.extents(),
-            step.after.extents(),
-            step.row_axis,
-            insert,
-        )
-        .map_err(|fault| match Fault::from(fault) {
-            Fault::Unsupported => refuse(Unsupported::Formulas),
-            other => other.into(),
-        })?
-        .unwrap_or(payload);
+        let rewritten = if order.is_some() {
+            payload
+        } else {
+            calc::rewrite_extents(
+                &payload,
+                before.extents(),
+                step.after.extents(),
+                step.row_axis,
+                insert,
+            )
+            .map_err(|fault| match Fault::from(fault) {
+                Fault::Unsupported => refuse(Unsupported::Formulas),
+                other => other.into(),
+            })?
+            .unwrap_or(payload)
+        };
         let (_, original) = message(working, object, &[4_008])?;
         if rewritten != original {
             push(object, index, rewritten, calculation.removed.clone())?;
@@ -1256,7 +1347,7 @@ fn plan<P: TableLeaf>(
         push(rewrite.object, rewrite.message, rewrite.data, Vec::new())?;
     }
     let mut removed = calculation.removed;
-    removed.extend(dropped_tiles);
+    removed.extend(dropped);
     Ok(Planned {
         replacements,
         removed,
@@ -1414,6 +1505,15 @@ pub fn publish<P: TableLeaf>(
 ) -> Result<Published<P>, Error> {
     let mut working = Working::new(source)?;
     working.keep_previews();
+    let mut transition = Transition::default();
+    if step.after.rows > before.rows && step.after.rows > 256 {
+        structure::create::extend_storage(
+            &mut working,
+            target.model,
+            step.after.rows,
+            &mut transition,
+        )?;
+    }
     let planned = plan(&working, target, step, before, false, options.drop_cells)?;
     for replacement in planned.replacements {
         replace(&mut working, replacement)?;
@@ -1432,7 +1532,6 @@ pub fn publish<P: TableLeaf>(
             },
         )?;
     }
-    let mut transition = Transition::default();
     if !planned.removed.is_empty() {
         if let Some(registry) = structure::metadata::registry(&working)? {
             transition.remove_objects(&registry, &planned.removed)?;

@@ -496,6 +496,33 @@ impl Snapshot {
         self.relative_slot(paragraph, anchor, false)
     }
 
+    /// The visible ordinal of the run containing an embedded equation.
+    /// A shared run or alternate branch has no unambiguous insertion edge.
+    ///
+    /// # Errors
+    /// Returns an error for a missing paragraph or unreadable markup.
+    #[doc(hidden)]
+    pub fn equation_object_run(
+        &self,
+        paragraph: &ElementPath,
+        index: Position,
+        expected: &crate::object::EquationObject,
+    ) -> Result<Option<Position>> {
+        let (_, view) = self.raw_paragraph(paragraph)?;
+        let spans = crate::object::equation_spans(view.xml_bytes())?;
+        let Some(run) = spans
+            .get(index.get())
+            .filter(|span| span.sole && !span.alternate && span.object() == *expected)
+            .and_then(|span| span.run.as_ref())
+        else {
+            return Ok(None);
+        };
+        Ok(view
+            .addressable_run_starts()?
+            .position(|at| at == run.start)
+            .map(Position::new))
+    }
+
     /// Locate a new run immediately before a visible run, within the
     /// same tracked insertion, smart tag, custom XML or hyperlink.
     ///

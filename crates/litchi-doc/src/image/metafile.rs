@@ -62,13 +62,35 @@ pub(super) fn file(
     fields: &PictureFields,
     payload: Payload<'_>,
 ) -> Result<File<'static>, ImageError> {
+    with_extent(payload, extent(fields))
+}
+
+/// Restore a standard WMF's placeable file header from its physical
+/// size in hundredths of a millimetre, as supplied by METAFILEPICT.
+/// Returns `None` for an invalid header or an unrepresentable extent.
+#[must_use]
+pub fn placeable_wmf(data: &[u8], width: i32, height: i32) -> Option<Vec<u8>> {
+    if width <= 0 || height <= 0 || !is_wmf_header(data) {
+        return None;
+    }
+    let extent = Point {
+        x: width.checked_mul(EMU_PER_HIMETRIC)?,
+        y: height.checked_mul(EMU_PER_HIMETRIC)?,
+    };
+    with_extent(Payload::Wmf(data), extent)
+        .ok()?
+        .owned_file_data_within(u64::MAX)
+        .ok()?
+}
+
+fn with_extent(payload: Payload<'_>, size: Point) -> Result<File<'static>, ImageError> {
     let (kind, data, bounds) = match payload {
         Payload::Wmf(data) => (Kind::Wmf, data, scan(data).window().unwrap_or_default()),
         Payload::Pict(data) => (Kind::Pict, data, pict_frame(data)),
     };
     let limits = Limits::default();
     let mut record = Vec::new();
-    BlipBuilder::meta(kind, Cow::Borrowed(data), bounds, extent(fields))
+    BlipBuilder::meta(kind, Cow::Borrowed(data), bounds, size)
         .and_then(|blip| blip.write(&mut record, limits))
         .map_err(|_error| {
             ImageError::ExtractImageFailed(litchi_odraw::Error::MalformedImage {

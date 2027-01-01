@@ -69,8 +69,15 @@ impl ObjectRef {
     }
 }
 
-/// The field elements [`Change::SetFieldText`] rewrites.
-const TEXT_FIELDS: [&str; 16] = [
+// The scanner, field refresh and replacement notices share the field names.
+macro_rules! text_fields {
+    ($($name:literal),* $(,)?) => {
+        pub(super) static TEXT_FIELDS: &[(&str, &str)] = &[
+            $(($name, concat!("Text replacement removed the ODP field text:", $name, "."))),*
+        ];
+    };
+}
+text_fields!(
     "page-number",
     "page-count",
     "date",
@@ -87,7 +94,15 @@ const TEXT_FIELDS: [&str; 16] = [
     "modification-date",
     "modification-time",
     "file-name",
-];
+);
+
+#[inline(never)]
+pub(super) fn text_field(local: &[u8]) -> Option<u8> {
+    TEXT_FIELDS
+        .iter()
+        .position(|(s, _)| s.as_bytes() == local)
+        .and_then(|i| u8::try_from(i).ok())
+}
 
 /// A story: an object's text, or one table cell's text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -182,7 +197,7 @@ fn invalid(message: impl Into<String>) -> Error {
 
 /// The refusal of a text set that would replace `element`, content that
 /// is not text.
-fn dropped(_element: &str) -> Error {
+fn dropped() -> Error {
     unsupported(
         "an ODP text set would replace content that is not text: set the text of the runs \
          around it, or remove it first",
@@ -213,10 +228,11 @@ struct Planner<'a> {
     style_tags: litchi_odf_common::drawing::style::StyleTags,
     connector_ids: Option<std::collections::HashSet<String>>,
     /// New page names chosen in this plan.
-    names: Vec<String>,
+    names: std::collections::HashSet<String>,
     /// Character formatting staged per formatted node.
     formats: Formats<'a>,
     links: std::collections::HashMap<usize, links::Edit<'a>>,
+    removed_inline: Vec<&'static str>,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
 }
@@ -256,9 +272,10 @@ pub(super) fn plan_in(
         tags: BTreeMap::new(),
         style_tags: Default::default(),
         connector_ids: None,
-        names: Vec::new(),
+        names: Default::default(),
         formats: Formats::default(),
         links: Default::default(),
+        removed_inline: Vec::new(),
         drawings: Vec::new(),
         tables: Vec::new(),
     };
@@ -283,6 +300,7 @@ pub(super) fn plan_in(
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
     planner.repair(changes, notices)?;
+    notices.extend(planner.removed_inline);
     let mut edits = planner.edits;
     let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
@@ -515,8 +533,8 @@ impl<'a> Planner<'a> {
         if !text.is_empty() && reference.cell.is_none() {
             self.activate_placeholder(reference)?;
         }
-        if let Some(paragraph) = story.paragraphs.iter().find(|p| !p.objects.is_empty()) {
-            return Err(dropped(&paragraph.objects[0].1));
+        if story.paragraphs.iter().any(Paragraph::has_inline_objects) {
+            return Err(dropped());
         }
         // PowerPoint often puts the character formatting solely on a span.
         // Carry its style, without copying the span's identity or a link.
@@ -550,8 +568,8 @@ impl<'a> Planner<'a> {
         if paragraph.text == text {
             return Ok(());
         }
-        if let Some((_, name)) = paragraph.objects.first() {
-            return Err(dropped(name));
+        if paragraph.has_inline_objects() {
+            return Err(dropped());
         }
         let prefix = self.inline_prefix(&paragraph.start_tag)?;
         let encoded = encode(prefix, text)?;
@@ -625,13 +643,16 @@ impl<'a> Planner<'a> {
             self.link_edit(selected)?.replacement = Some(text);
             return Ok(());
         }
+        if selected.kind == RunKind::Field {
+            return self.replace_field(paragraph, run, text);
+        }
         let content = &selected.content;
-        if let Some((_, name)) = paragraph
+        if paragraph
             .objects
             .iter()
-            .find(|(start, _)| content.contains(start))
+            .any(|o| content.contains(&o.source.start))
         {
-            return Err(dropped(name));
+            return Err(dropped());
         }
         let tag = if selected.kind == RunKind::Text {
             &paragraph.start_tag
@@ -687,7 +708,7 @@ impl<'a> Planner<'a> {
                 self.push(paragraph.range.clone(), Fragment::Markup(markup));
                 Ok(())
             },
-            RunKind::Field => Err(unsupported("ODP field runs are computed and cannot be set")),
+            RunKind::Field => unreachable!(),
         }
     }
 
@@ -717,7 +738,7 @@ impl<'a> Planner<'a> {
         };
         let name = StartTag::parse(&self.xml[element.start..tag_end])?.name;
         let local = name.rsplit(':').next().unwrap_or(name);
-        if !TEXT_FIELDS.contains(&local) {
+        if text_field(local.as_bytes()).is_none() {
             return Err(unsupported(
                 "this ODP field run holds no displayed text to refresh",
             ));
@@ -777,13 +798,13 @@ impl<'a> Planner<'a> {
             .iter()
             .enumerate()
             .any(|(other, page)| other != index && page.name.as_deref() == Some(name))
-            || self.names.iter().any(|taken| taken == name)
+            || self.names.contains(name)
         {
             return Err(invalid("another ODP page already has this name"));
         }
         let prefix = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let range = page.start_tag.clone();
-        self.names.push(name.to_owned());
+        self.names.insert(name.to_owned());
         self.tag(&range, format!("{prefix}:name"), Some(name.to_owned()));
         Ok(())
     }
@@ -839,7 +860,7 @@ impl<'a> Planner<'a> {
                     .pages
                     .iter()
                     .any(|page| page.name.as_deref() == Some(name))
-                    || self.names.iter().any(|taken| taken == name)
+                    || self.names.contains(name)
                 {
                     return Err(invalid("another ODP page already has this name"));
                 }
@@ -885,7 +906,7 @@ impl<'a> Planner<'a> {
         } else {
             markup.push_str("/>");
         }
-        self.names.push(name);
+        self.names.insert(name);
         let at = match self.scene.pages.get(index) {
             Some(next) => next.range.start,
             None => match self.scene.pages.last() {

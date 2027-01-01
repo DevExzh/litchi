@@ -2312,6 +2312,7 @@ fn is_run_inner_content_child(local: &[u8]) -> bool {
             | b"pgNum"
             | b"cr"
             | b"tab"
+            | b"pict"
             | b"object"
             | b"fldChar"
             | b"ruby"

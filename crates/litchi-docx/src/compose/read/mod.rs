@@ -75,7 +75,19 @@ enum Images {
     Inspect,
 }
 
-/// Reads a document and collects accessible picture titles by image index.
+/// Read the extended composition, including picture titles and crops,
+/// using the default limits. Pass the document and its resources together
+/// to [`super::write_with_resources`].
+///
+/// # Errors
+/// Returns the same document errors as [`read`].
+pub fn read_extended(
+    package: &crate::Package,
+) -> Result<(Document, CompositionResources, Vec<Notice>)> {
+    extended(package, default_equation_limits())
+}
+
+/// Reads a document with picture titles and per-placement crops.
 ///
 /// A shared image with inconsistent placement titles produces a notice.
 ///
@@ -86,13 +98,15 @@ pub fn read_with_resources(
     package: &crate::Package,
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, CompositionResources, Vec<Notice>)> {
+    extended(package, *equation_limits)
+}
+
+fn extended(
+    package: &crate::Package,
+    limits: EquationLimits,
+) -> Result<(Document, CompositionResources, Vec<Notice>)> {
     let mut resources = CompositionResources::default();
-    let (document, notices) = read_document(
-        package,
-        *equation_limits,
-        Images::Owned,
-        Some(&mut resources),
-    )?;
+    let (document, notices) = read_document(package, limits, Images::Owned, Some(&mut resources))?;
     Ok((document, resources, notices))
 }
 
@@ -1320,8 +1334,8 @@ impl<'p> Reader<'p, '_> {
                 });
                 continue;
             }
-            let blip = data.and_then(|data| data.find("blip"));
-            let Some(embed) = blip.and_then(|blip| blip.attr("r:embed")) else {
+            let drawing = data.and_then(Node::picture_blip);
+            let Some(embed) = drawing.and_then(|(blip, _)| blip.attr("r:embed")) else {
                 let uri = data.and_then(|data| data.attr("uri")).unwrap_or_default();
                 let category = if uri.ends_with("/chart") {
                     Aspect::Charts
@@ -1357,9 +1371,30 @@ impl<'p> Reader<'p, '_> {
                 self.recorder
                     .dropped(Aspect::Images, location, Cause::NotSupported)?;
             }
+            let mut placement = image;
+            let crop = match drawing.and_then(|(_, rect)| rect).map(Node::crop) {
+                None => [0; 4],
+                Some(Some(edges)) => edges,
+                Some(None) => {
+                    self.recorder
+                        .degraded(Aspect::Images, location, Cause::Unreadable)?;
+                    [0; 4]
+                },
+            };
+            if let Some(resources) = self.resources.as_deref_mut() {
+                placement = resources.picture_crops.place(
+                    &mut self.model.images,
+                    image,
+                    previous_images,
+                    crop,
+                );
+            } else if crop != [0; 4] {
+                self.recorder
+                    .degraded(Aspect::Images, location, Cause::NotSupported)?;
+            }
             let floating = anchored.then(|| anchor(frame));
             inlines.push(Inline::Picture(Picture {
-                image,
+                image: placement,
                 width: size("cx"),
                 height: size("cy"),
                 floating,
@@ -1390,16 +1425,34 @@ impl<'p> Reader<'p, '_> {
             self.recorder
                 .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;
         }
-        let Some(id) = node.find("imagedata").and_then(|data| data.attr("r:id")) else {
+        let data = node.find("imagedata");
+        let Some(id) = data.and_then(|data| data.attr("r:id")) else {
             self.recorder
                 .dropped(Aspect::Shapes, location, Cause::NotSupported)?;
             return Ok(());
         };
-        let Some(image) = self.image(context.part, id) else {
+        let previous = self.model.images.len();
+        let Some(mut image) = self.image(context.part, id) else {
             self.recorder
                 .dropped(Aspect::Images, location, Cause::Unreadable)?;
             return Ok(());
         };
+        let crop = data.and_then(Node::vml_crop);
+        if let Some(resources) = self.resources.as_deref_mut() {
+            image = resources.picture_crops.place(
+                &mut self.model.images,
+                image,
+                previous,
+                crop.unwrap_or_default(),
+            );
+        }
+        if crop.is_none() {
+            self.recorder
+                .degraded(Aspect::Images, location, Cause::Unreadable)?;
+        } else if self.resources.is_none() && crop != Some([0; 4]) {
+            self.recorder
+                .degraded(Aspect::Images, location, Cause::NotSupported)?;
+        }
         let (width, height) = node
             .find("shape")
             .and_then(|shape| shape.attr("style"))

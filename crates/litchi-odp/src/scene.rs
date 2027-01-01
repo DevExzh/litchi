@@ -679,6 +679,12 @@ impl Story {
         !self.replaceable || self.paragraphs.iter().any(Paragraph::has_inline_objects)
     }
 
+    /// Whether only paragraphs and lists occupy this story.
+    #[doc(hidden)]
+    pub fn paragraphs_only(&self) -> bool {
+        self.replaceable
+    }
+
     /// The paragraphs' text joined by `\n`.
     #[must_use]
     pub fn text(&self) -> String {
@@ -713,10 +719,8 @@ pub struct Paragraph {
     pub(crate) removal: Range<usize>,
     /// The innermost enclosing `text:list-item`, when there is one.
     pub(crate) item: Option<Range<usize>>,
-    /// The start offsets and names of the inline content that is not text
-    /// (frames, notes, annotations, fields, hyperlinks), at most eight:
-    /// a text set that would replace one is refused.
-    pub(crate) objects: Vec<(usize, String)>,
+    /// Outermost inline objects in source order, including empty anchors.
+    objects: Vec<scan::Inline>,
     pub(crate) has_fields: bool,
 }
 

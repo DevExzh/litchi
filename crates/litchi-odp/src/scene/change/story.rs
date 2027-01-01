@@ -1,4 +1,5 @@
 //! Paragraph and run placement within a text story.
+pub(super) mod inline;
 mod lists;
 mod replacement;
 

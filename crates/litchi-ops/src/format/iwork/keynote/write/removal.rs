@@ -34,3 +34,21 @@ pub(super) fn table(
     push(chain, package, Patch::TableRemoval(patch));
     Ok(())
 }
+
+/// Removal is a whole command. With a property set the warning policy can
+/// skip just the visibility change and retry the remaining keys.
+pub(super) fn visibility_error(
+    error: litchi_keynote::slide::placeholder::Error,
+    setting: bool,
+) -> crate::Error {
+    use litchi_keynote::slide::placeholder::{Error, Refusal};
+    if setting
+        && matches!(
+            error,
+            Error::Refused(Refusal::Animation | Refusal::StyleVisibility)
+        )
+    {
+        return refusal(Code::UnsupportedProperty, error.to_string()).with_property_wire("hidden");
+    }
+    super::failure(super::LeafError::KeynotePlaceholder(error))
+}

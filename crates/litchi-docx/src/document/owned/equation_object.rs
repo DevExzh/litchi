@@ -462,10 +462,9 @@ impl Edit<Package> {
                 | quick_xml::events::Event::Empty(element) => {
                     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
                     for attribute in element.unchecked_attributes().flatten() {
-                        if let Ok(value) = std::str::from_utf8(attribute.value.as_ref())
-                            && ids.contains(value)
+                        if let Some(id) = super::orphans::named(&attribute, &ids, reader.decoder())
                         {
-                            found.insert(value.to_owned());
+                            found.insert(id);
                         }
                     }
                 },

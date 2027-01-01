@@ -435,7 +435,7 @@ static LABELS: [(Setter, PropSpec); 2] = [
         PropSpec::new("description", ValueType::Text),
     ),
 ];
-static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
+static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 3 }, 0> = {
     let mut entries = write_entries(FRAME_PROPS, GEOMETRY);
     let mut i = 0;
     while i < LABELS.len() {
@@ -444,9 +444,11 @@ static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
         entry.access = Access::Set(LABELS[i].0);
         i += 1;
     }
+    entries[FRAME_WRITE_COUNT + 2] = Entry::read(PropSpec::new("chartType", ValueType::Text));
     compact(entries, [])
 };
-pub(super) static EMBEDDED_PROPS: &[PropSpec] = &EMBEDDED.specs;
+pub(super) static CHART_PROPS: &[PropSpec] = &EMBEDDED.specs;
+pub(super) static EMBEDDED_PROPS: &[PropSpec] = EMBEDDED.specs.split_at(FRAME_WRITE_COUNT + 2).0;
 
 /// Fill in the turn and mirrors before the trailing write-only key.
 const fn place_placement(entries: &mut [Entry<Setter>], start: usize) {
@@ -716,7 +718,8 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => &PLACEHOLDER_CAPABILITY_PROPS,
         "picture" => &PICTURE.specs,
-        "chart" | "ole" => EMBEDDED_PROPS,
+        "chart" => CHART_PROPS,
+        "ole" => EMBEDDED_PROPS,
         "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
@@ -814,22 +817,14 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
-    operation_gap(
-        Code::UnsupportedProperty,
-        "set",
-        "run",
-        "field-run",
-        "ODP field editing",
-        "Page numbers, dates and other fields are computed. Edit the surrounding text or update the field in the presentation program.",
-    ),
+pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
     operation_gap(
         Code::UnsupportedProperty,
         "set",
         "shape",
         "non-paragraph-story",
         "ODP rich text boxes",
-        "Replacing all the text would remove a field, link or embedded object. Edit the surrounding runs instead.",
+        "The text box contains an embedded object or unrecognized element. Edit the individual paragraphs or surrounding runs.",
     ),
     operation_gap(
         Code::UnsupportedCapability,

@@ -29,6 +29,7 @@ pub(crate) struct Equation {
 /// The series and axes of one chart object.
 #[derive(Default)]
 pub(crate) struct Chart {
+    pub(super) chart_type: Option<String>,
     pub(crate) series: Vec<Series>,
     pub(crate) axes: Vec<Axis>,
 }
@@ -117,8 +118,8 @@ impl Index {
         let mut equations = Vec::new();
         let mut charts = Vec::new();
         for (reference, object) in object_frames(scene) {
-            let content = || -> Result<Option<String>> {
-                let Some(path) = object.href().and_then(subdocument) else {
+            let content = |href: Option<&str>| -> Result<Option<String>> {
+                let Some(path) = href.and_then(subdocument) else {
                     return Ok(None);
                 };
                 Ok(file
@@ -126,14 +127,15 @@ impl Index {
                     .and_then(|bytes| String::from_utf8(bytes).ok()))
             };
             if object.class() == Some("chart") {
-                let chart = match content()? {
-                    // The ODP owner retains no raw XML policy; read the chart
-                    // part under the owner default, as the leaf does.
-                    Some(xml) => match litchi_odf_common::chart::read(
+                // A frame's last link can belong to its preview image.
+                let href = super::picture::object_reference(xml, object)
+                    .and_then(|href| litchi_odf_common::package::resolve_package_path(&href).ok());
+                let chart = match content(href.as_deref())? {
+                    Some(xml) => match litchi_odf_common::chart::reader::read_with_orientation(
                         &xml,
-                        litchi_odf_common::XmlStreamLimits::owner_default_value(),
+                        file.odf_options().xml_limits_value(),
                     ) {
-                        Ok(element) => summarize(&element),
+                        Ok((element, swapped)) => summarize(&element, swapped),
                         Err(_) => Chart::default(),
                     },
                     None => Chart::default(),
@@ -145,7 +147,7 @@ impl Index {
             let mathml = match litchi_odp::scene::parts::inline_math(xml, object) {
                 Some(math) => Some(math),
                 None => {
-                    subdocument_xml = content()?;
+                    subdocument_xml = content(object.href())?;
                     subdocument_xml.as_deref()
                 },
             };
@@ -169,17 +171,43 @@ impl Index {
 
     /// The series and axes of a chart object.
     pub(crate) fn chart(&self, object: &ObjectRef) -> Option<&Chart> {
-        self.charts
-            .iter()
-            .find(|(held, _)| held == object)
-            .map(|(_, chart)| chart)
+        // Frames were visited in page and child-path order.
+        let i = self
+            .charts
+            .binary_search_by(|(held, _)| {
+                held.page
+                    .cmp(&object.page)
+                    .then_with(|| held.path.cmp(&object.path))
+            })
+            .ok()?;
+        let (held, chart) = &self.charts[i];
+        (held == object).then_some(chart)
     }
 }
 
+/// Use the same chart names as Writer. A chart:bar plot can have either orientation.
+fn chart_type(element: &Element, swapped: Option<bool>) -> Option<String> {
+    use litchi_odf_common::chart::ChartClassKind;
+    let class = element.chart_class().ok()?;
+    let name = match class.kind() {
+        ChartClassKind::Bar if swapped? => "bar",
+        ChartClassKind::Bar => "column",
+        ChartClassKind::Circle => "pie",
+        ChartClassKind::Ring => "doughnut",
+        ChartClassKind::Extension | ChartClassKind::Unknown => return None,
+        _ => class.lexical().rsplit(':').next()?,
+    };
+    Some(name.to_owned())
+}
+
 /// The series and axes of a chart's plot area.
-fn summarize(element: &Element) -> Chart {
+fn summarize(element: &Element, swapped: Option<bool>) -> Chart {
+    let chart_type = chart_type(element, swapped);
     let Some(plot) = element.plot_area() else {
-        return Chart::default();
+        return Chart {
+            chart_type,
+            ..Chart::default()
+        };
     };
     let series = plot
         .series()
@@ -213,7 +241,11 @@ fn summarize(element: &Element) -> Chart {
             style: axis.style_name().map(str::to_owned),
         })
         .collect();
-    Chart { series, axes }
+    Chart {
+        chart_type,
+        series,
+        axes,
+    }
 }
 
 /// Resolve a slide jump or check a proposed rename against the same snapshot.

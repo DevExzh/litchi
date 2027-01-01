@@ -26,6 +26,8 @@ use std::collections::HashSet;
 pub(in crate::format::docx) mod change;
 mod deletion;
 mod mark;
+mod relocate;
+pub(super) use relocate::{Side, record};
 pub(in crate::format::docx) mod stories;
 pub(in crate::format::docx) mod table;
 

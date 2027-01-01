@@ -110,8 +110,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         content = super::content::Content::default();
         project(out, root, None, &mut content, false)?;
     }
+    let large_history = history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4;
     let near = out.items.len() >= limits.max_operations()
-        || history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4
         || out
             .items
             .iter()
@@ -126,6 +126,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let weigh: trial::Weigh<'_> = &|items, _| history(items);
     if content.inherited
         && (near
+            || large_history
             || out.items.len() + content.items.len() > limits.max_operations()
             || bound(&out.items) > limits.max_snapshot_bytes())
     {
@@ -136,7 +137,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         project(out, root, None, &mut content, false)?;
     }
     let count = out.items.len();
-    if !near {
+    if !near && (!large_history || bound(&out.items) <= limits.max_snapshot_bytes() / 4) {
         content.settle(out, weigh, count, false);
         return root.file().check_source();
     }
@@ -179,6 +180,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
 // size also covers inputs whose text or styles compress poorly.
 pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
     let mut package = 16_384usize;
+    // Replay groups consecutive named slides with their text boxes. Count
+    // the whole group at its final size, including both publication stages.
+    let mut slides = false;
+    // Include the batch buffer itself. Its charge plus the conservative
+    // XML sizes also covers all text staged by append_slide.
+    let mut staged = 0usize;
     let mut paragraph = None;
     let mut pieces = 1;
     let closing_snapshots = |run| match run {
@@ -191,6 +198,12 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
         let kind = item.kind.as_deref();
         let mut drawing = matches!(kind, Some("shape" | "connector"));
         let mut plain = kind == Some("shape");
+        let box_on_slide = slides
+            && plain
+            && item
+                .props
+                .as_ref()
+                .is_some_and(crate::format::odp::write::coalesce::slide_box);
         let mut picture = kind == Some("picture");
         let mut size = 0;
         let mut fields = 0;
@@ -285,7 +298,23 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
         if kind == Some("hyperlink") {
             size = size.saturating_mul(pieces);
         }
+        slides = box_on_slide
+            || kind == Some("slide")
+                && fields == 1
+                && item
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(crate::Key::wire("name")).is_some());
+        if slides {
+            staged = staged.saturating_add(size + size_of::<BatchItem<'_>>());
+            if staged > SemanticLimits::default().max_staged_bytes() {
+                return usize::MAX;
+            }
+        } else {
+            staged = 0;
+        }
         let run = match kind {
+            _ if slides => Some(("slides", None)),
             _ if drawing => Some(("drawing", item.parent.as_deref())),
             Some("notes") => Some(("notes", None)),
             Some("run" | "hyperlink") => Some(("run", None)),
@@ -409,3 +438,66 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
 
 #[cfg(test)]
 mod notes;
+
+#[test]
+fn hundreds_of_slides_with_list_boxes_do_not_need_a_trial() {
+    use crate::{BatchMode, ItemResult, create, format::odp::write::SCENE_WRITES, open_bytes};
+    use litchi_core::FileFormat;
+
+    let page = r#"<d:frame svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="6cm">
+      <d:text-box>
+        <t:list>
+          <t:list-item><t:p>one</t:p></t:list-item>
+          <t:list-item><t:p>two</t:p></t:list-item>
+        </t:list>
+      </d:text-box>
+    </d:frame>"#
+        .repeat(6);
+    let mut xml=r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.presentation" office:version="1.3">
+    <office:body><office:presentation>"#.to_owned();
+    for i in 1..=300 {
+        xml.push_str(&format!(
+            r#"<d:page d:name="page{i}" d:master-page-name="Default">{page}</d:page>"#
+        ));
+    }
+    xml.push_str("</office:presentation></office:body></office:document>");
+    let source = open_bytes(xml.into_bytes()).unwrap();
+    trial::REPLAYS.set(0);
+    let dump = source.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(dump.items().len(), 2100);
+    let blank = create(FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        SCENE_WRITES.set(0);
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert!(SCENE_WRITES.get() <= 4);
+        assert!(replay.diagnostics().snapshot_bytes() <= bound(dump.items()));
+        assert!(
+            replay
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        assert_eq!(
+            replay
+                .file()
+                .get("/slide[300]/shape[6]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("one\ntwo")
+        );
+        assert_eq!(
+            replay
+                .patch()
+                .inverse()
+                .apply(replay.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            blank.to_bytes().unwrap()
+        );
+    }
+}

@@ -136,6 +136,7 @@ enum Role {
 pub(super) enum Action<'a> {
     Copy,
     Move,
+    Tracked,
     NoteText,
     // Word can give a hyperlink two local IDs in the two box renderings.
     Compare(&'a litchi_opc::Relationships, HashMap<String, String>),
@@ -202,11 +203,13 @@ impl<'a> Copy<'a> {
         let span = source.copy_range(path)?;
         let scope = super::scope_at(source, span.start)?;
         let mut selected = std::borrow::Cow::Borrowed(&source.xml_bytes()[span]);
-        if matches!(self.action, Action::Move)
+        if matches!(self.action, Action::Move | Action::Tracked)
             && let Some(mark) = self.donor.note_label(source, path)?
         {
             selected.to_mut().drain(mark);
-            self.action = Action::NoteText;
+            if !matches!(self.action, Action::Tracked) {
+                self.action = Action::NoteText;
+            }
         }
         let raw = self.duplicate(doc, main, &selected, &scope, source.word_namespace(), kind)?;
         if matches!((self.donor, self.receiver), (Owner::Main, Owner::Main))
@@ -307,6 +310,14 @@ impl<'a> Copy<'a> {
             }
             if is_word {
                 match name {
+                    b"bookmarkStart" | b"permStart" | b"sdt" | b"drawing" | b"pict" | b"object"
+                    | b"txbxContent"
+                        if matches!(self.action, Action::Tracked) =>
+                    {
+                        return Err(refusal(
+                            "move the range, control or drawing with Track Changes off to preserve its identity",
+                        ));
+                    },
                     b"txbxContent" if matches!(self.receiver, Owner::Box(_)) => {
                         return Err(refusal("place the text box outside the other text box"));
                     },
@@ -438,8 +449,8 @@ impl<'a> Copy<'a> {
                                     && name == b"hyperlink"
                                     && matches!(self.action, Action::Compare(..)) => {},
                         // A numbered paragraph remains in the note.
-                        Role::Paragraph | Role::Text if matches!(self.action, Action::NoteText) => {
-                        },
+                        Role::Paragraph | Role::Text
+                            if matches!(self.action, Action::NoteText | Action::Tracked) => {},
                         _ => continue,
                     }
                 }

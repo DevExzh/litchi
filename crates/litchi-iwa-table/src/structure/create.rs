@@ -22,7 +22,10 @@
 //! its host does. No clock or randomness is consulted: identities derive
 //! from the registry payload and the allocated identifiers.
 
+mod directory;
 mod storage;
+pub use directory::RowStorage;
+pub use storage::extend_storage;
 
 use std::collections::HashMap;
 
@@ -344,17 +347,23 @@ pub fn theme_styles<P: TableLeaf>(
     working: &Working<'_, P>,
     theme: u64,
 ) -> FaultResult<Option<graph::Styles>> {
-    let payload = |identifier: u64, message_type: Option<u32>| -> FaultResult<Vec<u8>> {
-        let object = working.object(identifier)?;
-        let index = match message_type {
-            Some(message_type) => unique_message(object, &[message_type])?,
-            None if object.messages.len() == 1 => 0,
-            None => return Err(Fault::Invalid),
-        };
-        Ok(object.messages[index].data.clone())
+    let Some(styles) = preset_styles(theme, &|id| working.object(id))? else {
+        return Ok(None);
     };
-    let theme = payload(theme, None)?;
-    let presets = references::identifiers(&theme, &THEME_TABLE_PRESETS)?;
+    for identifier in styles.objects() {
+        working.locate(identifier)?.ok_or(Fault::Invalid)?;
+    }
+    Ok(Some(styles))
+}
+
+fn preset_styles<'a>(
+    theme: u64,
+    object: &dyn Fn(u64) -> FaultResult<&'a litchi_iwa_core::ArchiveObject>,
+) -> FaultResult<Option<graph::Styles>> {
+    let [theme] = object(theme)?.messages.as_slice() else {
+        return Err(Fault::Invalid);
+    };
+    let presets = references::identifiers(&theme.data, &THEME_TABLE_PRESETS)?;
     let Some((position, preset)) = presets
         .iter()
         .copied()
@@ -363,16 +372,18 @@ pub fn theme_styles<P: TableLeaf>(
     else {
         return Ok(None);
     };
-    let preset_data = payload(preset, Some(graph::PRESET_MESSAGE_TYPE))?;
-    let network = graph::preset_network(&preset_data).map_err(write_fault)?;
+    let archive = object(preset)?;
+    let index = unique_message(archive, &[graph::PRESET_MESSAGE_TYPE])?;
+    let preset_data = &archive.messages[index].data;
+    let network = graph::preset_network(preset_data).map_err(write_fault)?;
     let position = u32::try_from(position).map_err(|_error| Fault::Invalid)?;
-    // Numbers stores a current and a compatibility network on the same
+    // A theme can store a current and a compatibility network on the same
     // object. Their extended style slots differ. Only use the preset if
     // every version agrees on the styles the new model will reference.
     let mut styles = None;
-    for message in &working.object(network)?.messages {
+    for message in &object(network)?.messages {
         if message.type_ == graph::STYLE_NETWORK_MESSAGE_TYPE {
-            let candidate = graph::preset_styles(preset, position, &preset_data, &message.data)
+            let candidate = graph::preset_styles(preset, position, preset_data, &message.data)
                 .map_err(write_fault)?;
             if styles
                 .replace(candidate)
@@ -382,11 +393,7 @@ pub fn theme_styles<P: TableLeaf>(
             }
         }
     }
-    let styles = styles.ok_or(Fault::Invalid)?;
-    for identifier in styles.objects() {
-        working.locate(identifier)?.ok_or(Fault::Invalid)?;
-    }
-    Ok(Some(styles))
+    styles.map(Some).ok_or(Fault::Invalid)
 }
 
 /// Build a table from scratch for `parent` in `component`, styled by

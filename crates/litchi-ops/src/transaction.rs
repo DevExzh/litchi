@@ -3724,7 +3724,7 @@ impl Edit {
         target: &crate::TargetArg<'_>,
         props: &crate::Props<'_>,
     ) -> Result<usize> {
-        let spec = match crate::find::Spec::admit(props) {
+        let spec = match crate::find::Spec::admit_for(props, self.current.format()) {
             Ok(spec) => spec,
             Err(error) => {
                 self.flush_pending()?;

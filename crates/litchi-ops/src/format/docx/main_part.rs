@@ -309,6 +309,7 @@ fn released(before: &[u8], after: &[u8]) -> bool {
     [
         b"drawing".as_slice(),
         b"imagedata",
+        b"pict",
         b"object",
         b"headerReference",
         b"footerReference",

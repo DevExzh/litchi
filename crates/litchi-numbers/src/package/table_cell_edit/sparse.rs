@@ -8,6 +8,9 @@
 //! [`rewrite_data_store`].  Keeping that split is what makes an allocation
 //! failure atomic with respect to package publication.
 
+mod header_order;
+use header_order::{Record, write_new};
+
 use core::{fmt, mem::size_of};
 
 use litchi_iwa_codecs::table::cells::storage as storage_codec;
@@ -1277,8 +1280,15 @@ impl PreparedExistingHeaderBucketRewrite<'_> {
         record_prepared_header_execution_allocation();
         let mut output = Vec::new();
         reserve_exact_capacity(&mut output, self.output_len)?;
-        for field in &self.fields {
-            match *field {
+        for record in self.ordered() {
+            let field = match record {
+                Record::Insert(header) => {
+                    write_new(&mut output, header)?;
+                    continue;
+                },
+                Record::Existing(field) => field,
+            };
+            match field {
                 PreparedHeaderField::Preserve(raw)
                 | PreparedHeaderField::HeaderPreserve { raw, .. } => {
                     output.extend_from_slice(raw);
@@ -1294,10 +1304,6 @@ impl PreparedExistingHeaderBucketRewrite<'_> {
                     append_rewritten_header(&mut output, source, count)?;
                 },
             }
-        }
-        for header in &self.appended {
-            append_length_prefix(&mut output, 2, header_wire_len(*header)?)?;
-            append_header(&mut output, *header)?;
         }
         if output.len() != self.output_len || output.capacity() != self.output_len {
             return Err(SparseError::InconsistentSource);
@@ -1319,7 +1325,7 @@ enum HeaderAction {
 /// `final_rows` must be strictly sorted, contain only rows belonging to
 /// `bucket_index`, and include every newly planned header for that bucket.
 /// A zero count removes an existing header; a nonzero changed count rewrites
-/// only the header's field 4; and a nonzero missing row appends one canonical
+/// only the header's field 4; and a nonzero missing row inserts one canonical
 /// header. Untouched header records and every bucket/header unknown field are
 /// copied byte-for-byte.
 fn rewrite_header_bucket_rows_with_report(
@@ -1452,11 +1458,27 @@ fn rewrite_header_bucket_rows_with_report(
         limit(output_len, output_bounded_limits(limits).max_output_bytes)?;
         let mut output = Vec::new();
         reserve(&mut output, output_len)?;
+        let mut additions = final_rows
+            .iter()
+            .filter(|row| {
+                row.number_of_cells != 0 && existing_rows.binary_search(&row.row).is_err()
+            })
+            .map(|row| NewRowHeader {
+                row: row.row,
+                bucket_index,
+                number_of_cells: row.number_of_cells,
+            })
+            .peekable();
         let mut header_position = 0usize;
         for field in &fields {
             if field.number != 2 {
                 output.extend_from_slice(field.raw);
                 continue;
+            }
+            while let Some(header) =
+                additions.next_if(|h| h.row < source_headers[header_position].0)
+            {
+                write_new(&mut output, header)?;
             }
             match actions
                 .get(header_position)
@@ -1470,16 +1492,8 @@ fn rewrite_header_bucket_rows_with_report(
                 .checked_add(1)
                 .ok_or(SparseError::Overflow)?;
         }
-        for row in final_rows.iter().filter(|row| {
-            row.number_of_cells != 0 && existing_rows.binary_search(&row.row).is_err()
-        }) {
-            let header = NewRowHeader {
-                row: row.row,
-                bucket_index,
-                number_of_cells: row.number_of_cells,
-            };
-            append_length_prefix(&mut output, 2, header_wire_len(header)?)?;
-            append_header(&mut output, header)?;
+        for header in additions {
+            write_new(&mut output, header)?;
         }
         if output.len() != output_len {
             return Err(SparseError::InconsistentSource);
@@ -1567,7 +1581,7 @@ pub(super) fn rewrite_header_bucket_final_rows_with_report(
 /// Synchronize final cell counts for rows in one already materialized tile.
 ///
 /// Zero counts delete an existing header, nonzero counts update it, and a
-/// nonzero missing row is appended. All unselected bucket and header fields
+/// nonzero missing row is inserted in order. All unselected bucket and header fields
 /// remain byte-exact. Unlike the sparse-allocation path, no [`SparsePlan`] is
 /// required because every tile and row header object already exists.
 #[cfg(test)]
@@ -2964,8 +2978,7 @@ fn reopen_prepared_header_bucket(
     candidate: &[u8],
     prepared: &PreparedExistingHeaderBucketRewrite<'_>,
 ) -> Result<(), SparseError> {
-    let mut field_position = 0usize;
-    let mut appended_position = 0usize;
+    let mut records = prepared.ordered();
     let mut hash = None;
     let mut observed_headers = 0usize;
     visit_fields(candidate, prepared.requirements.fields, |candidate_field| {
@@ -2978,14 +2991,8 @@ fn reopen_prepared_header_bucket(
                 return Err(SparseError::AmbiguousSource);
             }
         }
-        while matches!(
-            prepared.fields.get(field_position),
-            Some(PreparedHeaderField::HeaderDelete)
-        ) {
-            field_position = field_position.checked_add(1).ok_or(SparseError::Overflow)?;
-        }
-        if let Some(expected) = prepared.fields.get(field_position).copied() {
-            field_position = field_position.checked_add(1).ok_or(SparseError::Overflow)?;
+        let record = records.next().ok_or(SparseError::InconsistentSource)?;
+        if let Record::Existing(expected) = record {
             match expected {
                 PreparedHeaderField::Preserve(raw) => {
                     if candidate_field.raw != raw {
@@ -3033,13 +3040,9 @@ fn reopen_prepared_header_bucket(
             }
             return Ok(());
         }
-        let header = *prepared
-            .appended
-            .get(appended_position)
-            .ok_or(SparseError::InconsistentSource)?;
-        appended_position = appended_position
-            .checked_add(1)
-            .ok_or(SparseError::Overflow)?;
+        let Record::Insert(header) = record else {
+            return Err(SparseError::InconsistentSource);
+        };
         let (observed_row, observed_count, _) =
             scan_header_facts(candidate_field.value, prepared.requirements.fields)?;
         if candidate_field.number != 2
@@ -3054,14 +3057,7 @@ fn reopen_prepared_header_bucket(
             .ok_or(SparseError::Overflow)?;
         Ok(())
     })?;
-    while matches!(
-        prepared.fields.get(field_position),
-        Some(PreparedHeaderField::HeaderDelete)
-    ) {
-        field_position = field_position.checked_add(1).ok_or(SparseError::Overflow)?;
-    }
-    if field_position != prepared.fields.len()
-        || appended_position != prepared.appended.len()
+    if records.next().is_some()
         || u32::try_from(hash.ok_or(SparseError::InvalidSource)?)
             .map_err(|_| SparseError::InvalidSource)?
             != prepared.hash
