@@ -162,7 +162,17 @@ fn every_corpus_table_takes_and_gives_back_a_cell_comment() -> TestResult {
                     semantic.row_count().saturating_sub(1),
                     semantic.column_count().saturating_sub(1),
                 );
-                if !stored.contains(&last) {
+                if name == "sparse-table.numbers" && table == 1 {
+                    // The package has no storage strip for rows past 256.
+                    let source = bytes(&package)?;
+                    assert!(
+                        package
+                            .set_table_cell_comment(sheet, table, last, "x")
+                            .is_err(),
+                        "{label}"
+                    );
+                    assert_eq!(bytes(&package)?, source, "{label}: refused");
+                } else if !stored.contains(&last) {
                     round_trip(&package, sheet, table, last, &format!("{label} empty"))?;
                     *summary.entry("created on an empty cell").or_default() += 1;
                     // The other cells keep their values.

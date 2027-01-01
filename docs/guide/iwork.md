@@ -164,6 +164,11 @@ empty cells matter. In Pages, text boxes and shapes with their own text
 appear at their body anchors. For edits, the native section text still
 contains the original object markers.
 
+Add a Numbers table under `/sheet[1]` with `rowCount` and `columnCount`.
+It copies the layout of the workbook's first table. If you remove every
+table, the next one uses the first table style preset in the workbook
+theme. The preset must identify the same styles in each saved version.
+
 In Numbers, set `height` on `/sheet[1]/table[1]/row[2]` or `width` on
 `/sheet[1]/table[1]/col[2]` to resize a row or column. Both take a positive
 length. A bare number means points. For example, `width=144` and

@@ -12,9 +12,9 @@
 //! | `tr[N]`, `tc[N]` | the table's rows, the row's cells | the table's range |
 //! | `tc[K]/p[J]`, `sdt[N]/p[M]` | the cell's or control's own block index | the cell or control |
 //! | `r[N]` | the paragraph's addressable runs | one pass over the paragraph |
-//! | `hyperlink[N]` | the paragraph's direct hyperlinks and the main part's relationships | one pass over the paragraph |
+//! | `hyperlink[N]` | the paragraph's direct hyperlinks and its part's relationships | one pass over the paragraph |
 //!
-//! Nothing else is decoded: a `get` reads the main document part only.
+//! Looking up a hyperlink reads the relationships of its own story.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -42,6 +42,21 @@ use crate::query::inspect::Inspect;
 pub(crate) struct Nav<'f> {
     docx: &'f Docx,
     inline_controls: bool,
+    stories: bool,
+}
+
+fn names_story(bits: u128) -> bool {
+    let kinds = KindSet::from_bits(bits);
+    [
+        Kind::Header,
+        Kind::Footer,
+        Kind::Footnote,
+        Kind::Endnote,
+        Kind::Footnotes,
+        Kind::Endnotes,
+    ]
+    .iter()
+    .any(|&kind| kinds == KindSet::of(kind))
 }
 
 impl<'f> Nav<'f> {
@@ -49,6 +64,7 @@ impl<'f> Nav<'f> {
         Self {
             docx,
             inline_controls: true,
+            stories: true,
         }
     }
 
@@ -64,6 +80,9 @@ impl<'f> Nav<'f> {
             .chains
             .iter()
             .any(|c| KindSet::from_bits(c.kinds).contains(Kind::Sdt));
+        // An unscoped paragraph or run query stays in the main story.
+        self.stories = KindSet::from_bits(plan.wanted).contains(Kind::Hyperlink)
+            || plan.compounds.iter().any(|c| names_story(c.kinds));
         crate::query::walk::Walk::new(self, plan)
     }
 }
@@ -102,11 +121,27 @@ pub(super) fn body_node(docx: &Docx) -> Result<Node<'_>> {
     ))
 }
 
-/// The direct hyperlinks of a main-story paragraph, with their targets
-/// resolved through the main part's relationships.
-pub(super) fn hyperlinks(docx: &Docx, paragraph: &Paragraph) -> Result<Vec<InlineHyperlink>> {
+/// Resolve hyperlinks in the part that supplied this paragraph.
+pub(super) fn hyperlinks(
+    docx: &Docx,
+    address: &Address,
+    paragraph: &Paragraph,
+) -> Result<Vec<InlineHyperlink>> {
+    let inlines = if let Some(key) = super::picture::address_story(docx, address)? {
+        let story = super::picture::story(Some(&key));
+        match docx.owner() {
+            DocxOwner::Eager(package) => {
+                let name = package.copy_part_name(story)?;
+                paragraph
+                    .inlines_with_relationships(package.opc_package().get_part(&name)?.rels())?
+            },
+            DocxOwner::Source(package) => package.story_inlines(story, paragraph)?,
+        }
+    } else {
+        inlines(docx, paragraph)?
+    };
     let mut links = Vec::new();
-    for inline in inlines(docx, paragraph)? {
+    for inline in inlines {
         let Inline::Hyperlink(link) = inline else {
             continue;
         };
@@ -674,7 +709,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 super::smartart::pick_node(self.docx, parent, &step.select)
             },
             (Value::Paragraph { paragraph, .. }, Kind::Hyperlink) => {
-                let links = hyperlinks(self.docx, paragraph)?;
+                let links = hyperlinks(self.docx, &parent.address, paragraph)?;
                 Ok(match pick_index(links.len(), &step.select) {
                     Some(Some(index)) => {
                         let link = links.into_iter().nth(index).ok_or_else(missing_child)?;
@@ -703,6 +738,23 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Children<'f>> {
+        let kinds =
+            if parent.kind == Kind::Document && !self.stories && kinds.contains(Kind::Header) {
+                let mut roots = KindSet::EMPTY;
+                for &kind in Kind::Document.spec().children {
+                    if kinds.contains(kind)
+                        && !matches!(
+                            kind,
+                            Kind::Header | Kind::Footer | Kind::Footnotes | Kind::Endnotes
+                        )
+                    {
+                        roots = roots.with(kind);
+                    }
+                }
+                roots
+            } else {
+                kinds
+            };
         Children::for_query(parent, kinds, self.inline_controls)
     }
 
@@ -734,7 +786,10 @@ impl<'f> Navigate<'f> for Nav<'f> {
             Value::Row(row) => out.kind("tc", row.cell_count()?),
             Value::Paragraph { paragraph, .. } => {
                 out.kind("r", paragraph.addressable_runs()?.len());
-                out.kind("hyperlink", hyperlinks(self.docx, paragraph)?.len());
+                out.kind(
+                    "hyperlink",
+                    hyperlinks(self.docx, &parent.address, paragraph)?.len(),
+                );
                 out.kind("picture", paragraph.images()?.len());
                 out.kind("oMath", paragraph.omml_equations()?.len());
                 out.kind("oMathPara", paragraph.math_paragraphs()?.len());
@@ -774,6 +829,35 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind
+    }
+
+    fn in_alternative(
+        &self,
+        node: &Node<'f>,
+        plan: &crate::query::Plan<'_>,
+        chain: &crate::query::plan::Chain,
+    ) -> bool {
+        if node.kind == Kind::Hyperlink
+            || !self.stories
+            || plan.is_scoped()
+            || !node.address.steps().first().is_some_and(|root| {
+                matches!(
+                    root.kind,
+                    Kind::Header
+                        | Kind::Footer
+                        | Kind::Footnotes
+                        | Kind::Endnotes
+                        | Kind::Footnote
+                        | Kind::Endnote
+                )
+            })
+        {
+            return true;
+        }
+        // Apply the story restriction before counting positional matches.
+        plan.links[chain.first as usize..][..chain.len as usize]
+            .iter()
+            .any(|link| names_story(plan.compounds[link.compound as usize].kinds))
     }
 
     fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {

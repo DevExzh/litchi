@@ -418,7 +418,7 @@ impl Element {
                     .iter()
                     .enumerate()
                     .map(|(index, prop)| match prop.name {
-                        "height" => heights.get(*row).copied().map(length),
+                        "height" => heights.get(*row).and_then(|n| band_length(node, true, *n)),
                         _ => table
                             .cell(*row, index - 1)
                             .map(|s| Value::Text(Cow::Borrowed(s))),
@@ -430,7 +430,9 @@ impl Element {
                 props
                     .iter()
                     .map(|prop| match prop.name {
-                        "width" => widths.get(*column).copied().map(length),
+                        "width" => widths
+                            .get(*column)
+                            .and_then(|n| band_length(node, false, *n)),
                         _ => None,
                     })
                     .collect()
@@ -663,6 +665,23 @@ pub(crate) fn slide_comments(file: &super::Ppt, slide: usize) -> Result<Vec<Pars
         .with_format(litchi_core::FileFormat::Ppt)
     })?;
     Ok(selected.comments()?)
+}
+
+// The grid is stored in the coordinates of its immediate group. Apply
+// the same enclosing scale as the table frame, once per displayed band.
+pub(super) fn band_scale(node: &Node<'_>, row: bool) -> Option<f64> {
+    let item = node.shape_item()?;
+    let (_, parents) = item.path.split_last()?;
+    if parents.is_empty() {
+        return Some(1.);
+    }
+    let map = litchi_ppt::shapes::GroupTransform::enclosing(&item.source, parents)?;
+    Some(map.project([0., 0., 1., 1.], 0)[2 + usize::from(row)])
+}
+
+fn band_length(node: &Node<'_>, row: bool, n: i32) -> Option<Value<'static>> {
+    let size = (f64::from(n) * band_scale(node, row)?).round();
+    (size <= f64::from(i32::MAX)).then(|| length(size as i32))
 }
 
 /// The native table behind a table, row, cell or column node.

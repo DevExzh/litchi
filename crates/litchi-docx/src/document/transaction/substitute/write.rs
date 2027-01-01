@@ -393,8 +393,9 @@ fn split_run(
         let start = output.len();
         if let (Some((node, text)), Some(track)) = (original, writer.as_mut()) {
             let old = assemble(&text_elements(xml, node, text));
-            changed |= old != part;
             (track.write)(slot.element.start, &old, &part, &mut output)?;
+            // A wrapper can change the markup without changing the run.
+            changed |= old != part || output.get(start..) != Some(old.as_slice());
         } else {
             output.extend_from_slice(&part);
         }
