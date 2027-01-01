@@ -312,24 +312,9 @@ fn the_formulas_of_all_spreadsheet_fixtures_stay_as_they_are() {
         let Ok(file) = litchi_ops::open(&path) else {
             continue;
         };
-        let flat = path.extension().is_some_and(|end| end == "fods");
-        formulas += unchanged(&if flat {
-            packaged(&path).unwrap_or(file)
-        } else {
-            file
-        });
+        formulas += unchanged(&file);
     }
     assert!(formulas > 150, "{formulas}");
-}
-
-/// A flat document as a package, because rules of a flat one cannot be set.
-fn packaged(path: &std::path::Path) -> litchi_ops::Result<File> {
-    let xml = std::fs::read_to_string(path).unwrap();
-    let xml = xml.replacen("<office:document", "<office:document-content", 1);
-    // Charts in the document have the same end tag.
-    let (xml, _) = xml.rsplit_once("</office:document>").unwrap();
-    let xml = format!("{xml}</office:document-content>");
-    super::structure::packed(&xml)
 }
 
 /// Set every formula of the file to what a read returns, and count them.
@@ -366,7 +351,6 @@ fn unchanged(file: &File) -> usize {
 /// The path, the property and the value of each formula that a read returns.
 fn formulas(file: &File, kind: &str, keys: &[&str]) -> Vec<(String, String, String)> {
     let mut found = Vec::new();
-    // A flat document has no rules here.
     for node in file.query(kind).into_iter().flatten().flatten() {
         for prop in node.view().format().must() {
             if keys.contains(&prop.key()) {

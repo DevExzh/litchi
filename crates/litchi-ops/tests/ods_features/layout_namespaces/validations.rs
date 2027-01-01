@@ -333,3 +333,20 @@ fn replacing_a_condition_accepts_space_between_producer_attributes() {
     check(&part(&changed, "content.xml"));
     assert_eq!(prop(&changed, path, "formula1").as_deref(), Some("200"));
 }
+
+#[test]
+fn a_byte_order_mark_counts_towards_sheet_feature_source_offsets() {
+    for prologue in ["", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"] {
+        let xml = format!("\u{feff}{prologue}{}", input("", "条件"));
+        let file = packed(&xml).must();
+        original(&file);
+        let updated = file
+            .set(
+                "/S/dataValidation[1]",
+                props! {Key::wire("formula1")=>"200"},
+            )
+            .must();
+        let after = part(&updated, "content.xml");
+        assert_eq!(after, xml.replace("&gt;100", "&gt;200"));
+    }
+}

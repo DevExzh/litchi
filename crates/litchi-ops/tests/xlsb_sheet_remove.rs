@@ -1,6 +1,11 @@
 //! Unified XLSB complete-catalog sheet removal through the public facade.
 #![cfg(feature = "xlsb")]
 
+#[path = "xlsb_sheet_remove/dependencies.rs"]
+mod dependencies;
+#[path = "xlsb_sheet_remove/vba.rs"]
+mod vba;
+
 use std::collections::HashSet;
 use std::io::Cursor;
 use std::mem::size_of;
@@ -237,6 +242,23 @@ fn dependency_free_chart_fixture() -> Vec<u8> {
         .write_to(&mut output)
         .expect("serialize dependency-free chart package");
     output.into_inner()
+}
+
+fn part(bytes: &[u8], name: &str) -> Vec<u8> {
+    litchi_xlsb::Package::from_bytes(bytes)
+        .unwrap()
+        .opc_package()
+        .get_part(&litchi_opc::PackURI::new(name).unwrap())
+        .unwrap()
+        .blob()
+        .to_vec()
+}
+
+fn check_batch(source: &File, item: BatchItem<'static>, mode: BatchMode, expected: &[u8]) {
+    let commit = source.batch([item], mode).unwrap();
+    assert_eq!(commit.file().to_bytes().unwrap(), expected);
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), source.to_bytes().unwrap());
 }
 
 fn remove_batch(path: &'static str) -> BatchItem<'static> {
@@ -569,16 +591,18 @@ fn excel_groups_worksheet_and_chart_titles_independently_of_tab_order() {
     let part = |name: &str| litchi_opc::PackURI::new(name).unwrap();
     for eager in [false, true] {
         let source = open_owner(bytes, eager);
-        // B4 uses Table1[Quantity]. Its structured reference independently
-        // prevents deleting Sheet1 even when the chart can be updated.
-        assert!(source.remove(SECOND).is_err());
-        let unlinked = source.remove("/Sheet2/B4").unwrap();
+        let removed = source.remove(SECOND).unwrap();
+        assert!(
+            removed
+                .get("/Sheet2/B4")
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "formula" && p.value().to_string() == "SUM(#REF!)")
+        );
         for (item, &expected) in items.iter().zip(orders) {
-            let file = if expected == [chart, "Sheet2"] {
-                &unlinked
-            } else {
-                &source
-            };
+            let file = &source;
             let original = file.to_bytes().unwrap();
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let commit = file
@@ -781,20 +805,14 @@ fn deleting_a_standalone_text_query_rebinds_the_surviving_table_query() {
 
 #[test]
 fn sheet_dependency_refusals_explain_the_excel_operation() {
-    let macros =
-        include_bytes!("../../../test-data/microsoft-office/excel/excel-recorded-macro.xlsb");
     let revisions =
         include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsb");
-    for (bytes, obstacle) in [(&macros[..], "VBA"), (&revisions[..], "revision tracking")] {
-        let file = open_owner(bytes, false);
-        let error = file
-            .add("/", NewNode::wire("sheet").at(litchi_ops::Placement::Start))
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert!(error.message().contains(obstacle), "{error}");
-        assert_eq!(file.to_bytes().unwrap(), bytes);
-    }
     let file = open_owner(revisions, false);
+    let error = file
+        .add("/", NewNode::wire("sheet").at(litchi_ops::Placement::Start))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains("revision tracking"), "{error}");
     let error = file.remove(SECOND).unwrap_err();
     assert!(error.message().contains("revision tracking"), "{error}");
     assert_eq!(file.to_bytes().unwrap(), revisions);
@@ -825,4 +843,45 @@ fn rename_the_only_chart_then_insert_a_worksheet() {
     assert_eq!(active_tab_name(&added.to_bytes().unwrap()), "Sales");
     let again = added.remove(SECOND).unwrap();
     assert_eq!(sheet_names(&again), ["Sales"]);
+}
+
+#[test]
+fn a_chart_sheet_can_go_beside_shared_and_array_formulas() {
+    use litchi_xlsb::builder::chart::{Anchor, Chart};
+    use litchi_xlsb::builder::{Builder, ChartSheet, Worksheet};
+    let mut data = Worksheet::new("Data");
+    data.set_shared_formula(0, 2, 1, 2, "B1+1").unwrap();
+    data.set_array_formula(0, 3, 1, 3, "B1:B2*2").unwrap();
+    let mut b = Builder::new();
+    b.add_worksheet(data);
+    let chart = Chart::bar_chart_with_cache(
+        "Plot",
+        "Data!$A$1:$A$2",
+        &["a", "b"],
+        "Data!$B$1:$B$2",
+        &[1., 2.],
+        Anchor::new(0, 0, 10, 20),
+    )
+    .unwrap();
+    b.add_chart_sheet(ChartSheet::new("Plot", chart)).unwrap();
+    let bytes = b.build().unwrap().to_bytes().unwrap();
+    let file = open_owner(&bytes, false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch([remove_batch("/Plot")], mode).unwrap();
+        assert_eq!(sheet_names(edit.file()), ["Data"]);
+        let after = edit.file().to_bytes().unwrap();
+        assert_eq!(
+            part(&bytes, "/xl/worksheets/sheet1.bin"),
+            part(&after, "/xl/worksheets/sheet1.bin")
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
 }
