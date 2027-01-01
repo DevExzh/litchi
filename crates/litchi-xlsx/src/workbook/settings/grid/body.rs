@@ -22,6 +22,37 @@ pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
 
 impl Edits {
     #[inline(never)]
+    pub(super) fn sort_from(&mut self, first: usize) {
+        self.0[first..].sort_unstable_by_key(|(r, _)| r.start);
+    }
+
+    // Apply only the edits made while scanning this row or cell.
+    #[inline(never)]
+    pub(super) fn take_record(
+        &mut self,
+        xml: &str,
+        span: Range<usize>,
+        out: &mut String,
+    ) -> GridResult<()> {
+        let mut pos = span.start;
+        let first = self.0.len()
+            - self
+                .0
+                .iter()
+                .rev()
+                .take_while(|(r, _)| r.start >= pos)
+                .count();
+        self.sort_from(first);
+        for (range, text) in self.0.drain(first..) {
+            out.push_str(xml.get(pos..range.start).ok_or(INVALID)?);
+            out.push_str(&text);
+            pos = range.end;
+        }
+        out.push_str(xml.get(pos..span.end).ok_or(INVALID)?);
+        Ok(())
+    }
+
+    #[inline(never)]
     pub(super) fn insert(&mut self, at: usize, lines: Change<'_>, prefix: &str, width: Width) {
         self.push((at..at, inserted(lines, prefix, width)));
     }
@@ -197,22 +228,7 @@ impl Up {
         write!(out, "{}{}", &xml[span.start..address.start], dest).unwrap();
         // A moving cell is inserted before the old record is deleted.
         // Consume its formula edits here so they travel with the cell.
-        let mut pos = address.end;
-        let first = edits.0.len()
-            - edits
-                .0
-                .iter()
-                .rev()
-                .take_while(|(r, _)| r.start >= pos)
-                .count();
-        edits.0[first..].sort_unstable_by_key(|(r, _)| r.start);
-        for (range, text) in edits.0.drain(first..) {
-            out.push_str(xml.get(pos..range.start).ok_or(INVALID)?);
-            out.push_str(&text);
-            pos = range.end;
-        }
-        out.push_str(xml.get(pos..span.end).ok_or(INVALID)?);
-        Ok(())
+        edits.take_record(xml, address.end..span.end, out)
     }
 
     fn finish(&mut self, p: &str) {

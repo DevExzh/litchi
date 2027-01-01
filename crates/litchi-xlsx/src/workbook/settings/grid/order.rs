@@ -72,6 +72,7 @@ impl Order {
 
     // Excel cuts a drawing as a unit when both its markers are within
     // one line of the cut. Wider drawings resize across the two edges.
+    #[inline(never)]
     pub(super) fn markers(
         self,
         mut start: u32,
@@ -165,7 +166,7 @@ pub(super) struct Records {
     pending: Option<(usize, u32)>,
     head: Option<(Range<usize>, String)>,
     tail: Option<(Range<usize>, String)>,
-    columns: Vec<(u32, String)>,
+    columns: Edits,
 }
 
 impl Records {
@@ -191,26 +192,15 @@ impl Records {
         if n != order.from && !(order.swap && n == order.to) {
             return Ok(());
         }
-        let mut inner = edits.0.split_off(
-            edits.0.len()
-                - edits
-                    .0
-                    .iter()
-                    .rev()
-                    .take_while(|(r, _)| r.start >= start)
-                    .count(),
-        );
-        for (span, _) in &mut inner {
-            *span = span.start - start..span.end - start;
-        }
         let range = start..end;
-        let bytes = splice(&xml.as_bytes()[range.clone()], inner).map_err(|_| INVALID)?;
+        let mut text = String::with_capacity(range.len());
+        edits.take_record(xml, range.clone(), &mut text)?;
         let slot = if n == order.limits().1 {
             &mut self.head
         } else {
             &mut self.tail
         };
-        *slot = Some((range, String::from_utf8(bytes).map_err(|_| INVALID)?));
+        *slot = Some((range, text));
         Ok(())
     }
 
@@ -258,8 +248,10 @@ impl Records {
             inner.number(min.clone(), x);
             inner.number(max.clone(), y);
             let part = splice(tag.as_bytes(), inner.0).map_err(|_| INVALID)?;
-            self.columns
-                .push((x, String::from_utf8(part).map_err(|_| INVALID)?));
+            self.columns.push((
+                x as usize..y as usize + 1,
+                String::from_utf8(part).map_err(|_| INVALID)?,
+            ));
         }
         self.end = span.end;
         edits.remove(span);
@@ -267,8 +259,8 @@ impl Records {
     }
 
     pub(super) fn finish_columns(&mut self, edits: &mut Edits) {
-        self.columns.sort_unstable_by_key(|(a, _)| *a);
-        for (_, text) in self.columns.drain(..) {
+        self.columns.sort_from(0);
+        for (_, text) in self.columns.0.drain(..) {
             edits.push((self.end..self.end, text));
         }
     }
