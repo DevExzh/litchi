@@ -794,6 +794,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
 ];
 
 const fn operation_gap(
+    code: Code,
     verb: &'static str,
     element: &'static str,
     context: &'static str,
@@ -806,36 +807,32 @@ const fn operation_gap(
             element,
             context,
         },
-        code: Code::UnsupportedCapability,
+        code,
         follow_up,
         reason,
     }
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 5] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
     operation_gap(
+        Code::UnsupportedProperty,
         "set",
         "run",
         "field-run",
         "ODP field editing",
-        "page-number, date and other field runs are computed by the producer and refuse text",
+        "Page numbers, dates and other fields are computed. Edit the surrounding text or update the field in the presentation program.",
     ),
     operation_gap(
-        "set",
-        "shape",
-        "character-format",
-        "ODP nested text formatting",
-        "a character shortcut cannot address independent styles nested inside one run or a story without paragraphs",
-    ),
-    operation_gap(
+        Code::UnsupportedProperty,
         "set",
         "shape",
         "non-paragraph-story",
         "ODP rich text boxes",
-        "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings.",
+        "Replacing all the text would remove a field, link or embedded object. Edit the surrounding runs instead.",
     ),
     operation_gap(
+        Code::UnsupportedCapability,
         "remove",
         "shape",
         "notes-drawing",
@@ -843,6 +840,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 5] = [
         "Removing a drawing from the notes page is unsupported.",
     ),
     operation_gap(
+        Code::UnsupportedCapability,
         "set",
         "presentation",
         "extended-metadata",
