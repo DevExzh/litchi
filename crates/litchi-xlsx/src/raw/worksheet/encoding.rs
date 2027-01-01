@@ -58,6 +58,9 @@ pub(crate) fn unsupported(xml: &[u8]) -> bool {
 
 // Test the original bytes for diagnostics and the decoded buffer for tracing.
 pub(crate) fn unreadable(xml: &[u8]) -> bool {
+    if signed(xml).is_some() {
+        return false;
+    }
     if let Some(name) = declared(xml)
         && !name.eq_ignore_ascii_case(b"UTF-8")
     {
@@ -82,41 +85,43 @@ pub(in crate::raw) fn utf16(xml: &[u8]) -> Option<(bool, usize)> {
     }
 }
 
+/// The body after a UTF-8 signature. Like Excel, trust the signature when
+/// the bytes agree with it, whatever encoding the declaration names.
+fn signed(xml: &[u8]) -> Option<&[u8]> {
+    let xml = xml.strip_prefix(b"\xef\xbb\xbf")?;
+    std::str::from_utf8(xml).is_ok().then_some(xml)
+}
+
 pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
-    let (mut bytes, name) = if let Some((little, mark)) = utf16(xml) {
-        let bytes = crate::raw::reference_scan::decode_utf16(&xml[mark..], little)?.into_bytes();
-        let name = declared(&bytes).filter(|name| {
-            [b"UTF-16".as_slice(), b"UTF-16LE", b"UTF-16BE"]
-                .iter()
-                .any(|s| name.eq_ignore_ascii_case(s))
-        });
-        (bytes, name)
+    let mut bytes = if let Some((little, mark)) = utf16(xml) {
+        crate::raw::reference_scan::decode_utf16(&xml[mark..], little)?.into_bytes()
     } else {
-        let Some(name) = declared(xml) else {
+        let Some(name) = declared(xml).filter(|name| !name.eq_ignore_ascii_case(b"UTF-8")) else {
             return Ok(Cow::Borrowed(xml));
         };
-        let Some(page) = SingleByte::of(&name) else {
-            return Ok(Cow::Borrowed(xml));
-        };
-        if matches!(page, SingleByte::Ascii) && !xml.is_ascii() {
-            return Ok(Cow::Borrowed(xml));
+        if let Some(body) = signed(xml) {
+            body.to_vec()
+        } else {
+            let Some(page) = SingleByte::of(&name) else {
+                return Ok(Cow::Borrowed(xml));
+            };
+            if matches!(page, SingleByte::Ascii) && !xml.is_ascii() {
+                return Ok(Cow::Borrowed(xml));
+            }
+            // Do not turn a wrong signature into body text.
+            let xml = xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml);
+            let mut text = String::with_capacity(xml.len());
+            text.extend(xml.iter().map(|&b| page.decode(b)));
+            text.into_bytes()
         }
-        // A producer may have prepended an XML signature even to a
-        // single-byte part. Do not turn the signature into body text.
-        let xml = xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml);
-        let mut text = String::with_capacity(xml.len());
-        text.extend(xml.iter().map(|&b| page.decode(b)));
-        (text.into_bytes(), Some(name))
     };
-    if let Some(name) = name
-        && let Some(start) = memchr::memmem::find(&bytes, &name)
+    // The buffer can be decoded again: its declaration must name UTF-8.
+    if let Some(name) = declared(&bytes).filter(|name| !name.eq_ignore_ascii_case(b"UTF-8"))
+        && let Some(key) = memchr::memmem::find(&bytes, b"encoding")
+        && let Some(offset) = memchr::memmem::find(&bytes[key + 8..], &name)
     {
-        // No recognized spelling is shorter than UTF-8. Close the gap
-        // in the decoded buffer without allocating another copy.
-        let end = start + b"UTF-8".len();
-        bytes[start..end].copy_from_slice(b"UTF-8");
-        bytes.copy_within(start + name.len().., end);
-        bytes.truncate(bytes.len() - (name.len() - b"UTF-8".len()));
+        let start = key + 8 + offset;
+        bytes.splice(start..start + name.len(), *b"UTF-8");
     }
     Ok(Cow::Owned(bytes))
 }

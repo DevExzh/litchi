@@ -312,22 +312,22 @@ fn encoded_workbook(base: &Package, sheet: &str, xml: &[u8]) -> Vec<u8> {
 fn source_batch_traces_declared_single_byte_formulas_without_losing_text() {
     use crate::{Address, SourceBackedWorkbook, Value, cell_values::SheetChange};
 
-    for (encoding, encoded, expected) in [
-        ("ISO-8859-1", b"caf\xe9".as_slice(), "café"),
-        ("windows-1252", b"\x93caf\xe9\x94 \x80", "“café” €"),
+    for (signature, encoding, encoded, expected) in [
+        ("", "ISO-8859-1", b"caf\xe9".as_slice(), "café"),
+        ("", "windows-1252", b"\x93caf\xe9\x94 \x80", "“café” €"),
         // These Latin-1 bytes are also valid UTF-8 with a different meaning.
-        ("iso-8859-1", b"\xc3\xa9", "Ã©"),
+        ("", "iso-8859-1", b"\xc3\xa9", "Ã©"),
+        // Excel follows a UTF-8 signature instead of the declared encoding.
+        ("\u{feff}", "iso-8859-1", b"\xc3\xa9", "é"),
+        ("\u{feff}", "US-ASCII", b"\xc3\xa9", "é"),
+        ("\u{feff}", "x", b"\xc3\xa9", "é"),
+        ("\u{feff}", "iso-8859-1", b"caf\xe9", "café"),
     ] {
         let base = with_cell(
             r#"><f>Sheet1!A3</f><v>5</v></c><c r="B1" t="inlineStr"><is><t>marker</t></is>"#,
         );
         let uri = &base.inner.sheets[1].part_uri;
         let part = base.opc().get_part(uri).unwrap();
-        let signature = if encoding == "iso-8859-1" {
-            "\u{feff}"
-        } else {
-            ""
-        };
         let mut xml =
             format!("{signature}<?xml version='1.0' encoding='{encoding}'?>").into_bytes();
         let (prefix, suffix) = std::str::from_utf8(part.blob())
