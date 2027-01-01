@@ -678,13 +678,13 @@ impl Docx {
         if parent.element_kind() == Kind::Paragraph
             && let Some((key, path)) = super::super::element::story_path(parent)?
         {
-            let at = self.mark_run_position(parent, node)?;
+            let (at, _) = super::super::nested::inline_anchor(self, parent, node.placement())?;
             let mut edit = self.eager_work(editor)?;
             let WorkEdit::Eager(eager) = &mut edit else {
                 return Err(refusal("bookmarks need the owning package editor"));
             };
             eager.edit_story(super::super::story::target(&key), |story| -> Result<i64> {
-                Ok(story.insert_bookmark_at(&path, at, &name, text.as_deref())?)
+                Ok(story.insert_anchored_bookmark(&path, at, &name, text.as_deref())?)
             })?;
             let commit = edit.commit(self)?;
             return Ok((commit, path_with(parent, None)));
@@ -693,13 +693,13 @@ impl Docx {
         match parent.element_kind() {
             Kind::Paragraph => {
                 let path = element_path(parent)?;
-                let at = self.mark_run_position(parent, node)?;
+                let (at, _) = super::super::nested::inline_anchor(self, parent, node.placement())?;
                 edit = self.eager_work(editor)?;
                 let WorkEdit::Eager(eager) = &mut edit else {
                     return Err(refusal("bookmarks need the owning package editor"));
                 };
                 eager
-                    .insert_bookmark_at(&path, at, &name, text.as_deref())
+                    .insert_anchored_bookmark(&path, at, &name, text.as_deref())
                     .map_err(Error::from)?;
             },
             Kind::Body => {

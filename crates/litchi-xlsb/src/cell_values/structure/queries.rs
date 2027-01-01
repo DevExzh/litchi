@@ -3,7 +3,7 @@
 mod maps;
 
 use super::{Error, HashSet, PackURI, Records, Result, Workbook, children, kind};
-use crate::package::connections::{Properties, SourceType, package};
+use crate::package::connections::{ParameterType, Properties, SourceType, package};
 use litchi_opc::OpcPackage;
 use std::collections::HashMap;
 
@@ -88,6 +88,7 @@ pub(super) fn prune(
     for id in candidates {
         *ids.get_mut(&id).ok_or_else(unresolved)? = 0;
     }
+    let mut needs_output = Vec::new();
     for source in sources {
         if let Properties::Database(db) = &source.properties
             && db.connection_string.split(';').any(|part| {
@@ -100,7 +101,17 @@ pub(super) fn prune(
                 })
             })
         {
-            ids.insert(source.connection_id, source.connection_id);
+            let id = source.connection_id;
+            if ids[&id] == 0
+                && let Some(parameter) = source
+                    .parameters
+                    .iter()
+                    .find(|p| p.parameter_type == ParameterType::CellReference)
+            {
+                needs_output.push((source, parameter));
+            } else {
+                ids.insert(id, id);
+            }
         }
     }
     if !ids.values().any(|&id| id == 0) {
@@ -140,6 +151,17 @@ pub(super) fn prune(
             }
             *ids.get_mut(&id).ok_or_else(unresolved)? = id;
             uses.push((part.partname(), id, at));
+        }
+    }
+    // Excel retains a Mashup connection after its last output disappears,
+    // but cannot save it again if the connection still has a cell parameter.
+    for (source, parameter) in needs_output {
+        if ids[&source.connection_id] == 0 {
+            return Err(children::parameter_error(
+                source,
+                parameter,
+                "would lose its last Power Query output and prevent Excel from saving the workbook. Remove the parameter in Excel first",
+            ));
         }
     }
     for source in sources {

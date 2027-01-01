@@ -1328,15 +1328,22 @@ impl Edit {
         run: Position,
         new_run: &NewRun,
     ) -> Result<Position> {
+        self.insert_anchored_run(paragraph, RunAnchor::Before(run), new_run)
+    }
+
+    fn insert_anchored_run(
+        &mut self,
+        paragraph: Position,
+        anchor: RunAnchor,
+        new_run: &NewRun,
+    ) -> Result<Position> {
         self.ensure_unmanaged("insert_run")?;
         let (start, end) = self.paragraph_bounds(paragraph)?;
         let inherited = self.projected.paragraph_namespaces[paragraph.get()].as_ref();
         let paragraph_xml = &self.projected.xml_bytes()[start..end];
         let layout = paragraph_children(paragraph_xml, inherited).map_err(refused(paragraph))?;
-        let child = layout
-            .run_insertion_child(run.get())
-            .ok_or(Refusal::RunNotFound)
-            .map_err(refused(paragraph))?;
+        let child = run_anchor_child(&layout, anchor).map_err(refused(paragraph))?;
+        let run = Position::new(layout.runs_before(child));
         let offset = layout
             .insertion_offset(child)
             .ok_or(Refusal::RunNotFound)

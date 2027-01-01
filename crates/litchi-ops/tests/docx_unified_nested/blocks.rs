@@ -750,3 +750,98 @@ fn only_the_emptied_control_gets_a_replacement_at_the_original_slot() {
         document_xml(&file).replace(&content, "")
     );
 }
+
+#[test]
+fn replacing_text_keeps_an_equation_and_identifies_opaque_values() {
+    use litchi_ops::{
+        Code,
+        batch::{Options, Unsupported},
+    };
+    const P: &str = "/body/p[1]";
+    let math = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+    let control =
+        "<w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>value</w:t></w:r></w:sdtContent></w:sdt>";
+    let field = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    for (object, reason) in [
+        (math, None),
+        (control, Some("control")),
+        (field, Some("field")),
+    ] {
+        let data = package(&format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><w:r><w:t>old</w:t></w:r>{object}<w:r><w:t>text</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+        ));
+        for eager in [false, true] {
+            let f = open(eager, data.clone());
+            let item=litchi_ops::batch::from_bytes(br#"[{"command":"set","path":"/body/p[1]","props":{"TeXt":"updated","align":"center"}}]"#,&Default::default()).unwrap();
+            if let Some(name) = reason {
+                let err = f.apply(&item[0]).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert!(err.message().contains(name), "{err}");
+                assert_eq!(err.property_wire(), Some("TeXt"));
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = Options::new().unsupported(Unsupported::Warn).mode(mode);
+                let edit = f.batch_with(&item, &options).unwrap();
+                let saved = reopen(edit.file(), eager);
+                assert!(document_xml(&saved).contains(object));
+                assert!(super::has_format(&saved, P, "align", "center"));
+                assert_eq!(
+                    text(&saved, P),
+                    if reason.is_some() {
+                        text(&f, P)
+                    } else {
+                        "updated".to_owned()
+                    }
+                );
+                assert_eq!(
+                    edit.patch()
+                        .inverse()
+                        .apply(edit.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    data
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unchanged_words_stay_on_their_side_of_an_equation() {
+    let math = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+    let data = package(&format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><w:r><w:t>where </w:t></w:r>{math}<w:r><w:t> is é</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+    ));
+    for (new, before, after) in [
+        ("and where  is é", "and where ", " is é"),
+        ("where  is not é", "where ", " is not é"),
+        ("here  is é", "here ", " is é"),
+        ("where  is è", "where ", " is è"),
+        ("where so is é", "where so", " is é"),
+        (" is é", "", " is é"),
+        ("where ", "where ", ""),
+        ("something", "someth", "ing"),
+    ] {
+        for eager in [false, true] {
+            let file = open(eager, data.clone());
+            let edited = file
+                .set("/body/p[1]", props! {Key::wire("text")=>new})
+                .unwrap();
+            let xml = document_xml(&reopen(&edited, eager));
+            let (left, right) = xml.split_once(math).unwrap();
+            let plain = |xml: &str| -> String {
+                xml.split("<w:t")
+                    .skip(1)
+                    .filter_map(|part| part.split_once('>')?.1.split_once("</w:t>"))
+                    .map(|(text, _)| text)
+                    .collect()
+            };
+            assert_eq!(
+                (plain(left), plain(right)),
+                (before.into(), after.into()),
+                "{new}"
+            );
+        }
+    }
+}

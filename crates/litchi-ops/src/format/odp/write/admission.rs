@@ -600,9 +600,12 @@ pub(super) fn admit(
                         }
                         if let Some(node)=target && let super::Item::Run(owner,p,r)=node.item()
                             && let Some(item)=node.scene().story(owner).and_then(|s|s.paragraphs().get(*p)).and_then(|p|p.runs().get(*r))
-                            && item.kind()==litchi_odp::scene::RunKind::Field
+                            && item.kind()==litchi_odp::scene::RunKind::Field && item.text() != text
                         {
                             return Err(Error::new(Code::UnsupportedProperty,"ODP field runs (page numbers, dates) are computed and cannot be set"));
+                        }
+                        if let Some(node) = target {
+                            super::text::check_replacement(node, text)?;
                         }
                         if kind==Kind::Run && let Some(node)=target && node.text_member()?.as_deref()!=Some(text){
                             check_inline(node,key)?;
