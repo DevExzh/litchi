@@ -241,7 +241,7 @@ impl Metadata {
                     ordinal,
                 },
             ) => {
-                let inserted = edit.insert_run_at(&paragraph_at(paragraph), at, &run)?;
+                let inserted = edit.insert_run(paragraph, at, &run)?;
                 (
                     element::path_with(parent, Some((Kind::Run, ordinal))),
                     Target::Run(paragraph, inserted),

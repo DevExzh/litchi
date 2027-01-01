@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 mod adjustments;
 mod geometry;
 mod group;
+pub(super) use group::replace_table;
 
 const DRAWING: &[u16] = &[RecordType::PPDrawing as u16, 0xf002];
 const SOLVER: u16 = 0xf005;

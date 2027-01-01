@@ -1811,11 +1811,17 @@ impl Edit {
         at: Option<Position>,
         new_run: &NewRun,
     ) -> Result<Position> {
+        self.insert_anchored_run_at(owner, at.into(), new_run)
+    }
+
+    fn insert_anchored_run_at(
+        &mut self,
+        owner: &ElementPath,
+        at: super::RunAnchor,
+        new_run: &NewRun,
+    ) -> Result<Position> {
         if let Some(paragraph) = owner.body_paragraph() {
-            return match at {
-                Some(run) => self.insert_run(paragraph, run, new_run),
-                None => self.append_run(paragraph, new_run),
-            };
+            return self.insert_anchored_run(paragraph, at, new_run);
         }
         self.ensure_unmanaged("insert_run_at")?;
         let conformance = self.projected.conformance;
@@ -1836,7 +1842,7 @@ impl Edit {
     pub(crate) fn insert_picture_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: super::RunAnchor,
         relationship: &str,
         picture: &PictureMarkup<'_>,
     ) -> Result<Position> {
@@ -2120,7 +2126,7 @@ impl Edit {
     pub(crate) fn insert_hyperlink_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: super::RunAnchor,
         relationship: Option<&str>,
         anchor: Option<&str>,
         new_run: &NewRun,

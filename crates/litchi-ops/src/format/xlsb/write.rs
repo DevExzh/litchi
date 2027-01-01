@@ -438,6 +438,7 @@ fn canonical_cell_patch(base: &Xlsb, sheet: usize, limits: TransferLimits) -> Re
 
 #[derive(Debug, Default)]
 struct SheetAssignments {
+    source: Option<Position>,
     name: Option<String>,
     state: Option<SheetState>,
 }
@@ -635,8 +636,24 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let mut edit = package
         .edit_with_options(NativeStructureOptions::new().transfer_limits(native_limits))
         .map_err(native_error)?;
-    edit.insert_sheet(Position::new(position), name, state)
-        .map_err(native_error)?;
+    if let Some(source) = assignments.source {
+        let key = tab
+            .iter()
+            .find(|(k, _)| k.as_str().eq_ignore_ascii_case("duplicateFrom"))
+            .map_or("duplicateFrom", |(k, _)| k.as_str());
+        if source.get() >= count {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "choose an existing worksheet by its one-based tab number",
+            )
+            .with_property_wire(key));
+        }
+        edit.copy_sheet(source, Position::new(position), name, state)
+            .map_err(|error| copy_error(error, key))?;
+    } else {
+        edit.insert_sheet(Position::new(position), name, state)
+            .map_err(native_error)?;
+    }
     let native = edit.commit().map_err(native_error)?;
     let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
     let path = sheet_path(position);
@@ -655,6 +672,21 @@ pub(crate) fn add_with_limits<'p, 'n>(
             )
         })?;
     Ok((file.combine(charge, second, limits)?, path))
+}
+
+#[cold]
+fn copy_error(error: litchi_xlsb::package::PackageError, key: &str) -> Error {
+    use litchi_xlsb::package::PackageError;
+    let mut e = match &error {
+        PackageError::Refused(reason) if reason.operation() == "copy_sheet" => {
+            Error::new(Code::UnsupportedProperty, reason.reason())
+        },
+        _ => native_error(error),
+    };
+    if e.code() == Code::UnsupportedCapability {
+        e = e.caused_by_argument(Code::UnsupportedProperty);
+    }
+    e.with_format(FileFormat::Xlsb).with_property_wire(key)
 }
 
 fn add_position(file: &Xlsb, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
@@ -1313,7 +1345,22 @@ fn set_sheet_with_limits(
                 })?;
         }
     }
-    let native = edit.commit().map_err(native_error)?;
+    let native = edit.commit().map_err(|err| {
+        if name_is_changed
+            && matches!(
+                err,
+                litchi_xlsb::package::PackageError::GridDependency { .. }
+            )
+            && let Some((key, _)) = props
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("name"))
+        {
+            return native_error(err)
+                .caused_by_argument(Code::UnsupportedProperty)
+                .with_property_wire(key.as_str());
+        }
+        native_error(err)
+    })?;
     let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
     Ok(commit)
 }
@@ -2128,6 +2175,19 @@ fn admit_sheet_properties(
         let entry = *entry;
         entry
             .prepare(operation, value, |setter, value| match setter {
+                SheetSetter::DuplicateFrom => {
+                    if assignments.source.is_some() {
+                        return Err(duplicate_property());
+                    }
+                    let Some(Scalar::Int(n)) = value else {
+                        return Err(Error::new(
+                            Code::InvalidValue,
+                            "choose a worksheet by its one-based tab number",
+                        ));
+                    };
+                    assignments.source = Some(Position::new((n - 1) as usize));
+                    Ok(())
+                },
                 SheetSetter::Name => {
                     if assignments.name.is_some() {
                         return Err(duplicate_property());
@@ -2168,7 +2228,17 @@ fn admit_sheet_properties(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Xlsb))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xlsb);
+                if matches!(
+                    entry.access,
+                    crate::registry::Access::Add(SheetSetter::DuplicateFrom)
+                ) {
+                    error.with_property_wire(key.as_str())
+                } else {
+                    error
+                }
+            })?;
     }
     Ok(assignments)
 }
