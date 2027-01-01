@@ -3686,12 +3686,8 @@ fn commit_operations(
                 line,
             } => {
                 if let Some(grid) = grid {
-                    let before = inventory::read_item(&workspace, *drawable, limits.wire)
-                        .map_err(lift)?
-                        .geometry
-                        .ok_or(Error::InvalidSource)?;
-                    grid.resize(&mut workspace, before, *geometry)
-                        .map_err(lift)?;
+                    grid.resize(&mut workspace, *geometry).map_err(lift)?;
+                    grid.verify(&workspace, limits.wire, *geometry)?;
                 }
                 stage::set_geometry(
                     &mut workspace,
@@ -4255,6 +4251,18 @@ fn commit_operations(
     let candidate = source.structure_reopen(bytes).map_err(map_read_error)?;
     // A group's child has no separate top-level inventory entry.
     for operation in operations {
+        if let Operation::Geometry {
+            grid: Some(grid),
+            drawable,
+            ..
+        } = operation
+        {
+            let frame = inventory::read_item(&candidate, *drawable, limits.wire)
+                .map_err(lift)?
+                .geometry
+                .ok_or(Error::Verification)?;
+            grid.verify(&candidate, limits.wire, frame)?;
+        }
         if let Operation::Replacement(change) = operation
             && inventory::storage_text(&candidate, change.storage, limits.wire).map_err(lift)?
                 != change.text

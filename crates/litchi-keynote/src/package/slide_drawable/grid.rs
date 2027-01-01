@@ -4,8 +4,9 @@
 
 use super::super::structure::wire::{FIXED64, Fields};
 use super::super::structure::{StructureError, workspace::Workspace};
-use super::inventory::{TABLE, references, unique_message};
+use super::inventory::{Objects, TABLE, references, unique_message};
 use super::{Edit, Error, Geometry, Refusal, Unsupported, lift, replace_message_payload};
+use litchi_iwa_common::WireLimits;
 use litchi_iwa_table::structure::{Working, collect::Census};
 
 const MODEL: u32 = 6001;
@@ -17,10 +18,12 @@ pub(super) struct Grid {
     model: u64,
     rows: Vec<u64>,
     column: u64,
+    width: bool,
+    height: bool,
 }
 
 impl Edit<'_> {
-    pub(super) fn grid(&mut self, info: u64) -> Result<Grid, Error> {
+    pub(super) fn grid(&mut self, info: u64, from: Geometry, to: Geometry) -> Result<Grid, Error> {
         let wire = self
             .source
             .semantic_wire_limits()
@@ -45,6 +48,8 @@ impl Edit<'_> {
                 model,
                 rows,
                 column,
+                width: from.width != to.width,
+                height: from.height != to.height,
             })
         };
         let grid = parse().map_err(lift)?;
@@ -71,57 +76,57 @@ impl Edit<'_> {
 }
 
 impl Grid {
+    fn axes(&self, target: Geometry) -> [(u32, bool, f32, &[u64]); 2] {
+        [
+            (16, self.height, target.height, &self.rows),
+            (
+                17,
+                self.width,
+                target.width,
+                std::slice::from_ref(&self.column),
+            ),
+        ]
+    }
+
+    pub(super) fn verify(
+        &self,
+        source: &dyn Objects,
+        wire: WireLimits,
+        frame: Geometry,
+    ) -> Result<(), Error> {
+        let model = source.get(self.model).ok_or(Error::Verification)?;
+        let fields =
+            Fields::parse(unique_message(model, MODEL).map_err(lift)?.1, wire).map_err(lift)?;
+        for (tag, changed, expected, buckets) in self.axes(frame) {
+            if changed {
+                let (total, _, _) = measure(source, wire, &fields, tag, buckets).map_err(lift)?;
+                if (total - f64::from(expected)).abs() > f64::from(expected * f32::EPSILON) {
+                    return Err(Error::Verification);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn resize(
         &self,
         work: &mut Workspace<'_>,
-        from: Geometry,
         to: Geometry,
     ) -> Result<(), StructureError> {
         let wire = work.wire;
         let mut model = Fields::parse(work.payload(self.model, MODEL)?, wire)?;
         let mut changed_default = false;
-        for (tag, old, new, buckets) in [
-            (16, from.height, to.height, self.rows.as_slice()),
-            (17, from.width, to.width, std::slice::from_ref(&self.column)),
-        ] {
-            if old == new {
+        for (tag, changed, new, buckets) in self.axes(to) {
+            if !changed {
                 continue;
             }
-            let count = model.unique(tag - 10)?.ok_or(INVALID)?.varint()?;
-            let mut total = 0.0;
-            let mut indices = std::collections::BTreeSet::new();
-            let mut explicit = 0;
-            for &id in buckets {
-                let bucket = Fields::parse(work.payload(id, BUCKET)?, wire)?;
-                for field in bucket.all(2) {
-                    let entry = Fields::parse(field.message()?, wire)?;
-                    let index = entry.unique(1)?.ok_or(INVALID)?.varint()?;
-                    if index >= count || !indices.insert(index) {
-                        return Err(INVALID);
-                    }
-                    if let Some(size) = entry.unique(2)? {
-                        total += f64::from(size.float()?);
-                        explicit += 1;
-                    }
-                }
-            }
-            let default = if explicit < count {
-                let field = model.unique(tag)?.ok_or(INVALID)?;
-                if field.wire_type != FIXED64 {
-                    return Err(INVALID);
-                }
-                let size = f64::from_le_bytes(field.payload().try_into().map_err(|_| INVALID)?);
-                total += size * (count - explicit) as f64;
-                Some(size)
-            } else {
-                None
-            };
+            let (total, default, explicit) = measure(work, wire, &model, tag, buckets)?;
             let scale = f64::from(new) / total;
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(INVALID);
             }
             if let Some(size) = default {
-                model.set_double(tag, size * scale);
+                model.set_double(tag, positive(size * scale)?);
                 changed_default = true;
             }
             if explicit != 0 {
@@ -146,4 +151,56 @@ impl Grid {
         }
         Ok(())
     }
+}
+
+fn positive(size: f64) -> Result<f64, StructureError> {
+    if size.is_finite() && size > 0.0 {
+        Ok(size)
+    } else {
+        Err(INVALID)
+    }
+}
+
+/// The aggregate size, the default used by implicit entries, and the number of overrides.
+fn measure(
+    source: &dyn Objects,
+    wire: WireLimits,
+    model: &Fields,
+    tag: u32,
+    buckets: &[u64],
+) -> Result<(f64, Option<f64>, u64), StructureError> {
+    let count = model.unique(tag - 10)?.ok_or(INVALID)?.varint()?;
+    let mut total = 0.0;
+    let mut indices = std::collections::BTreeSet::new();
+    let mut explicit = 0;
+    for &id in buckets {
+        let bucket = Fields::parse(
+            unique_message(source.get(id).ok_or(INVALID)?, BUCKET)?.1,
+            wire,
+        )?;
+        for field in bucket.all(2) {
+            let entry = Fields::parse(field.message()?, wire)?;
+            let index = entry.unique(1)?.ok_or(INVALID)?.varint()?;
+            if index >= count || !indices.insert(index) {
+                return Err(INVALID);
+            }
+            if let Some(size) = entry.unique(2)? {
+                total += positive(f64::from(size.float()?))?;
+                explicit += 1;
+            }
+        }
+    }
+    let default = if explicit < count {
+        let field = model.unique(tag)?.ok_or(INVALID)?;
+        if field.wire_type != FIXED64 {
+            return Err(INVALID);
+        }
+        let size = f64::from_le_bytes(field.payload().try_into().map_err(|_| INVALID)?);
+        total += positive(size)? * (count - explicit) as f64;
+        Some(size)
+    } else {
+        None
+    };
+
+    Ok((positive(total)?, default, explicit))
 }

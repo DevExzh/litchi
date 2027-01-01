@@ -83,11 +83,9 @@ impl Edit<'_> {
                 } if *drawable == item.identifier => Some(*geometry),
                 _ => None,
             });
-        let current = earlier.or(item.geometry);
+        let current = earlier.unwrap_or(original);
         let geometry = Geometry {
-            rotation: geometry
-                .rotation
-                .or(current.and_then(|current| current.rotation)),
+            rotation: geometry.rotation.or(current.rotation),
             ..geometry
         };
         if earlier.is_none() && item.geometry == Some(geometry) {
@@ -95,9 +93,9 @@ impl Edit<'_> {
             return Ok(self);
         }
         let grid = if item.kind == Kind::Table
-            && current.is_some_and(|g| (g.width, g.height) != (geometry.width, geometry.height))
+            && (current.width, current.height) != (geometry.width, geometry.height)
         {
-            Some(Box::new(self.grid(item.identifier)?))
+            Some(Box::new(self.grid(item.identifier, current, geometry)?))
         } else {
             None
         };
