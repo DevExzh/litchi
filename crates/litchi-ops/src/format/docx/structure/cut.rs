@@ -497,7 +497,9 @@ fn cut(
                 && end.start >= s.start
                 && (end.start < s.end || end.start < edge.after)
         });
-        if left == right && whole.is_none() {
+        // A control can keep both external markers around its replacement
+        // paragraph. Only shorten ranges with an endpoint in the deletion.
+        if left == right && (whole.is_none() || removed_comments.is_some() && left.is_none()) {
             continue;
         }
         let comment = key.starts_with("comment ");

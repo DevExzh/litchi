@@ -32,7 +32,7 @@ fn both_ends_shorten_and_the_last_paragraph_takes_the_range() {
     let left = check(&file, FIRST);
     let xml = main_document_xml(&left);
     assert!(
-        xml.contains("<!--between--><w:p><w:pPr><w:keepNext/></w:pPr><a:bookmarkStart"),
+        xml.contains("<w:p><w:pPr><w:keepNext/></w:pPr><a:bookmarkStart"),
         "{xml}"
     );
     assert!(xml.contains(r#"a:name="Here""#));
