@@ -2245,7 +2245,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Before removing a paragraph, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "To shorten a range, remove one main document paragraph at a time. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {

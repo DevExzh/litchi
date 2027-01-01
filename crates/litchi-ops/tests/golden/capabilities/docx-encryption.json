@@ -12965,7 +12965,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "Before removing a paragraph, repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
+      "reason": "To shorten a range, remove one main document paragraph at a time. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
     },
     {
       "subject": "operation",

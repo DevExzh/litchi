@@ -175,3 +175,34 @@ fn a_deleted_vml_fill_releases_its_image_unless_another_shape_uses_it() {
         assert!(main_document_xml(&edited).contains(&other));
     }
 }
+
+#[test]
+fn shortening_in_a_cell_or_block_control_stays_inside_its_owner() {
+    for (prefix, suffix, path) in [
+        (
+            "<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc>",
+            "</w:tc></w:tr></w:tbl>",
+            "/body/tbl[1]/tr[1]/tc[1]",
+        ),
+        (
+            "<w:sdt><w:sdtPr/><w:sdtContent>",
+            "</w:sdtContent></w:sdt>",
+            "/body/sdt[1]",
+        ),
+    ] {
+        let xml = XML.replace("<w:body><w:p>", &format!(r#"<w:body>{prefix}<w:p><w:bookmarkStart w:id="7" w:name="Here"/>"#))
+            .replace("</w:p><w:sectPr/>", &format!(r#"<w:bookmarkEnd w:id="7"/></w:p>{suffix}<w:p><w:r><w:t>Outside</w:t></w:r></w:p><w:sectPr/>"#));
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let short = check(
+            &file,
+            &format!(r#"[{{"command":"remove","path":"{path}/p[1]"}}]"#),
+        );
+        let xml = main_document_xml(&short);
+        let marked = &xml[xml.find("bookmarkStart").unwrap()..xml.find("bookmarkEnd").unwrap()];
+        assert!(
+            marked.contains("second") && !marked.contains("Outside"),
+            "{xml}"
+        );
+        assert!(xml.contains(&format!("{suffix}<w:p><w:r><w:t>Outside")));
+    }
+}

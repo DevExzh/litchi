@@ -603,8 +603,9 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
-Removing a paragraph shortens bookmarks and editing permissions to the
-surviving text. Removing the last paragraph in a range removes the range.
+Removing a single paragraph from the main document, including a paragraph
+in a table cell or block control, shortens bookmarks and editing permissions
+to the surviving text. Removing the last paragraph in a range removes the range.
 A comment stays on the remaining text when you delete its start. Deleting
 the paragraph with the comment reference also deletes the comment.
 

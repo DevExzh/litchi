@@ -33,6 +33,8 @@ struct Boundary {
     before: Vec<u8>,
     after: Vec<u8>,
     temporary: usize,
+    // No paste follows a deletion. The reference owns the comment entry.
+    removed_comments: Option<Vec<u32>>,
 }
 
 enum Slot {
@@ -47,7 +49,6 @@ pub(super) struct Cut {
     paths: [ElementPath; 2],
     body: Option<(litchi_core::Position, BodyAnchor)>,
     boundaries: [Boundary; 2],
-    comments: Vec<u32>,
 }
 
 impl Cut {
@@ -88,15 +89,14 @@ impl Cut {
             Some((_, anchor)) => source.paste_boundary(anchor)?,
             None => None,
         };
-        let mut boundaries = Default::default();
+        let mut boundaries = [Boundary::default(), Boundary::default()];
         let removing = second.is_none() && placement.is_none();
-        let mut comments = Vec::new();
+        boundaries[0].removed_comments = removing.then(Vec::new);
         let Some(after) = cut(
             &source,
             &paths[..1 + usize::from(second.is_some())],
             &mut boundaries,
             slot.as_ref().map(|(range, _)| range),
-            removing.then_some(&mut comments),
             budget,
         )?
         else {
@@ -113,7 +113,6 @@ impl Cut {
         )?;
         Ok(Some(Self {
             prepared,
-            comments,
             paths,
             boundaries,
             body: body.map(|(pos, anchor)| {
@@ -130,13 +129,15 @@ impl Cut {
     pub(super) fn remove(self, budget: usize) -> Result<Commit> {
         let file = self.prepared.file();
         let editor = file.edit_with_snapshot_budget(budget)?;
-        let mut edit = if self.comments.is_empty() {
+        let [boundary, _] = self.boundaries;
+        let comments = boundary.removed_comments.unwrap_or_default();
+        let mut edit = if comments.is_empty() {
             WorkEdit::from(editor)?
         } else {
             WorkEdit::from(file.eager_editor(editor)?)?
         };
         if let WorkEdit::Eager(eager) = &mut edit {
-            for id in self.comments {
+            for id in comments {
                 eager.remove_comment(id)?;
             }
         }
@@ -271,7 +272,6 @@ fn cut(
     paths: &[ElementPath],
     boundaries: &mut [Boundary; 2],
     slot: Option<&Range<usize>>,
-    mut removed_comments: Option<&mut Vec<u32>>,
     budget: usize,
 ) -> Result<Option<Arc<Vec<u8>>>> {
     let xml = source.xml_bytes();
@@ -459,6 +459,7 @@ fn cut(
             }
         }
     }
+    let removed_comments = &mut boundaries[0].removed_comments;
     let mut moves = Vec::new();
     for (key, marks) in &marks {
         let [start, end, reference] = &marks.nodes;
@@ -509,7 +510,7 @@ fn cut(
         }
         // Word deletes a comment with its reference, even when the
         // beginning of the highlighted text survives the deletion.
-        if let Some(ids) = &mut removed_comments
+        if let Some(ids) = removed_comments
             && let Some(id) = key.strip_prefix("comment ")
             && (owner(reference).is_some() || whole.is_some())
         {
