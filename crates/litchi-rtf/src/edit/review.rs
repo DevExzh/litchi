@@ -241,12 +241,7 @@ fn check_discarded(
                     .get(part.bytes.clone())
                     .is_some_and(|word| !word.starts_with('{'))
         })
-        .map(|part| {
-            (
-                part.bytes.start,
-                (discarded.get(part.owner as usize) == Some(&true)).then_some(part.owner as usize),
-            )
-        })
+        .map(|part| (part.bytes.start, part.owner as usize))
         .collect();
     marks.sort_unstable();
     let mut marks = marks.into_iter().peekable();
@@ -257,8 +252,8 @@ fn check_discarded(
         .peekable();
     let (mut stack, mut inside, mut found) = (Vec::new(), None, Vec::new());
     for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
-        while let Some((_, discard)) = marks.next_if(|(at, _)| *at <= span.start) {
-            inside = discard;
+        while let Some((_, owner)) = marks.next_if(|(at, _)| *at <= span.start) {
+            inside = (discarded.get(owner) == Some(&true)).then_some(owner);
         }
         match token {
             Token::OpenBrace => {
