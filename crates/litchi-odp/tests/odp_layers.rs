@@ -89,6 +89,28 @@ fn rename_updates_declaration_and_shape_reference_with_exact_patch() {
 }
 
 #[test]
+fn renames_work_behind_a_byte_order_mark() {
+    let source = OwnedPackage::from_bytes(source_bytes(true)).unwrap();
+    let part = |name| String::from_utf8(source.get_file(name).unwrap()).unwrap();
+    let [content, styles] =
+        ["content.xml", "styles.xml"].map(|name| format!("\u{feff}{}", part(name)));
+    let source = Package::from_bytes(&package(&content, &styles)).unwrap();
+    let mut transaction = source.edit().unwrap();
+    transaction.rename_page_layer(0, "base", "renamed").unwrap();
+    transaction.rename_global_layer("global", "all").unwrap();
+    let commit = transaction.commit().unwrap();
+    let saved = OwnedPackage::from_bytes(commit.package().as_bytes().to_vec()).unwrap();
+    assert_eq!(
+        saved.get_file("content.xml").unwrap(),
+        content.replace(r#"="base""#, r#"="renamed""#).into_bytes()
+    );
+    assert_eq!(
+        saved.get_file("styles.xml").unwrap(),
+        styles.replace(r#"="global""#, r#"="all""#).into_bytes()
+    );
+}
+
+#[test]
 fn remove_referenced_layer_is_refused_and_add_creates_missing_set() {
     let source = Package::from_bytes(&source_bytes(false)).unwrap();
     let mut refused = source.edit().unwrap();
