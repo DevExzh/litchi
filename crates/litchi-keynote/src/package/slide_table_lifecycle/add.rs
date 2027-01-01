@@ -14,9 +14,7 @@
 //!
 //! A deck without the creation table (native decks) is refused, as the
 //! host refuses it; `edit_slide_drawables().add_table` copies a slide table
-//! there. The shared from-scratch graph is not a fallback yet: native
-//! Keynote themes archive their table style network in two messages, which
-//! `table_create::fresh::preset_styles` does not read.
+//! there, or builds the first one from the theme.
 
 use litchi_iwa_table::structure::create::{self, Graph};
 use litchi_iwa_table::structure::metadata::{self, Transition};

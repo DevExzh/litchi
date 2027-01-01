@@ -108,6 +108,8 @@ pub enum InlineChange<'a> {
     RemovePictures(&'a [usize]),
     /// Native field indices.
     RemoveFields(&'a [usize]),
+    /// Source-ordered object indices across all stories, including their results.
+    RemoveObjects(&'a [usize]),
 }
 
 /// Paragraph state that decides which story a `\par` belongs to. Each group
@@ -213,24 +215,33 @@ impl Edit {
     /// # Errors
     /// Refuses protected sources, ambiguous anchors, overlapping groups,
     /// conflicting operations, limit violations and failed readback.
-    /// In a revised document only picture removal is supported here.
+    /// In a revised document only picture or object removal is supported here.
     /// Refuses places of another source, and a new bookmark whose name is in
     /// use in the package or occurs twice in the change.
     pub fn commit_inline(mut self, mut change: InlineChange<'_>) -> Result<Commit, Error> {
-        if let InlineChange::RemovePictures(indices) = &change
-            && self.framed()
-        {
-            return self
-                .edit_frame(&mut |edit| edit.commit_inline(InlineChange::RemovePictures(indices)));
+        if self.framed() {
+            match change {
+                InlineChange::RemovePictures(indices) => {
+                    return self.edit_frame(&mut |edit| {
+                        edit.commit_inline(InlineChange::RemovePictures(indices))
+                    });
+                },
+                InlineChange::RemoveObjects(indices) => {
+                    return self.edit_frame(&mut |edit| {
+                        edit.commit_inline(InlineChange::RemoveObjects(indices))
+                    });
+                },
+                _ => {},
+            }
         }
         if !self.operations.is_empty() || !self.marks.is_empty() {
             return Err(Error::PatchConflict);
         }
         let count = match &change {
             InlineChange::Insert(_, items) => items.len(),
-            InlineChange::RemovePictures(indices) | InlineChange::RemoveFields(indices) => {
-                indices.len()
-            },
+            InlineChange::RemoveObjects(indices)
+            | InlineChange::RemovePictures(indices)
+            | InlineChange::RemoveFields(indices) => indices.len(),
         };
         self.ensure_operation_room_for(count)?;
         let package = self.source.clone();
@@ -238,9 +249,12 @@ impl Edit {
             return Ok(Commit::new(self.source, package, 0, Vec::new()));
         }
         ensure_changed_publication_allowed(&package)?;
-        // A picture's parser token identifies its entire group even among
+        // A picture or object's parser token identifies its entire group even among
         // revisions. Only this removal needs no editable character position.
-        let (bytes, view) = if matches!(change, InlineChange::RemovePictures(_)) {
+        let (bytes, view) = if matches!(
+            change,
+            InlineChange::RemovePictures(_) | InlineChange::RemoveObjects(_)
+        ) {
             source_bytes_and_view(&package)?
         } else {
             source_text(&package)?
@@ -275,13 +289,20 @@ impl Edit {
             }
         } else {
             let arena = Bump::new();
-            let source = Source::new(&package, input, &arena)?;
+            let source = || Source::new(&package, input, &arena);
             match change {
                 InlineChange::RemovePictures(indices) => {
-                    picture::remove(&source, &package, indices, &mut edits)?
+                    picture::remove(&source()?, &package, indices, &mut edits)?
                 },
                 InlineChange::RemoveFields(indices) => {
-                    removed = field::remove(&source, &package, indices, &mut edits)?
+                    removed = field::remove(&source()?, &package, indices, &mut edits)?
+                },
+                InlineChange::RemoveObjects(indices) => {
+                    let objects = &package.raw().text_provenance().objects;
+                    for &i in indices {
+                        let group = objects.get(i).ok_or_else(refused)?.range.clone();
+                        edits.push((group, Vec::new()));
+                    }
                 },
                 InlineChange::Insert(..) => {},
             }
@@ -330,6 +351,12 @@ impl Edit {
             InlineChange::RemovePictures(indices) => {
                 crate::edit::run_fields::verify_revisions(&package, &next)?;
                 if picture::count(&next) + indices.len() != picture::count(&package) {
+                    return Err(refused());
+                }
+            },
+            InlineChange::RemoveObjects(_) => {
+                crate::edit::run_fields::verify_revisions(&package, &next)?;
+                if next.ole_count()? + count != package.ole_count()? {
                     return Err(refused());
                 }
             },

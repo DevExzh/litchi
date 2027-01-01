@@ -149,6 +149,14 @@ pub enum Refusal {
     /// The source cannot support a changed exact-source visibility transaction.
     #[error("this Keynote source does not support placeholder-visibility edits")]
     UnsupportedSource,
+    /// The slide stores animation steps inline or animates the placeholder itself.
+    #[error(
+        "remove the animation steps affecting this placeholder in Keynote before changing its visibility"
+    )]
+    Animation,
+    /// The slide style overrides placeholder visibility.
+    #[error("the slide style controls placeholder visibility, change it in Keynote first")]
+    StyleVisibility,
     /// More than one rooted slide has the requested exact name.
     #[error("the Keynote slide selector is ambiguous")]
     AmbiguousSelector,
@@ -175,7 +183,9 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
-            Self::UnsupportedSource { .. } => RefusalKind::UnsupportedContent,
+            Self::UnsupportedSource | Self::Animation | Self::StyleVisibility => {
+                RefusalKind::UnsupportedContent
+            },
             Self::AmbiguousSelector { .. } => RefusalKind::InvalidValue,
             Self::SlideNameNotFound { .. }
             | Self::SlidePositionNotFound { .. }
@@ -1781,7 +1791,7 @@ fn validate_mutation_payload(
                     return Err(Error::InvalidSource);
                 }
             },
-            3 => return Err(Error::Refused(Refusal::UnsupportedSource)),
+            3 => return Err(Error::Refused(Refusal::Animation)),
             TITLE_REFERENCE_FIELD
             | BODY_REFERENCE_FIELD
             | SLIDE_NUMBER_PLACEHOLDER_FIELD
@@ -1820,9 +1830,6 @@ fn validate_mutation_payload(
                 let identifier = strict_reference(field, limits)?;
                 if identifier == placeholder_identifier {
                     return Err(Error::InvalidSource);
-                }
-                if number == 43 {
-                    return Err(Error::Refused(Refusal::UnsupportedSource));
                 }
                 if kind == Kind::SlideNumber && !other_roles.insert(identifier) {
                     return Err(Error::InvalidSource);
@@ -1872,6 +1879,7 @@ fn validate_mutation_payload(
     {
         return Err(Error::InvalidSource);
     }
+    resolve::check_steps(package, &slide, &builds, limits, budget)?;
     validate_slide_dependency_metadata(
         slide_object,
         slide_message_index,
@@ -2055,7 +2063,7 @@ fn validate_style_visibility(
                 Kind::SlideNumber => field.number() == 6,
             };
             if selected_override {
-                return Err(Error::Refused(Refusal::UnsupportedSource));
+                return Err(Error::Refused(Refusal::StyleVisibility));
             }
         }
     }
@@ -2106,9 +2114,14 @@ fn validate_build_dependency(
         }
     }
     if build_target == Some(placeholder_identifier) {
-        return Err(Error::Refused(Refusal::UnsupportedSource));
+        return Err(Error::Refused(Refusal::Animation));
     }
-    if let Some(target) = build_target {
+    // Keynote stores movie build targets solely in the payload. Check
+    // declared references too when a build carries that metadata.
+    let info = &object.archive_info.message_infos[index];
+    if let Some(target) = build_target
+        && (!info.object_references.is_empty() || !info.field_infos.is_empty())
+    {
         validate_reference_metadata(object, index, target, &[1])?;
     }
     Ok(())

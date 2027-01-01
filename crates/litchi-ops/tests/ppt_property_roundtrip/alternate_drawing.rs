@@ -558,6 +558,7 @@ fn groups_that_count_in_emus_keep_row_heights_in_slide_units() {
             ("", "height", "300pt"),
             ("", "rowHeight", "50pt"),
             ("/tr[1]/tc[1]", "rowspan", "2"),
+            ("/tr[1]/tc[1]/paragraph[1]/run[1]", "text", "Updated"),
         ] {
             let path = format!("{table}{suffix}");
             let mut item = litchi_ops::BatchItem::new("set");

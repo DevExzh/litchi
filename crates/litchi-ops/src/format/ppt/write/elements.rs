@@ -142,6 +142,7 @@ pub(super) enum Action {
     ),
     Comment(Position, Position, CommentChange),
     CellText(super::NativeTarget, Position, Position, String),
+    CellRun(Box<super::table::CellRun>),
     CellStyle(
         super::NativeTarget,
         Position,
@@ -180,6 +181,9 @@ impl Action {
             Self::Order(target, position) => edit.set_shape_order(target, position),
             Self::Table(target, change, _) => {
                 edit.change_table_at(target.root, target.members(), change, None, &[])
+            },
+            Self::CellRun(run) => {
+                edit.set_table_run(run.table.root, run.table.members(), run.cell, &run.change)
             },
             Self::CellText(target, row, col, text) => {
                 edit.set_table_cell_text(target, row, col, &text)
@@ -904,6 +908,7 @@ impl RunValues {
 
 fn admit_run(
     op: Operation,
+    cell_run: bool,
     file: &Ppt,
     props: &Props<'_>,
     limits: &SemanticLimits,
@@ -957,7 +962,7 @@ fn admit_run(
                         })?);
                     },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
-                        if matches!(op, Operation::Add)
+                        if (cell_run || matches!(op, Operation::Add))
                             && name.len() <= 1024
                             && !name.contains(char::is_control)
                             && name.encode_utf16().count() > 31
@@ -1042,7 +1047,7 @@ fn admit_run(
                     },
                     (RunSetter::Size, Some(Scalar::Length(length))) => {
                         let points = length.points();
-                        if matches!(op, Operation::Add) && points.fract() != 0.0 {
+                        if (cell_run || matches!(op, Operation::Add)) && points.fract() != 0.0 {
                             return Err(unsupported(
                                 "a PPT run size must be a whole number of points",
                             ));
@@ -1062,7 +1067,7 @@ fn admit_run(
                             format.color = Some([rgba.red(), rgba.green(), rgba.blue()]);
                         },
                         _ => {
-                            if matches!(op, Operation::Add) {
+                            if cell_run || matches!(op, Operation::Add) {
                                 return Err(unsupported("a PPT run color is an opaque RGB color"));
                             }
                             return Err(invalid("a PPT run color is an opaque RGB color")
@@ -1237,7 +1242,7 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut values = admit_run(operation, file, &character, limits, fonts)?;
+    let mut values = admit_run(operation, false, file, &character, limits, fonts)?;
     values.style.paragraph = pf;
     Ok((rest, values.style, values.language))
 }
@@ -1322,15 +1327,29 @@ fn plan_runs(
     let mut ranges = Vec::with_capacity(nodes.len());
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
-        let values = admit_run(Operation::Set, file, &assignments.at(i), limits, fonts)?;
+        let Some(Element::Run {
+            body, piece, cell, ..
+        }) = node.element_item()
+        else {
+            return Err(unsupported_target("select a text run"));
+        };
+        let props = assignments.at(i);
+        let values = admit_run(Operation::Set, cell.is_some(), file, &props, limits, fonts)?;
         staged = staged.saturating_add(values.text.as_ref().map_or(0, String::len));
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-        let (Some(target), Some(Element::Run { body, piece, .. })) =
-            (node.native_shape_target(), node.element_item())
-        else {
-            return Err(unsupported_target(
-                "set ungroup=true on the enclosing group before changing this member",
-            ));
+        let (target, slot) = if let Some(pos) = cell {
+            let table = super::table::target(node)?;
+            let key = super::table::run_key(&props, values.text.as_deref())?;
+            (table.root, Some((table, *pos, key)))
+        } else {
+            (
+                node.native_shape_target().ok_or_else(|| {
+                    unsupported_target(
+                        "set ungroup=true on the enclosing group before changing this member",
+                    )
+                })?,
+                None,
+            )
         };
         let cf = &body.runs()[piece.format].format;
         let baseline = if values.script.is_some() && cf.position().is_none() {
@@ -1350,6 +1369,7 @@ fn plan_runs(
                 format,
                 values.text,
                 values.language,
+                slot,
             ));
         }
     }
@@ -1362,7 +1382,23 @@ fn plan_runs(
         )
     });
     let mut plans = Vec::with_capacity(ranges.len());
-    for (target, range, style, text, language) in ranges {
+    for (target, range, style, text, language, slot) in ranges {
+        if let Some((table, cell, key)) = slot {
+            let change = litchi_ppt::slide_order::TableRun {
+                range,
+                style,
+                text,
+                language,
+            };
+            let run = super::table::CellRun {
+                table,
+                cell,
+                key,
+                change,
+            };
+            plans.push(super::Plan::Element(Action::CellRun(Box::new(run))));
+            continue;
+        }
         let end = text
             .as_ref()
             .map_or(range.end, |s| range.start + s.encode_utf16().count());
@@ -1406,6 +1442,21 @@ pub(super) fn plan(
         .with_property_wire(key.as_str().to_owned())));
     }
     let kind = nodes.first()?.element();
+    if kind == Kind::Run
+        && nodes
+            .iter()
+            .any(|n| matches!(n.element_item(), Some(Element::Run { cell: Some(_), .. })))
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| super::super::spec::is_link_key(k.as_str()))
+    {
+        return Some(Err(Error::new(
+            Code::UnsupportedProperty,
+            "edit cell hyperlinks in PowerPoint",
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key.as_str())));
+    }
     if matches!(
         kind,
         Kind::Shape | Kind::Picture | Kind::Placeholder | Kind::Run

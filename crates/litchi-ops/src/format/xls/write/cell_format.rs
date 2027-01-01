@@ -307,3 +307,64 @@ pub(in crate::format::xls) fn fill_palette_error() -> Error {
     .with_property_wire("fill")
     .with_suggestion("use one of the workbook's 56 palette colors")
 }
+
+// A missing color needs a workbook edit. Materialize absent cells first so
+// one XF remap can apply to the complete selection, including packed cells.
+pub(super) fn custom_colors(
+    file: &super::Xls,
+    targets: &[super::CellTarget],
+    change: &CellAppearance,
+    limits: &super::SemanticLimits,
+) -> Result<super::WriteCommit> {
+    let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
+    if targets.iter().all(|t| t.present) {
+        return file.set_appearance(&cells, change, limits);
+    }
+    let mut edit = file
+        .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
+        .edit()
+        .map_err(native_edit_error)?;
+    for &(sheet, at) in &cells {
+        if edit
+            .source_cell(sheet, at)
+            .map_err(native_edit_error)?
+            .is_none()
+        {
+            edit.insert_cell(sheet, at, super::NativeValue::Blank)
+                .map_err(native_edit_error)?;
+        }
+    }
+    super::typed::publish(
+        file,
+        edit.commit().map_err(native_edit_error)?,
+        &cells,
+        change,
+        limits,
+    )
+}
+
+impl super::StepPatch {
+    pub(crate) fn color_warnings(&self, channel: Option<(&mut Vec<Error>, usize)>) {
+        let Some((warnings, index)) = channel else {
+            return;
+        };
+        match self {
+            Self::Sequence(pair) => {
+                pair.0.color_warnings(Some((warnings, index)));
+                pair.1.color_warnings(Some((warnings, index)));
+            },
+            Self::Features(patch) => {
+                for &(requested, actual) in patch.color_substitutions() {
+                    let rgb = |c: litchi_xls::Color| {
+                        u32::from_be_bytes([0, c.red(), c.green(), c.blue()])
+                    };
+                    warnings.push(Error::new(Code::UnsupportedProperty,format!(
+                        "the XLS palette is full, so #{:06X} was replaced by the nearest color #{:06X}",
+                        rgb(requested), rgb(actual)
+                    )).with_format(FileFormat::Xls).with_item(index));
+                }
+            },
+            _ => {},
+        }
+    }
+}

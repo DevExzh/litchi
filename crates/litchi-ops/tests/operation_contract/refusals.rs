@@ -181,15 +181,10 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             .map(drop),
         ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "slide-duplication") => insert(
-            &fixture("poi/test-data/slideshow/WithComments.ppt"),
+            &fixture("govdocs1/ppt/123307.ppt"),
             "/",
             element,
             &["duplicateFrom=1", "title=Copy"],
-        ),
-        ("set", "layout-inheritance") => change(
-            &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
-            s,
-            &["masterId=2147483678"],
         ),
         ("set", "shared-text-ruler") => {
             let a = add(
@@ -317,9 +312,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             fixture("microsoft-office/excel/excel-formula-owners.xls")
                 .remove("/sheet[1]/J5")
                 .map(drop)
-        },
-        ("set", "cell", "non-scalar-properties") => {
-            change(&set(f, a, &["value=Hi"]), a, &["font.color=123456"])
         },
         ("set", "cell", "native-dependency-closure") => change(
             &fixture("microsoft-office/excel/excel-legacy-sheets.xls"),

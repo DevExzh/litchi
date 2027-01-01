@@ -46,7 +46,7 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if matches!(node.item(), Item::Axis(item) if item.summary.extended)
         || (matches!(
             spec.name,
-            "catAxisVisible" | "valAxisVisible" | "axisNumFmt" | "axisFont"
+            "catAxisVisible" | "valAxisVisible" | "axisNumFmt" | "axisFont" | "title" | "legend"
         ) && matches!(node.item(), Item::Tree(tree) if tree.kind == Kind::Chart
                 && tree.chart(node.file()).ok().flatten().is_some_and(|s| s.extended)))
     {
@@ -147,6 +147,15 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     let same = current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested
         || paint::equivalent(spec.name, wanted, &current);
+    if same
+        && !owners.is_empty()
+        && let Item::Tree(tree) = node.item()
+        && tree.container.slide().is_none()
+        && tree.handle.view().placeholder().is_some()
+        && super::super::effective::different_default(tree, spec.name, &current)
+    {
+        return false;
+    }
     // A frame can advertise an extent that disagrees with its grid. The
     // row and column sizes then still need to be synchronized.
     if same

@@ -258,6 +258,16 @@ impl crate::Workbook {
                 let length = cursor.read_u32()? as usize;
                 let extra = cursor.read_bytes(length)?;
                 let (body, extra) = if body.first() == Some(&crate::formula::ptg_types::PTG_EXP) {
+                    // Follow actual PtgExp members only. A shared rectangle
+                    // may include ordinary cells or another formula group.
+                    let r = super::get(body, 1)?;
+                    let c = super::get(extra, 0)?;
+                    if effects.cells.contains(&pack(sheet, r, c)) {
+                        let start = graph.areas.len();
+                        graph.areas.push((sheet, sheet, [r, r, c, c]));
+                        graph.reads_areas(Target::Cell((sheet, row, col)), start..start + 1);
+                        continue;
+                    }
                     let ws = match &grouped {
                         Some(ws) => ws,
                         None => grouped.insert(self.cached_worksheet(i)?),
@@ -480,10 +490,9 @@ impl Inputs<'_> {
     }
 }
 impl Edit {
-    // A shifted formula can change a table heading even when the table
-    // moves intact. Leave the trials and their readers for Excel. Other
-    // formulas still go through the usual grid calculation.
-    pub(super) fn discard_tables(&mut self, pending: Effects, effects: &mut Effects) -> Result<()> {
+    // Leave changed formula groups, what-if tables and their readers
+    // for Excel. Other formulas still go through the grid calculation.
+    pub(super) fn discard_blocks(&mut self, pending: Effects, effects: &mut Effects) -> Result<()> {
         let preview = self.preview()?;
         self.outdated =
             preview

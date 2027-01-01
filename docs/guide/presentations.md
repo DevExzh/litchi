@@ -109,7 +109,8 @@ manual line break (a vertical tab).
 
 Add `notes` under `/slide[1]` with `text` set to one nonempty line without
 surrounding whitespace. Litchi creates the notes master if the presentation
-has none. Use `set` on `/slide[1]/notes` to edit an existing page.
+has none. New pages include a slide number in the master's number box.
+Use `set` on `/slide[1]/notes` to edit an existing page.
 If two slides reference the same page, removing it from one slide
 leaves the page and its text attached to the other. Removing the slide
 that owns the page transfers it to the first remaining slide that refers
@@ -127,14 +128,26 @@ allows. Set the name, timing, visibility or background separately on the copy.
 
 Copies keep notes, transitions, sounds, animations, links, pictures,
 tables and groups, including in PPT files saved by newer PowerPoint versions.
-The copy has its own notes page, embedded charts and OLE objects.
-Use PowerPoint for slides with review comments, linked OLE objects or
-unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
+The copy has its own notes page, comments, embedded charts and OLE objects.
+When slides share a notes page, only a copy of the first slide that
+refers to it gets the notes.
+Copied comments keep their authors, dates and positions. The dump leaves
+comments out and warns about them.
+Use PowerPoint when comparison history depends on slide order or a slide
+has linked OLE objects or unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
 
 Changing the layout keeps existing shapes and text at their current positions.
 Placeholders without a matching slot become unpositioned. Changing the
-layout replaces any saved PowerPoint 2007 or later layout binding. To
-switch masters while the slide has such a binding, use PowerPoint.
+layout alone replaces the saved PowerPoint layout binding.
+
+Query `slideMaster` to find the presentation’s native master IDs. Set
+`masterId` (also accepted as `master`) on a slide to switch designs.
+For a title master, set `layout=Title Slide` in the same command unless
+the slide already has that layout. The slide keeps its local overrides.
+When you switch back from a custom layout, Litchi restores the original
+layout reference. If PowerPoint saved the slide on the custom layout
+without a previous reference, select a layout on the destination master.
+The default in that case is Title and Content.
 
 Removing a slide also removes its entries from custom shows. A jump to a
 deleted slide goes to the next surviving slide. If there is no next slide,
@@ -185,7 +198,8 @@ group stays where it is, so move it as well when you move the drawing it
 is attached to. Use the group as the parent to add a shape, connector or
 picture. Removing one of the last two members dissolves the group and puts
 the remaining drawing in its place.
-Ungroup first to edit individual paragraphs, runs or links. For newer
+Ungroup first to edit paragraphs, runs or links in a shape. For table cells,
+use the run path below. For newer
 presets stored with a fallback outline, you can move, resize and restack
 the member. Use PowerPoint to rename it or change its appearance or text.
 These edits in the binary file would replace the preset with its outline.
@@ -248,6 +262,9 @@ grid. The same rule applies to columns. PPTX accepts `name`, `zorder` and
 `border.*` when adding a table. In PPT, you can set `name` and `zorder` together
 after insertion. New PPT cells are transparent and have no borders.
 In PPT, `border.*` can restyle existing divider lines only.
+A cell with a picture fill reports `fill=image`. In a table directly on
+the slide, use `fill=none` to remove the picture. Inserting or removing
+rows or columns keeps the pictures in surviving cells.
 
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
@@ -278,9 +295,24 @@ and its cells before editing the grid.
 To edit a table in a group, include the group in the path, for example
 `/slide[1]/group[1]/table[1]/col[2]`. Row and column sizes are measured
 on the slide. You can insert and remove rows and columns, merge and split
-cells, and resize the table while it is grouped. Ungroup it before editing
-existing cell text or formatting. PowerPoint can turn a grouped table
-into a picture when saving as PPT.
+cells, and resize the table while it is grouped. PowerPoint can turn a
+grouped table into a picture when saving as PPT.
+
+To edit one run in a cell, append `/paragraph[1]/run[1]` to the cell path.
+For example, this changes the text and size of the first run without
+changing the next run.
+
+```sh
+litchi set deck.ppt '/slide[1]/group[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]' --prop text=Tea --prop size=19pt
+```
+
+Omit `/group[1]` for a table directly on the slide. Choose the first cell
+of a merge. In a group, PowerPoint keeps the old table size and may shrink
+all of its text when a row needs more lines. If a grouped table holds two
+copies with different run boundaries, edit the text in PowerPoint. Ungroup
+before editing a whole cell. Dumps preserve plain table text and omit
+individual run formatting. To select runs in cells, name the table, row or
+cell, as in `table run`. A plain `run` selects only the runs in shapes.
 
 To merge cells in a PPT table, set `rowspan` and `colspan` on the
 top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty
@@ -298,7 +330,9 @@ To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
 one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
 columns keep their sizes.
 
-On a PowerPoint 97 or later binary slide, set `transitionSpeed` to `slow`,
+On a PowerPoint 97 or later binary slide, `transition=cut` selects a
+plain Cut, including on a slide that used Cut Through Black.
+Set `transitionSpeed` to `slow`,
 `medium` or `fast` even without a visual effect. Set `advanceTime` in
 milliseconds and use `advanceClick` to control manual advance. These
 settings can share one edit. For example, `transition=none`,
@@ -607,7 +641,9 @@ by the path returned from the add. If a placeholder supplies a slide's
 title or other content, the error lists the slides that use it. Change
 their layout or remove the corresponding slide placeholders first.
 Dump replay uses the destination presentation’s masters and layouts. A
-warning identifies omitted master and layout drawings.
+warning identifies omitted text frames and drawings on masters and layouts.
+For slide placeholders, the dump reports any margins or vertical anchors
+that replay would leave out.
 
 ```sh
 litchi add deck.pptx '/slideMaster[1]' --type textbox --prop text=Draft --prop width=3cm --prop height=1cm --index 0
@@ -1291,6 +1327,14 @@ Set `margin`, `wrap`, `autoFit`, `valign` or `columns` on a placeholder such
 as `/slideMaster[1]/shape[1]` or `/slideLayout[1]/placeholder[1]`.
 PowerPoint inherits each setting through the layout unless the slide
 overrides it. The writable properties show local settings.
+
+Setting character or paragraph formatting on a title or body placeholder
+of a slide master also changes the defaults for slides that inherit that
+style. Set the formatting on a layout placeholder to limit it to that layout.
+A new body setting applies across outline levels. Reapplying the displayed
+value preserves level-specific differences such as deeper indentation,
+unless the first level explicitly specifies a conflicting value.
+Formatting an empty text box sets the paragraph mark for future text.
 
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.

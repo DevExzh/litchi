@@ -1119,6 +1119,31 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## Writer controls in ODT and FODT
+
+Use `query formfield` to list text boxes, check boxes and drop-downs in
+form definition order. Select one by position or by its unique name.
+Set `text` (also `value`) on text boxes and combo boxes, `checked` on
+check boxes and `result` on drop-downs. The first item has index zero.
+You can also select a list item by its unique label with `text`.
+These edits leave Writer’s reset defaults alone.
+
+```sh
+litchi set survey.odt '/formfield[@name=City]' --prop text=Paris
+litchi set survey.odt '/formfield[2]' --prop checked=true
+litchi set survey.odt '/body/p[3]/sdt[1]' --prop text=Green
+```
+
+Use `query sdt` for Writer’s inline content controls. Set `text` for
+plain text, a combo box or a drop-down label, and `checked` for a check
+box. Date and picture controls are listed, but set them in Writer.
+Controls in headers and footers are not listed. Use `name` to rename a
+form field and `alias` to rename an inline control. Edit bound fields, locked values or complex content in Writer.
+Removing a form field removes its drawing anchor. Removing an inline
+control also removes its displayed value. A dump warns about controls
+because it cannot recreate them. Word can show the inline text but
+drops the interactive controls when saving the ODT file.
+
 ## Embedded objects in ODT
 
 Use `/body/chart[N]` for a packaged chart and `/body/ole[N]` for another
@@ -1374,6 +1399,35 @@ an end marker without its start.
 
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
+
+## Tracked changes in ODT and FODT
+
+Use `query revision` or `view annotated` to see each changed region in
+declaration order. The path `/revision[1]` names the first one. Its `type`
+is `ins`, `del` or `format`. The text of a deletion comes from the saved
+content. Insertions and formatting changes normally show the text between
+the live marks. The author and date appear when the document supplies them.
+
+Writer can store several changes in the same region. The listing shows
+the outer change first. For example, rejecting a deletion of inserted
+text can expose the earlier insertion. Rejecting all changes discards
+both layers.
+
+```sh
+litchi query draft.odt 'revision[@author=Ada][@type=del]'
+litchi get draft.odt '/revision[1]'
+litchi set draft.odt '/revision[1]' --prop action=reject
+litchi set draft.odt '/revision[@author=Ada]' --prop action=accept
+litchi set draft.odt /revision --prop action=accept
+```
+
+An unnumbered path reviews all matching changes. Query again after an
+edit because the remaining changes are renumbered. The listing covers the
+body. If headers or footers have their own changes, the listing warns you
+and a review of all changes stops before writing. Review those changes in
+Writer first. Use Writer for protected changes, overlapping marks that
+cannot be separated and missing prior paragraph settings. A dump
+recreates the visible text and warns that it omits the revision history.
 
 ## Pictures in binary Word documents
 
@@ -1776,21 +1830,27 @@ you set it. Dumps warn when a value cannot be replayed.
 
 ## Tracked changes in RTF documents
 
-Use `query revision` to list tracked runs in source order across body
-paragraphs, table cells, headers, footers, footnotes and endnotes.
+Use `query revision` to list changes in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes. This
+includes hyperlink labels, field results, text boxes and equations.
 `get /revision[1]` shows the first change, including deleted text and
 the author and local date and time when available. The `type` is
-`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+`ins`, `del`, `moveFrom`, `moveTo` or `format`. A paragraph formatting
+change or row end can have empty `text`.
 
 Set `action=accept` or `action=reject` on one path or on `/revision`
-to review all runs. Selecting either end of a named move reviews both
-ends. Rejecting a character formatting change restores the saved
-properties. Discarding a tracked table row removes the row. Review
-overlapping changes and rows of inner tables in Word. Changes inside
-fields, links, equations and text boxes and changes of paragraph
-formatting are not listed and stay tracked. Reviewing `/revision` or a
-filter warns how many of these changes stay and where they are. Run the
-query again after editing because the remaining changes are renumbered.
+to review all changes. Selecting either end of a named move reviews
+both ends. Rejecting a formatting change restores the saved character
+or paragraph properties. Discarding a tracked label keeps the link.
+When the field itself is tracked, discarding it removes its result too.
+Discarding a tracked row removes the row, including in inner tables
+and tables with merged cells.
+
+Review overlapping changes or incomplete saved formatting in Word.
+A bulk or filtered review leaves such changes in links, fields, text
+boxes, equations and paragraph formatting as they are. It warns about
+them and about unlisted changes that remain, such as cell revisions. Run the query again after editing because the
+remaining changes are renumbered.
 
 ```sh
 litchi query draft.rtf revision
@@ -1832,6 +1892,23 @@ the label uses a named font or the document has a stylesheet, theme or
 language default, the dump keeps the text and its formatting, omits the
 bookmark and issues a warning. This is common in files saved by Word.
 Point bookmarks have no label and are unaffected by these settings.
+
+## Embedded and linked objects in RTF documents
+
+Use `/ole[N]` to address objects in source order across the body, table cells,
+headers, footers and notes. The first object is `/ole[1]`. Check `progId` for the
+application and `linked` for an external reference.
+
+```sh
+litchi query report.rtf ole
+litchi get report.rtf 'ole[linked=false]' --save attachments
+litchi remove report.rtf '/ole[1]'
+```
+
+Extraction keeps a packaged file's name when available and never follows a
+link. `fileSize` reports the size of the packaged file or a known native
+data stream in bytes. Removing an object also removes its cached
+preview. Dumps warn when they omit objects.
 
 ## Hyperlinks in RTF documents
 
