@@ -658,7 +658,7 @@ Direct cell parameters in connections follow sheet changes and row or
 column edits. Deleting the input cell or its sheet leaves a broken
 reference. A standalone query with a simple named output range follows
 that range. Use Excel to remove the entire output or change a query with
-its own sort or refresh layout.
+its own sort or an unrecognized extension.
 References to a removed table in cells, defined names and calculated
 columns become `#REF!`. Excel recalculates the results on opening.
 Remove cell parameters in Excel before deleting a Power Query's last output.

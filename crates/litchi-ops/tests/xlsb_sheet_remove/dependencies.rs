@@ -221,7 +221,33 @@ fn excel_formula_groups_survive_deletion_of_a_peer_or_their_input_sheet() {
 
 #[test]
 fn direct_parameter_tracks_its_cell_and_retains_a_deleted_address() {
-    let bytes = with_parameter(1);
+    let mut bytes = with_parameter(1);
+    // Include Excel's optional refresh and field records on a standalone
+    // query. These carry field IDs, not the output range.
+    let mut opc = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/queryTables/queryTable2.bin").unwrap();
+    let output = opc.get_part_mut(&uri).unwrap();
+    let mut data = output.blob().to_vec();
+    let end = Records::new(&data, Default::default())
+        .last()
+        .unwrap()
+        .unwrap()
+        .offset();
+    let mut refresh = Vec::new();
+    let mut writer = Encoder::new(&mut refresh, Default::default());
+    for (k, p) in [
+        (0x1c1, &[16, 0, 1, 0, 0, 0, 0, 0, 0, 0][..]),
+        (0x1c7, &[0; 4]),
+        (0x1c8, &[]),
+        (0x1c2, &[]),
+    ] {
+        writer
+            .write_record(litchi_xlsb::raw::Kind::new(k).unwrap(), p)
+            .unwrap();
+    }
+    data.splice(end..end, refresh);
+    output.set_blob(data);
+    bytes = litchi_opc::PackageWriter::to_bytes(&opc).unwrap();
     let source = open_owner(&bytes, false);
     let original = part(&bytes, CONNECTIONS);
     let formula = original

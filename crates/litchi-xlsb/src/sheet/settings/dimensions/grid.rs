@@ -392,7 +392,9 @@ impl Shift<'_> {
                     let part = staged.opc().get_part(&uri)?;
                     let ordinal = self
                         .query_output(part.content_type(), part.blob())?
-                        .ok_or_else(|| blocked(uri.as_str(), "move the query output in Excel"))?;
+                        .ok_or_else(|| {
+                            blocked(uri.as_str(), "use Excel to move the query output")
+                        })?;
                     queries.push(ordinal);
                 },
                 "table" => {

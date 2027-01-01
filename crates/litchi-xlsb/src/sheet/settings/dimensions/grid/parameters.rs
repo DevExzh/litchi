@@ -8,16 +8,23 @@ use crate::package::walker::RecordWalker;
 use litchi_sheet::names::NameScope;
 
 impl Shift<'_> {
-    /// A plain standalone query has no sort keys or refresh layout to move.
+    /// The destination is stored as a defined name. Refresh field IDs
+    /// and captions are independent of its row and column positions.
     pub(super) fn query_output(&self, content: &str, data: &[u8]) -> Result<Option<usize>> {
         if content != "application/vnd.ms-excel.queryTable" {
             return Ok(None);
         }
         let mut walker = RecordWalker::new(data, self.limits);
         let (_, name) = crate::package::connections::query_binding(&mut walker)?;
-        let end = walker.required("BrtEndQsi")?;
-        if end.kind().get() != 0x01c0 || !end.is_empty() || walker.next()?.is_some() {
-            return Ok(None);
+        loop {
+            let r = walker.required("BrtEndQsi")?;
+            match r.kind().get() {
+                0x01c0 if r.is_empty() && walker.next()?.is_none() => break,
+                // BrtBeginQSIR, BrtBeginQSIFs and BrtBeginQSIF with
+                // their ends. A sort or extension may carry addresses.
+                0x01c1 | 0x01c2 | 0x01c7..=0x01ca => {},
+                _ => return Ok(None),
+            }
         }
         Ok(self
             .context
