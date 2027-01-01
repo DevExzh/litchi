@@ -42,7 +42,8 @@ pub(super) fn retarget(page: &mut Vec<u8>, master: &[u8], layout: Option<Geometr
             page[at..at + target.len()].copy_from_slice(target);
         } else {
             let at = content.map_or(page.len(), |c| c.as_ptr() as usize - page.as_ptr() as usize);
-            page.splice(at..at, target.iter().copied());
+            page.extend_from_slice(target);
+            page[at..].rotate_right(target.len());
             let len = u32::try_from(page.len() - 8).map_err(|_| unresolved())?;
             page[4..8].copy_from_slice(&len.to_le_bytes());
         }
