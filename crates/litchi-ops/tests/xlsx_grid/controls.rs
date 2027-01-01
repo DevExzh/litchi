@@ -112,3 +112,24 @@ fn controls_move_in_parts_that_begin_with_a_byte_order_mark() {
         }
     }
 }
+
+#[test]
+fn standalone_radio_buttons_and_group_box_keep_their_vml_placement() {
+    let source = include_bytes!(
+        "../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/tdf111980_radioButtons.xlsx"
+    );
+    let before = OpcPackage::from_bytes(source, Default::default()).unwrap();
+    for (kind, anchor) in [
+        ("row", "5, 54, 1, 15, 8, 29, 3, 4"),
+        ("column", "6, 54, 0, 15, 9, 29, 2, 4"),
+    ] {
+        let book = check(source, add(kind, Some(0), Props::new()));
+        let vml = xml(&book, VML);
+        assert!(vml.contains(anchor), "{vml}");
+        assert_eq!(vml.matches("ObjectType=\"Radio\"").count(), 5);
+        assert_eq!(vml.matches("ObjectType=\"GBox\"").count(), 1);
+        for part in ["/xl/activeX/activeX1.bin", "/xl/media/image1.emf"] {
+            assert_eq!(bytes(&book, part), bytes(&before, part));
+        }
+    }
+}

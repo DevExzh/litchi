@@ -334,9 +334,20 @@ impl Package {
         }
         let rels = self.opc().get_part(owner)?.rels();
         let objects = embedded::present(rels);
-        let controls = rels
+        let mut controls = rels
             .iter()
             .any(|r| matches!(r.reltype().rsplit('/').next(), Some("ctrlProp" | "control")));
+        if !controls {
+            for rel in rels
+                .iter()
+                .filter(|rel| rel.reltype().ends_with("/vmlDrawing"))
+            {
+                if embedded::legacy_control(self.opc().get_part(&rel.target_partname()?)?.blob()) {
+                    controls = true;
+                    break;
+                }
+            }
+        }
         let anchored = objects || controls;
         let drawing = if anchored {
             litchi_spreadsheet_drawing::objects::drawing_of(rels)?

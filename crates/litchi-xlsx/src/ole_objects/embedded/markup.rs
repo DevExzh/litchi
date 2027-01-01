@@ -725,7 +725,7 @@ pub(crate) fn new_vml_drawing(block: u32, shape: &str) -> String {
 /// The value of attribute `name` in the start tag at the beginning of
 /// `shape` (a VML shape's bytes), with its span; VML parts quote with `"`
 /// or `'`.
-fn tag_attribute(shape: &[u8], name: &[u8]) -> Option<(Range<usize>, String)> {
+pub(super) fn tag_attribute(shape: &[u8], name: &[u8]) -> Option<(Range<usize>, String)> {
     let tag_end = shape.iter().position(|byte| *byte == b'>')?;
     let tag = &shape[..tag_end];
     let mut at = 0;
