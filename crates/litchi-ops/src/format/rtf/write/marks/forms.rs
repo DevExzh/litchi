@@ -6,9 +6,10 @@ use super::{
     publish_format,
 };
 use crate::format::rtf::forms::PROPS;
-use crate::value::Scalar;
+use crate::props::PropValue;
 use litchi_rtf::edit::FormUpdate;
 use litchi_rtf::raw::{FormField, FormFieldType, FormTextType};
+use std::borrow::Cow;
 
 #[derive(Default)]
 struct Settings<'a> {
@@ -17,7 +18,7 @@ struct Settings<'a> {
     enabled: Option<bool>,
     text: Option<&'a str>,
     checked: Option<bool>,
-    items: Option<Vec<String>>,
+    items: Option<Cow<'a, [String]>>,
     result: Option<u8>,
 }
 
@@ -50,31 +51,34 @@ impl<'a> Settings<'a> {
             if s.keys[i].replace(key).is_some() {
                 return Err(invalid(key, "repeated form field property"));
             }
-            value
-                .with_coerced(p.ty, |v| {
-                    match (i, v) {
-                        (1, Some(Scalar::Text(_))) => s.name = value.as_text(),
-                        (2, Some(Scalar::Text(_))) => s.text = value.as_text(),
-                        (3, Some(Scalar::Bool(b))) => s.checked = Some(b),
-                        (4, Some(Scalar::List(list))) => s.items = Some(list.to_vec()),
-                        (4, Some(Scalar::Text(list))) => {
-                            s.items = Some(list.split(',').map(|s| s.trim().to_owned()).collect())
-                        },
-                        (5, Some(Scalar::Int(n @ 0..=24))) => s.result = Some(n as u8),
-                        (7, Some(Scalar::Bool(b))) => s.enabled = Some(b),
-                        _ => {
-                            return Err(invalid(
-                                key,
-                                "invalid form field value or index outside 0 to 24",
-                            ));
-                        },
+            match (i, value) {
+                (1, PropValue::Text(v)) => s.name = Some(v),
+                (2, PropValue::Text(v)) => s.text = Some(v),
+                (3 | 7, _) => {
+                    let flag = super::boolean(PROPS, p.name, value)
+                        .map_err(|e| e.with_property_wire(key))?;
+                    if i == 3 {
+                        s.checked = Some(flag)
+                    } else {
+                        s.enabled = Some(flag)
                     }
-                    if matches!(i, 1 | 2) && value.as_text().is_none() {
-                        return Err(invalid(key, "use a string for this form field property"));
+                },
+                (4, PropValue::List(list)) => s.items = Some(Cow::Borrowed(list)),
+                (4, PropValue::Text(list)) => {
+                    s.items = Some(Cow::Owned(
+                        list.split(',').map(|s| s.trim().to_owned()).collect(),
+                    ))
+                },
+                (5, _) => {
+                    let n = super::integer(PROPS, p.name, value)
+                        .map_err(|e| e.with_property_wire(key))?;
+                    if !(0..=24).contains(&n) {
+                        return Err(invalid(key, "use a zero-based list index from 0 to 24"));
                     }
-                    Ok(())
-                })
-                .map_err(|e| e.with_property_wire(key))?;
+                    s.result = Some(n as u8);
+                },
+                _ => return Err(invalid(key, "use a string for this form field property")),
+            }
         }
         if s.result.is_some() && s.text.is_some() {
             return Err(invalid(
@@ -92,15 +96,15 @@ impl<'a> Settings<'a> {
         multiple: bool,
     ) -> Result<FormUpdate<'_>> {
         let mut change = FormUpdate {
-            name: self.name,
-            enabled: self.enabled,
+            name: self.name.filter(|&n| Some(n) != f.name.as_deref()),
+            enabled: self.enabled.filter(|&on| on != f.enabled()),
             ..Default::default()
         };
         if let (Some(key), Some(name)) = (self.keys[1], self.name) {
             if multiple {
                 return Err(invalid(key, "rename one form field at a time"));
             }
-            if f.name.as_deref() != Some(name) {
+            if change.name.is_some() {
                 if name.is_empty()
                     || name.starts_with('_')
                     || name.chars().count() > 40
@@ -250,15 +254,9 @@ pub(super) fn edit(
         if let (Some(s), Some(p)) = (&settings, patch) {
             if file.document().protection().is_protected() {
                 for (key, changed) in [
-                    (
-                        s.keys[1],
-                        p.name.is_some_and(|n| Some(n) != form.name.as_deref()),
-                    ),
-                    (
-                        s.keys[4],
-                        p.items.is_some_and(|items| items != form.list_entries),
-                    ),
-                    (s.keys[7], p.enabled.is_some_and(|on| on != form.enabled())),
+                    (s.keys[1], p.name.is_some()),
+                    (s.keys[4], p.items.is_some()),
+                    (s.keys[7], p.enabled.is_some()),
                 ] {
                     if let Some(key) = key
                         && changed
@@ -271,9 +269,7 @@ pub(super) fn edit(
                 }
             }
             if !file.package().form_fillable(i, p.enabled)
-                && (p
-                    .text
-                    .is_some_and(|t| Some(t) != file.package().form_result(i))
+                && (p.text.is_some()
                     || p.result.is_some_and(|r| Some(r) != form.effective_result()))
                 && let Some(key) = s.keys[2].or(s.keys[3]).or(s.keys[5])
             {

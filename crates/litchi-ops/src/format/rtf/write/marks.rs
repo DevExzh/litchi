@@ -93,6 +93,8 @@ pub(super) fn append(targets: &mut Vec<Target>, node: &Node<'_>, maximum: usize)
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn invalid(key: &str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key.to_owned())

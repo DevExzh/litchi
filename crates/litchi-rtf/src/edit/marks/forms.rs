@@ -7,6 +7,7 @@ use crate::edit::{Edit, ensure_changed_publication_allowed};
 use crate::lexer::ControlWord;
 use crate::model::provenance::FormSource;
 use crate::raw::{FormField, FormFieldType, ProtectionType};
+use std::fmt::Write;
 
 /// Changes to one existing form field. Unspecified settings keep their source bytes.
 #[derive(Debug, Clone, Copy, Default)]
@@ -118,34 +119,42 @@ impl Edit {
             let start = edits.len();
             let form = forms.get(i).ok_or(UNSAFE)?;
             let marks = package.raw().bookmarks();
-            let mark =
-                if change.is_none() || change.is_some_and(|c| c.name.is_some()) {
-                    let start = marks
-                        .markers
-                        .partition_point(|&(at, _)| (at as usize) < field.range.start);
-                    let end = marks
-                        .markers
-                        .partition_point(|&(at, _)| (at as usize) < field.range.end);
-                    // A producer can put the opening marker just outside the field.
-                    // A neighbouring bookmark with the same name owns different bytes.
-                    (start.saturating_sub(1)..end)
-                        .find(|&j| {
-                            marks
-                                .bookmarks()
-                                .get(j)
-                                .is_some_and(|m| Some(m.name.as_ref()) == form.name.as_deref())
-                                && (j >= start
-                                    || marks.markers.get(j).is_some_and(|&(_, close)| {
-                                        close as usize >= field.range.end
-                                    }) && bookmark_groups(&source, &package, j)
-                                        .is_ok_and(|(g, _)| g.range.end == field.range.start))
-                        })
-                        .map(|j| bookmark_groups(&source, &package, j))
-                        .transpose()?
-                } else {
-                    None
-                };
-            if let Some(update) = change {
+            // A bookmark may start just outside the field. Its paired
+            // end must enclose the field in that case.
+            let mut mark = None;
+            if let Some(name) = form.name.as_deref()
+                && change.is_none_or(|c| c.name.is_some())
+            {
+                let first = marks
+                    .markers
+                    .partition_point(|&(at, _)| (at as usize) < field.range.start);
+                for (j, &(at, end)) in marks
+                    .markers
+                    .iter()
+                    .enumerate()
+                    .skip(first.saturating_sub(1))
+                {
+                    if at as usize >= field.range.end {
+                        break;
+                    }
+                    if marks.bookmarks().get(j).is_some_and(|m| m.name == name) {
+                        let pair = bookmark_groups(&source, &package, j)?;
+                        if j >= first
+                            || (pair.0.range.end == field.range.start
+                                && end as usize >= field.range.end)
+                        {
+                            mark = Some(pair);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(mut update) = change {
+                update.name = update
+                    .name
+                    .filter(|&name| form.name.as_deref() != Some(name));
+                update.enabled = update.enabled.filter(|&on| on != form.enabled());
+                update.items = update.items.filter(|items| *items != form.list_entries);
                 let first = source.groups.partition_point(|g| g.open < pos.destination);
                 let dest = source
                     .groups
@@ -158,7 +167,7 @@ impl Edit {
                     })
                     .ok_or(UNSAFE)?;
                 update.settings(&source, dest, first, form, &mut edits)?;
-                if let Some(name) = update.name.filter(|n| Some(*n) != form.name.as_deref()) {
+                if let Some(name) = update.name {
                     super::check_name(name)?;
                     if marks.contains(name) || forms.iter().any(|f| f.name.as_deref() == Some(name))
                     {
@@ -171,11 +180,8 @@ impl Edit {
                         }
                     }
                 }
-                filling &= update
-                    .name
-                    .is_none_or(|name| form.name.as_deref() == Some(name))
-                    && update.enabled.is_none_or(|on| on == form.enabled())
-                    && update.items.is_none_or(|items| items == form.list_entries);
+                filling &=
+                    update.name.is_none() && update.enabled.is_none() && update.items.is_none();
                 let old = package.form_result(i).ok_or(UNSAFE)?;
                 let text = update.display(form, old)?;
                 if (text != old
@@ -229,7 +235,7 @@ impl Edit {
             ensure_changed_publication_allowed(&package)?;
         }
         let output = assemble(&view, bytes, edits)?;
-        let next = Package::from_bytes_with_options(&output, package.options())?;
+        let next = Package::from_owned_bytes_with_options(output, package.options())?;
         let mut removed = 0;
         for &(i, change) in changes {
             let Some(update) = change else {
@@ -294,10 +300,13 @@ impl FormUpdate<'_> {
         edits: &mut Vec<Splice>,
     ) -> Result<(), Error> {
         let mut controls = String::new();
-        let mut name = self.name.filter(|n| Some(*n) != form.name.as_deref());
-        let items = self.items.filter(|items| *items != form.list_entries);
+        let mut name = self.name;
+        let items = self.items;
         let mut result = self.result.filter(|n| Some(*n) != form.effective_result());
-        let mut protect = self.enabled.filter(|&on| on != form.enabled());
+        let mut protect = self.enabled;
+        if name.is_none() && items.is_none() && result.is_none() && protect.is_none() {
+            return Ok(());
+        }
         for (token, span) in source
             .tokens
             .iter()
@@ -328,7 +337,7 @@ impl FormUpdate<'_> {
             });
         }
         if let Some(n) = result {
-            controls.push_str(&format!(r"\ffres{n}"));
+            let _ = write!(controls, r"\ffres{n}");
         }
         if protect == Some(false) {
             controls.push_str(r"\ffprot");
@@ -352,11 +361,11 @@ impl FormUpdate<'_> {
             }
         }
         if let Some(s) = name {
-            controls.push_str(&format!(r"{{\*\ffname\uc1 {}}}", escape(s)));
+            let _ = write!(controls, r"{{\*\ffname\uc1 {}}}", escape(s));
         }
         if let Some(values) = items {
             for s in values {
-                controls.push_str(&format!(r"{{\*\ffl\uc1 {}}}", escape(s)));
+                let _ = write!(controls, r"{{\*\ffl\uc1 {}}}", escape(s));
             }
         }
         if !controls.is_empty() {
