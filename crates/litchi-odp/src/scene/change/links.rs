@@ -10,7 +10,7 @@ use crate::scene::{
 };
 use litchi_odf_common::namespace::{OFFICENS, TEXTNS, XLINKNS};
 use quick_xml::{Reader, events::Event};
-mod pieces;
+pub(super) mod pieces;
 
 impl Run {
     /// Whether this run can be linked or its link rewritten without dropping inline objects.

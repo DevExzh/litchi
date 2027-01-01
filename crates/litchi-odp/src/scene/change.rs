@@ -70,7 +70,7 @@ impl ObjectRef {
 }
 
 /// The field elements [`Change::SetFieldText`] rewrites.
-const TEXT_FIELDS: [&str; 16] = [
+pub(super) const TEXT_FIELDS: [&str; 16] = [
     "page-number",
     "page-count",
     "date",
@@ -182,7 +182,7 @@ fn invalid(message: impl Into<String>) -> Error {
 
 /// The refusal of a text set that would replace `element`, content that
 /// is not text.
-fn dropped(_element: &str) -> Error {
+fn dropped() -> Error {
     unsupported(
         "an ODP text set would replace content that is not text: set the text of the runs \
          around it, or remove it first",
@@ -217,6 +217,7 @@ struct Planner<'a> {
     /// Character formatting staged per formatted node.
     formats: Formats<'a>,
     links: std::collections::HashMap<usize, links::Edit<'a>>,
+    removed_inline: Vec<&'static str>,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
 }
@@ -259,6 +260,7 @@ pub(super) fn plan_in(
         names: Vec::new(),
         formats: Formats::default(),
         links: Default::default(),
+        removed_inline: Vec::new(),
         drawings: Vec::new(),
         tables: Vec::new(),
     };
@@ -283,6 +285,7 @@ pub(super) fn plan_in(
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
     planner.repair(changes, notices)?;
+    notices.extend(planner.removed_inline);
     let mut edits = planner.edits;
     let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
@@ -515,8 +518,8 @@ impl<'a> Planner<'a> {
         if !text.is_empty() && reference.cell.is_none() {
             self.activate_placeholder(reference)?;
         }
-        if let Some(paragraph) = story.paragraphs.iter().find(|p| !p.objects.is_empty()) {
-            return Err(dropped(&paragraph.objects[0].1));
+        if story.paragraphs.iter().any(Paragraph::has_inline_objects) {
+            return Err(dropped());
         }
         // PowerPoint often puts the character formatting solely on a span.
         // Carry its style, without copying the span's identity or a link.
@@ -550,8 +553,8 @@ impl<'a> Planner<'a> {
         if paragraph.text == text {
             return Ok(());
         }
-        if let Some((_, name)) = paragraph.objects.first() {
-            return Err(dropped(name));
+        if paragraph.has_inline_objects() {
+            return Err(dropped());
         }
         let prefix = self.inline_prefix(&paragraph.start_tag)?;
         let encoded = encode(prefix, text)?;
@@ -621,17 +624,23 @@ impl<'a> Planner<'a> {
         if selected.text == text {
             return Ok(());
         }
+        if selected.text().contains(['\n', '\t']) {
+            self.run_controls(paragraph, selected, text)?;
+        }
         if selected.kind == RunKind::Link {
             self.link_edit(selected)?.replacement = Some(text);
             return Ok(());
         }
+        if selected.kind == RunKind::Field {
+            return self.replace_field(paragraph, run, text);
+        }
         let content = &selected.content;
-        if let Some((_, name)) = paragraph
+        if paragraph
             .objects
             .iter()
-            .find(|(start, _)| content.contains(start))
+            .any(|o| !o.control() && content.contains(&o.source.start))
         {
-            return Err(dropped(name));
+            return Err(dropped());
         }
         let tag = if selected.kind == RunKind::Text {
             &paragraph.start_tag
@@ -687,7 +696,7 @@ impl<'a> Planner<'a> {
                 self.push(paragraph.range.clone(), Fragment::Markup(markup));
                 Ok(())
             },
-            RunKind::Field => Err(unsupported("ODP field runs are computed and cannot be set")),
+            RunKind::Field => unreachable!(),
         }
     }
 

@@ -6,9 +6,9 @@ use crate::scene::{
 };
 
 impl Planner<'_> {
-    pub(in super::super) fn list_text(&self, story: &Story, text: &str) -> Result<String> {
+    pub(in super::super) fn list_text(&mut self, story: &Story, text: &str) -> Result<String> {
         let mut out = String::with_capacity(text.len());
-        let mut lines = text.split('\n').peekable();
+        let mut lines = story.replacement_lines(text).into_iter().peekable();
         let mut cursor = story.range.start;
         for (index, p) in story.paragraphs.iter().enumerate() {
             // The original gaps contain the list paths, restarts, and any
@@ -33,12 +33,21 @@ impl Planner<'_> {
                 out.push_str(&format!("</{name}>"));
                 Ok(())
             };
-            out.push_str(&open_tag(raw)?);
-            line(
-                &mut out,
-                lines.next().expect("one line per retained paragraph"),
-            )?;
+            let value = lines.next().expect("one line per retained paragraph");
+            if p.text == value {
+                out.push_str(&self.xml[p.range()]);
+            } else if p.rich_text() && (!self.scene.inline.is_empty() || p.has_inline_objects()) {
+                out.push_str(&self.inline_markup(p, value, &[])?);
+            } else {
+                out.push_str(&open_tag(raw)?);
+                line(&mut out, value)?;
+            }
             if lines.peek().is_none() {
+                for skipped in &story.paragraphs[index + 1..] {
+                    for obj in &skipped.objects {
+                        self.removed(obj)?;
+                    }
+                }
                 self.finish_list(story, index, &mut out)?;
                 return Ok(out);
             }

@@ -1,4 +1,5 @@
 //! Paragraph and run placement within a text story.
+mod inline;
 mod lists;
 mod replacement;
 
@@ -43,7 +44,7 @@ impl Paragraph {
     /// Whether replacing all text would discard fields, links or other inline objects.
     #[must_use]
     pub fn has_inline_objects(&self) -> bool {
-        !self.objects.is_empty()
+        self.objects.iter().any(|o| !o.control())
     }
 }
 

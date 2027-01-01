@@ -2,6 +2,7 @@
 
 mod drawing;
 mod inline;
+pub(super) use inline::{Inline, InlineKind};
 mod projection;
 use projection::Index;
 pub(super) use projection::Piece;
@@ -209,7 +210,8 @@ struct ParagraphBuilder {
     /// The index of the innermost list item among the story's wrappers.
     item: Option<usize>,
     /// Inline content that is not text.
-    objects: Vec<(usize, String)>,
+    objects: Vec<Inline>,
+    object_depth: Option<usize>,
     has_fields: bool,
 }
 
@@ -946,6 +948,7 @@ impl Scanner<'_> {
             wrappers,
             item,
             objects: Vec::new(),
+            object_depth: None,
             has_fields: false,
         });
         Ok(())
@@ -1083,6 +1086,11 @@ impl Scanner<'_> {
         end: usize,
         empty: bool,
     ) -> Result<()> {
+        if let Some(p) = &mut self.paragraph
+            && p.object_depth == Some(self.frames.len())
+        {
+            p.close_object(end);
+        }
         match frame {
             Frame::Other => {},
             Frame::Comment => {

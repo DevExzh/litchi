@@ -30,10 +30,12 @@ pub(crate) fn apply_reporting(
     let content = std::str::from_utf8(part.bytes()).map_err(|error| {
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
-    let scene = if changes
-        .iter()
-        .any(|c| matches!(c, Change::SetLinkPiece { .. }))
-    {
+    let scene = if changes.iter().any(|c| {
+        matches!(
+            c,
+            Change::SetLinkPiece { .. } | Change::ReplaceInline { .. }
+        )
+    }) {
         Scene::parse_for_find(content)?
     } else {
         Scene::parse(content)?

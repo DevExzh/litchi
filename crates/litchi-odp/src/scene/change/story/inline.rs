@@ -1,0 +1,426 @@
+//! Splice displayed text around inline objects, keeping their original XML.
+use super::{Fragment, Paragraph, Planner, Range, Result, StoryRef, invalid, unsupported};
+use crate::scene::{
+    markup::append_text,
+    scan::{Inline, InlineKind},
+};
+
+impl Inline {
+    pub(in crate::scene::change) fn control(&self) -> bool {
+        matches!(self.kind, InlineKind::Tab | InlineKind::Break)
+    }
+
+    fn covered(&self, r: &Range<usize>) -> bool {
+        if self.display.is_empty() {
+            r.start < self.display.start && self.display.start < r.end
+        } else {
+            r.start <= self.display.start && self.display.end <= r.end
+        }
+    }
+
+    fn notice(&self) -> Option<&'static str> {
+        Some(match self.kind {
+            InlineKind::Link => "Text replacement removed an ODP hyperlink (text:a).",
+            InlineKind::Field => "Text replacement removed a computed ODP field.",
+            InlineKind::Tab => "Text replacement removed an ODP tab (text:tab).",
+            InlineKind::Break => "Text replacement removed an ODP line break (text:line-break).",
+            InlineKind::Note => "Text replacement removed an ODP note (text:note).",
+            InlineKind::Other => return None,
+        })
+    }
+}
+
+type Edit<'a> = (Range<usize>, &'a str);
+
+// Keep identical text on both ends, including the common part of a
+// multibyte string only up to the last complete character.
+fn difference(old: &str, new: &str) -> Range<usize> {
+    let start = old.floor_char_boundary(
+        old.bytes()
+            .zip(new.bytes())
+            .take_while(|(a, b)| a == b)
+            .count(),
+    );
+    let suffix = old[start..]
+        .bytes()
+        .rev()
+        .zip(new[start..].bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let end = old.ceil_char_boundary(old.len() - suffix);
+    start..end
+}
+
+impl Paragraph {
+    /// Whether the indexed run is a recognized computed field.
+    #[doc(hidden)]
+    pub fn computed_field(&self, index: usize) -> bool {
+        self.field(index).is_some()
+    }
+
+    fn field(&self, index: usize) -> Option<&Inline> {
+        let run = self.runs.get(index)?;
+        if run.kind != super::RunKind::Field {
+            return None;
+        }
+        let i = self
+            .objects
+            .partition_point(|o| o.source.start < run.range.start);
+        self.objects
+            .get(i)
+            .filter(|o| o.kind == InlineKind::Field && o.source.end <= run.range.end)
+    }
+
+    /// Whether a replacement needs the inline source index.
+    #[doc(hidden)]
+    pub fn rich_text(&self) -> bool {
+        !self.objects.is_empty()
+    }
+
+    /// Report objects covered by a replacement before publishing a batch.
+    /// An unknown element cannot be removed as ordinary text.
+    #[doc(hidden)]
+    pub fn check_inline(&self, text: Option<&str>, notices: &mut Vec<&'static str>) -> bool {
+        let edits = text.map(|t| self.differences(t)).unwrap_or_default();
+        let mut rest = edits.as_slice();
+        for object in &self.objects {
+            while rest
+                .first()
+                .is_some_and(|(r, _)| r.end <= object.display.start)
+            {
+                rest = &rest[1..];
+            }
+            if text.is_none() || rest.first().is_some_and(|(r, _)| object.covered(r)) {
+                let Some(message) = object.notice() else {
+                    return false;
+                };
+                if !notices.contains(&message) {
+                    notices.push(message)
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether a paragraph-wide search needs to cross an inline boundary.
+    /// Matches within a link edit the label through the ordinary link writer.
+    #[doc(hidden)]
+    pub fn crosses_inline(&self, range: &Range<usize>) -> bool {
+        let i = self
+            .objects
+            .partition_point(|o| o.display.end <= range.start);
+        let Some(o) = self.objects.get(i) else {
+            return false;
+        };
+        if o.display.start >= range.end {
+            return false;
+        }
+        if o.kind == InlineKind::Link {
+            if o.display.start > range.start {
+                return true;
+            }
+            if range.end <= o.display.end {
+                return false;
+            }
+            // Adjacent pieces of the same Impress link are grouped by URL.
+            if let Some(next) = self.objects.get(i + 1)
+                && next.kind == InlineKind::Link
+                && next.display.start < range.end
+                && self.text[o.display.end..next.display.start]
+                    .trim()
+                    .is_empty()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Matching displays inside the changed region are anchors too. Bound
+    // unsuccessful searches when many former objects have disappeared.
+    fn differences<'a>(&self, text: &'a str) -> Vec<Edit<'a>> {
+        let old = self.text();
+        let mut changed = difference(old, text);
+        // A common prefix or suffix can end inside a computed value.
+        // Its XML is indivisible, including any coincidentally equal digits.
+        for o in &self.objects {
+            let r = &o.display;
+            if o.kind == InlineKind::Link {
+                continue;
+            }
+            if r.start < changed.start && changed.start < r.end {
+                changed.start = r.start;
+            }
+            if r.start < changed.end && changed.end < r.end {
+                changed.end = r.end;
+            }
+        }
+        let mut rest = &text[changed.start..text.len() - (old.len() - changed.end)];
+        let mut edits = Vec::new();
+        let mut budget = text.len().saturating_mul(2);
+        for object in &self.objects {
+            let range = &object.display;
+            if range.is_empty() || range.start < changed.start || range.end > changed.end {
+                continue;
+            }
+            let label = &old[range.clone()];
+            let Some(at) = rest[..rest.floor_char_boundary(budget.min(rest.len()))].find(label)
+            else {
+                budget = budget.saturating_sub(rest.len());
+                continue;
+            };
+            if old[changed.start..range.start] != rest[..at] {
+                edits.push((changed.start..range.start, &rest[..at]));
+            }
+            changed.start = range.end;
+            rest = &rest[at + label.len()..];
+        }
+        if old[changed.clone()] != *rest {
+            edits.push((changed, rest));
+        }
+        edits
+    }
+}
+
+impl crate::scene::Story {
+    /// Keep existing manual breaks within their paragraphs when the new
+    /// story has the same line boundaries.
+    #[doc(hidden)]
+    pub fn replacement_lines<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        let mut lines = Vec::new();
+        let mut breaks = text.match_indices('\n');
+        let mut start = 0;
+        let mut available = text
+            .matches('\n')
+            .count()
+            .saturating_add(1)
+            .saturating_sub(self.paragraphs.len());
+        for p in &self.paragraphs {
+            let keep = available.min(p.text.matches('\n').count());
+            available -= keep;
+            let Some((end, _)) = breaks.nth(keep) else {
+                break;
+            };
+            lines.push(&text[start..end]);
+            start = end + 1;
+        }
+        for (end, _) in breaks {
+            lines.push(&text[start..end]);
+            start = end + 1;
+        }
+        lines.push(&text[start..]);
+        lines
+    }
+}
+
+impl Planner<'_> {
+    pub(in crate::scene::change) fn run_controls(
+        &mut self,
+        p: &Paragraph,
+        run: &crate::scene::Run,
+        text: &str,
+    ) -> Result<()> {
+        for (control, ch) in [(InlineKind::Tab, '\t'), (InlineKind::Break, '\n')] {
+            if run.text().matches(ch).count() > text.matches(ch).count()
+                && let Some(obj) = p
+                    .objects
+                    .iter()
+                    .find(|o| o.kind == control && run.range.contains(&o.source.start))
+            {
+                self.removed(obj)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::scene::change) fn replace_field(
+        &mut self,
+        p: &Paragraph,
+        index: usize,
+        text: &str,
+    ) -> Result<()> {
+        let field = p.field(index).ok_or_else(super::super::dropped)?;
+        let prefix = self.inline_prefix(&p.start_tag)?;
+        let mut span = String::new();
+        let direct = p.runs[index].range == field.source;
+        if direct {
+            span.push_str(&format!("<{prefix}:span>"));
+        }
+        append_text(&mut span, prefix, text)?;
+        if direct {
+            span.push_str(&format!("</{prefix}:span>"));
+        }
+        self.removed(field)?;
+        self.push(field.source.clone(), Fragment::Markup(span));
+        Ok(())
+    }
+
+    pub(in crate::scene::change) fn replace_inline(
+        &mut self,
+        at: &StoryRef,
+        index: Option<usize>,
+        text: &str,
+        matches: &[Range<usize>],
+    ) -> Result<()> {
+        if let Some(index) = index {
+            let p = self.paragraph(at, index)?;
+            let body = self.inline_markup(p, text, matches)?;
+            self.push(p.range.clone(), Fragment::Markup(body));
+        } else {
+            let story = self.story(at)?;
+            if !story.replaceable {
+                return Err(unsupported(
+                    "edit the individual paragraphs of this mixed ODP text box",
+                ));
+            }
+            if !text.is_empty() && at.cell.is_none() {
+                self.activate_placeholder(at)?;
+            }
+            let body = self.list_text(story, text)?;
+            self.push(story.range.clone(), Fragment::Markup(body));
+        }
+        Ok(())
+    }
+
+    pub(super) fn removed(&mut self, object: &Inline) -> Result<()> {
+        if let Some(message) = object.notice() {
+            if !self.removed_inline.contains(&message) {
+                self.removed_inline.push(message);
+            }
+            Ok(())
+        } else {
+            Err(unsupported("edit the runs around the embedded ODP object"))
+        }
+    }
+
+    pub(super) fn inline_markup(
+        &mut self,
+        p: &Paragraph,
+        text: &str,
+        matches: &[Range<usize>],
+    ) -> Result<String> {
+        let edits = if matches.is_empty() {
+            p.differences(text)
+        } else {
+            matches.iter().cloned().map(|r| (r, text)).collect()
+        };
+        let old = p.text();
+        let mut prev = 0;
+        for (r, _) in &edits {
+            if prev > r.start || old.get(r.clone()).is_none() {
+                return Err(invalid("invalid ODP text selection"));
+            }
+            prev = r.end;
+        }
+        let prefix = self.inline_prefix(&p.start_tag)?;
+        let mut output = Vec::new();
+        let mut objects = p.objects.iter().peekable();
+        let mut changes = edits.iter().peekable();
+        let pieces = &self.scene.inline;
+        let mut i = pieces.partition_point(|x| x.source.start < p.content.start);
+        let mut after = p.content.start;
+        loop {
+            let piece = pieces.get(i).filter(|x| x.source.start < p.content.end);
+            let object = objects
+                .peek()
+                .filter(|o| piece.is_none_or(|x| o.source.start <= x.source.start));
+            let (source, display, anchor) = if let Some(&object) = object {
+                let range = &object.display;
+                if let Some((r, s)) = changes.peek().copied()
+                    && r.is_empty()
+                    && r.start == range.start
+                    && !range.is_empty()
+                {
+                    write(
+                        &mut output,
+                        prefix,
+                        object.source.start..object.source.start,
+                        s,
+                    )?;
+                    changes.next();
+                }
+                let touched = changes
+                    .peek()
+                    .is_some_and(|(r, _)| r.start < range.end && range.start < r.end);
+                objects.next();
+                if touched {
+                    if let Some((r, _)) = changes.peek()
+                        && (r.start > range.start || r.end < range.end)
+                    {
+                        if object.kind == InlineKind::Link {
+                            continue;
+                        }
+                        return Err(unsupported("select the entire ODP field to replace it"));
+                    }
+                    self.removed(object)?;
+                }
+                while i < pieces.len() && pieces[i].source.start < object.source.end {
+                    i += 1
+                }
+                if !touched {
+                    after = object.source.end;
+                    continue;
+                }
+                (object.source.clone(), range.clone(), true)
+            } else if let Some(piece) = piece {
+                i += 1;
+                (piece.source.clone(), piece.display.clone(), false)
+            } else {
+                break;
+            };
+            after = source.end;
+            let mut at = display.start;
+            let mut replacement = String::new();
+            // Deleting the first or last word can expose a previously
+            // interior XML space to collapsing at the paragraph edge.
+            let mut modified = anchor
+                || piece.is_some_and(|x| {
+                    x.literal
+                        && !display.is_empty()
+                        && (edits.first().is_some_and(|(r, t)| {
+                            r.start == 0 && r.end == display.start && t.is_empty()
+                        }) || edits.last().is_some_and(|(r, t)| {
+                            r.end == old.len() && r.start == display.end && t.is_empty()
+                        }))
+                });
+            while let Some((r, value)) = changes.peek().copied() {
+                if r.start >= display.end {
+                    break;
+                }
+                modified = true;
+                if r.start >= at {
+                    replacement.push_str(&old[at..r.start]);
+                    replacement.push_str(value);
+                }
+                at = r.end.min(display.end);
+                if r.end > display.end {
+                    break;
+                }
+                changes.next();
+            }
+            if modified {
+                replacement.push_str(&old[at..display.end]);
+                write(&mut output, prefix, source, &replacement)?;
+            }
+        }
+        for (r, s) in changes {
+            if !r.is_empty() || r.start != old.len() {
+                return Err(invalid("incomplete ODP text selection"));
+            }
+            write(&mut output, prefix, after..after, s)?;
+        }
+        super::super::links::pieces::rewrite(&self.xml[p.range()], self.xml, output)
+    }
+}
+
+fn write(
+    out: &mut Vec<(Range<usize>, Fragment)>,
+    prefix: &str,
+    source: Range<usize>,
+    text: &str,
+) -> Result<()> {
+    let mut s = String::new();
+    append_text(&mut s, prefix, text)?;
+    out.push((source, Fragment::Markup(s)));
+    Ok(())
+}
